@@ -258,11 +258,12 @@ On 2026-11-28 the push ended with a connection refused error, while `curl` to th
 
    ```bash
    gcloud services disable cloudbuild.googleapis.com
-   gcloud storage rm --recursive "gs://${PROJECT_ID}_cloudbuild"
+   gcloud storage rm --recursive "gs://${PROJECT_ID:?}_cloudbuild"
    gcloud services list --enabled --format='value(config.name)' | sort | diff ~/apis-before.txt -
+   gcloud storage ls | grep _cloudbuild
    ```
 
-   The last command lists every API enabled since point 1 of this fallback. Any API listed there with `>` was enabled together with Cloud Build: disable it the same way. Cloud Trace must stay off in any case.
+   The last command lists every API enabled since point 1 of this fallback. Any API listed there with `>` was enabled together with Cloud Build: disable it the same way. Cloud Trace must stay off in any case. The `grep` at the end should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too.
 
    If gcloud refuses to disable an API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
 
@@ -289,13 +290,13 @@ gcloud run services describe linkcast --region="$REGION" \
   --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale")'
 ```
 
-If it prints anything else, fix it:
+If it prints `1`, you are done. If it prints another value, run this fix:
 
 ```bash
 gcloud run services update linkcast --region="$REGION" --max-instances=1
 ```
 
-A second way to read the value is the console: Cloud Run, the service `linkcast`, Revisions. The `--format` path above is verified on the first run; if it prints nothing, use the console.
+A second way to read the value is the console: Cloud Run, the service `linkcast`, Revisions. The `--format` path above is verified on the first run; if it prints nothing, read the value in the console and, if it is not 1, run the fix above.
 
 Keep the address in a shell variable of the same session:
 
@@ -398,11 +399,12 @@ FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token)
 
 ## Teardown
 
-If the project is abandoned, remove every resource of this runbook. If the Cloud Build fallback of step 9 was used and not cleaned up, start with it:
+If the project is abandoned, remove every resource of this runbook. If the Cloud Build fallback of step 9 was used and not cleaned up, start with it. The first line makes the shell stop if one of the variables is empty (for example after skipping `source setup.sh`), so no bucket address is built from an empty name:
 
 ```bash
+: "${PROJECT_ID:?}" "${REGION:?}" "${BUCKET_NAME:?}" "${SA:?}"
 gcloud services disable cloudbuild.googleapis.com
-gcloud storage rm --recursive "gs://${PROJECT_ID}_cloudbuild"
+gcloud storage rm --recursive "gs://${PROJECT_ID:?}_cloudbuild"
 ```
 
 If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
@@ -413,7 +415,7 @@ Then, in this order:
 gcloud run services delete linkcast --region="$REGION"
 gcloud artifacts repositories delete linkcast --location="$REGION"
 gcloud secrets delete feed-token
-gcloud storage rm --recursive "gs://$BUCKET_NAME"
+gcloud storage rm --recursive "gs://${BUCKET_NAME:?}"
 gcloud firestore databases delete --database='(default)'
 ```
 
@@ -427,7 +429,7 @@ gcloud projects remove-iam-policy-binding "$PROJECT_ID" \
 gcloud iam service-accounts delete "$SA"
 ```
 
-Then in the console: delete the Logging exclusion `linkcast-request-log` from the `_Default` sink, delete the budget, and optionally disable the APIs enabled in step 2 (Cloud Trace must stay off). Each command asks for confirmation. The bucket and secret bindings disappear with the bucket and the secret.
+Then in the console: delete the Logging exclusion `linkcast-request-log` from the `_Default` sink, delete the budget, and optionally disable the APIs enabled in step 2 (Cloud Trace must stay off). The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.
 
 At the end, delete the local files that held the real values:
 

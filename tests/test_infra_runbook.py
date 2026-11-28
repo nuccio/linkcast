@@ -42,12 +42,14 @@ READ_VALUES = {"FEED_TOKEN", "SERVICE_URL", "HOME"}
 
 # The forms of the shell variables that stand for an identifier, with or
 # without double quotes, and the Cloud Build bucket.
-PROJECT_FORMS = {"<PROJECT_ID>", "$PROJECT_ID", "${PROJECT_ID}"}
+PROJECT_FORMS = {"<PROJECT_ID>", "$PROJECT_ID", "${PROJECT_ID}", "${PROJECT_ID:?}"}
 BUCKET_FORMS = {
     "<BUCKET_NAME>",
     "$BUCKET_NAME",
     "${BUCKET_NAME}",
+    "${BUCKET_NAME:?}",
     "${PROJECT_ID}_cloudbuild",
+    "${PROJECT_ID:?}_cloudbuild",
 }
 
 
@@ -154,7 +156,7 @@ def test_runbook_holds_the_pieces_of_the_first_run():
     assert "gcloud builds submit" in step9
     for part in (step9, teardown):
         assert "gcloud services disable cloudbuild.googleapis.com" in part
-        assert 'gcloud storage rm --recursive "gs://${PROJECT_ID}_cloudbuild"' in part
+        assert 'gcloud storage rm --recursive "gs://${PROJECT_ID:?}_cloudbuild"' in part
     assert "--replication-policy=user-managed" in body
     step10 = body[body.index("## Step 10:") : body.index("## Step 11:")]
     assert "autoscaling.knative.dev/maxScale" in step10
@@ -205,6 +207,13 @@ def identifier_problems(body: str) -> list[str]:
         for match in re.findall(pattern, body):
             if clean(match) not in allowed:
                 problems.append(f"{name}: {clean(match)}")
+    for name, placeholder in (
+        ("PROJECT_ID", "<PROJECT_ID>"),
+        ("BUCKET_NAME", "<BUCKET_NAME>"),
+    ):
+        for match in re.findall(rf"^\s*export {name}=(.*)$", body, flags=re.MULTILINE):
+            if clean(match) != placeholder:
+                problems.append(f"export {name}: {clean(match)}")
     for match in re.findall(r"/feed/([^/\s\"]*)/", body):
         if match not in {"<FEED_TOKEN>", "$FEED_TOKEN", "wrong-token", ""}:
             problems.append(f"feed token: {match}")
@@ -234,6 +243,8 @@ def test_identifier_check_fails_on_real_looking_values():
         'gcloud config set project "linkcast-123456"\n'
         'gcloud storage cp x "gs://my-real-bucket/x"\n'
         'AUDIO_BUCKET="$BUCKET_NAME",x AUDIO_BUCKET=real-b,y\n'
+        'export PROJECT_ID="linkcast-123456"\n'
+        "export BUCKET_NAME=my-real-bucket\n"
     )
     problems = identifier_problems(sample)
     for expected in (
@@ -251,6 +262,8 @@ def test_identifier_check_fails_on_real_looking_values():
         "config project: linkcast-123456",
         "bucket: my-real-bucket",
         "AUDIO_BUCKET: real-b",
+        "export PROJECT_ID: linkcast-123456",
+        "export BUCKET_NAME: my-real-bucket",
     ):
         assert expected in problems, expected
 
@@ -267,6 +280,8 @@ def test_identifier_check_accepts_the_variable_forms():
         'docker push "${REGION}-docker.pkg.dev/$PROJECT_ID/linkcast/linkcast:v1"\n'
         'logName="projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests"\n'
         "linkcast-run@${PROJECT_ID}.iam.gserviceaccount.com\n"
+        'gcloud storage rm --recursive "gs://${BUCKET_NAME:?}" "gs://${PROJECT_ID:?}_cloudbuild"\n'
+        'export PROJECT_ID="<PROJECT_ID>"\nexport BUCKET_NAME="<BUCKET_NAME>"\n'
         'curl "$SERVICE_URL/feed/$FEED_TOKEN/feed.xml"\n'
     )
     assert identifier_problems(sample) == []
