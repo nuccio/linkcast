@@ -25,6 +25,7 @@ The service runs in the container built from `Dockerfile` (gunicorn, `linkcast.a
 - `tests/`: repository checks, `test_infra_runbook.py` checks that the twelve steps of `infra/setup.md` are present and in order, that the internal links of it and of `docs/gcp-project.md` resolve, and that neither holds a project id, bucket name, service address or token (the identifier checks cover `infra/env.example.sh` too); `test_gitignore.py` checks that the local `setup.sh` is ignored while the runbook and the example are not; `test_repository_language.py` enforces the English-only rule, `test_workflow_doc.py` checks the internal links of the workflow document and that the no-design rule and the complete-input rule are in it and in this file.
 - `docs/maintainer-agent-workflow.md`: the rules of the maintainer's Claude sessions.
 - `infra/`: the runbook `setup.md` (run by the maintainer by hand, never by a session), the example environment file `env.example.sh` (copied to a local, ignored `setup.sh`) and the test MP3.
+- `assets/cover-art/`: the podcast cover, SVG source and PNG renders from 64 to 3000 pixels; `tests/test_cover_assets.py` checks that every PNG is square, RGB and of its size.
 - `docs/gcp-project.md`: the GCP project and what the runbook creates; `docs/diagrams/`: diagrams of the designs.
 - `Dockerfile`, `.dockerignore`, `pyproject.toml`, `uv.lock`, `.env.example`: container and dependencies of the service.
 - `.github/`: CI (`workflows/tests.yml`), Dependabot, `CODEOWNERS`.
