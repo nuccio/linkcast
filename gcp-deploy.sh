@@ -92,7 +92,7 @@ on_exit() {
     cleanup
     if (( CLEANUP_FAILED )) && (( rc == 0 )); then
       rc=1
-      printf 'FAILED at step: cleanup; finish it by hand with the commands of "If the push fails" in infra/setup.md\n' >&2
+      printf 'FAILED at step: cleanup; finish it by hand with the steps of "Updating the service" in infra/setup.md\n' >&2
     fi
   fi
   if [[ -n $WORK && -d $WORK ]]; then
