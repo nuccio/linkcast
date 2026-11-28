@@ -422,8 +422,19 @@ What it does and prints: it asks you to type `deploy` on the terminal, then runs
 
 If it fails:
 
-- It names the step that failed. For `build` and `deploy` it keeps a log folder outside the repository and prints its path. Read the log, then delete the folder: it can contain the project id and the service address.
-- If the `cleanup` step failed, finish it by hand with the commands of point 4 of "If the push fails" in step 9.
+- It names the step that failed. After the `account` step, on every failure it keeps a log folder outside the repository and prints its path (the last lines before the reminder). Read the log, then delete the folder: it can contain the project id and the service address.
+- If the `cleanup` step failed, finish it by hand on the Mac, in the same terminal and **before** `gcloud auth revoke --all`, because the commands need the login. The commands of step 9 do not fit the Mac as written (they assume Cloud Shell), so use these. Load the variables, then disable Cloud Build and delete its bucket, in both name forms (the second command prints an error for the form that does not exist, which is fine):
+
+  ```bash
+  source setup.sh
+  gcloud services disable cloudbuild.googleapis.com --project "$PROJECT_ID"
+  gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID:?}_cloudbuild"
+  gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID:?}_${REGION:?}_cloudbuild"
+  gcloud storage ls --project "$PROJECT_ID" | grep _cloudbuild
+  gcloud services list --enabled --project "$PROJECT_ID" --format='value(config.name)' | sort
+  ```
+
+  The `grep` should print nothing. The script printed the names of the APIs that differ from before the run: compare the last list with them, and disable any API that was enabled together with Cloud Build the same way as the first command. Cloud Trace must stay off in any case. Only then run `gcloud auth revoke --all`.
 - A `PERMISSION_DENIED` that persists after the retries is not fixed by granting roles: stop and open an issue.
 - Do not skip `gcloud auth revoke --all`.
 
