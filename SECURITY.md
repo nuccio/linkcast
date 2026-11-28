@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Do not open a public issue. Use **Security → Report a vulnerability** on GitHub, which reaches the maintainer privately. This includes any way to add links without the API secret, to read the feed or the MP3 files without the token, to get past the daily episode limit, or to reach the web UI without IAP.
+Do not open a public issue. Use **Security → Report a vulnerability** on GitHub, which reaches the maintainer privately. This includes any way to add links without the API secret, to read the feed or the files of the feed (the MP3 files and the cover) without the token, to get past the daily episode limit, or to reach the web UI without IAP.
 
 ## Supported versions
 
@@ -13,7 +13,7 @@ Fixes go to `main`. Older commits are not patched.
 LinkCast runs on a personal GCP project. The feed service already serves a private bucket behind the feed token. Once built, it will hold:
 
 - the links and briefs sent by the digest, the extracted and translated texts, and the MP3 files, in Firestore and Cloud Storage;
-- a dedicated API secret that only allows adding links, and the token in the feed URL that gives access to the feed and the MP3 files.
+- a dedicated API secret that only allows adding links, and the token in the feed URL that gives access to the feed and the files of the feed.
 
 Anyone with the API secret can add links, and so spend money up to the daily episode limit. Anyone with the feed token can listen to the feed. Both are revocable and never committed. The paid APIs (Cloud Translation, Text-to-Speech) are limited by the daily episode limit enforced by the server; the GCP budget only sends alerts.
 

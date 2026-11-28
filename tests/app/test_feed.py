@@ -23,3 +23,30 @@ def test_feed_content():
 def test_empty_feed_is_valid():
     root = ET.fromstring(build_feed([], "https://example.test", "TOKEN"))
     assert root.find("channel").findall("item") == []
+
+
+def _images(xml: bytes):
+    channel = ET.fromstring(xml).find("channel")
+    return channel, channel.findall(f"{{{ITUNES_NS}}}image")
+
+
+def test_channel_has_one_itunes_image_and_no_rss_image():
+    channel, images = _images(build_feed([], "https://example.test", "TOKEN"))
+    assert [i.get("href") for i in images] == [
+        "https://example.test/feed/TOKEN/linkcast-cover-v1.png"
+    ]
+    assert channel.find("image") is None
+
+
+def test_custom_cover_name_is_used():
+    xml = build_feed([], "https://example.test", "TOKEN", cover_file="linkcast-cover-v2.png")
+    _, images = _images(xml)
+    assert [i.get("href") for i in images] == [
+        "https://example.test/feed/TOKEN/linkcast-cover-v2.png"
+    ]
+
+
+def test_feed_with_episodes_has_the_image_too():
+    episodes = [Episode("one", 1, datetime(2026, 11, 1, tzinfo=timezone.utc))]
+    _, images = _images(build_feed(episodes, "https://example.test", "TOKEN"))
+    assert len(images) == 1

@@ -13,6 +13,7 @@ RUNBOOK = REPO_ROOT / "infra" / "setup.md"
 GCP_DOC = REPO_ROOT / "docs" / "gcp-project.md"
 TEST_MP3 = REPO_ROOT / "infra" / "test-episode.mp3"
 ENV_EXAMPLE = REPO_ROOT / "infra" / "env.example.sh"
+STORAGE_SOURCE = REPO_ROOT / "src" / "linkcast" / "storage.py"
 
 STEPS = [
     "Budget with alerts",
@@ -22,7 +23,7 @@ STEPS = [
     "Bucket",
     "Firestore",
     "Secret with the feed token",
-    "Upload the test episode",
+    "Upload the test episode and the cover",
     "Artifact Registry and image",
     "Deploy the service",
     "Checks from Cloud Shell",
@@ -103,7 +104,27 @@ def test_design_choices_are_stated():
 
 def test_checks_expect_the_right_statuses():
     body = text(RUNBOOK)
-    assert "`200`, `206`, then `404` five times" in body
+    assert "`200`, `206`, then `404` five times, then `200 image/png`, then `404` twice" in body
+
+
+def test_cover_upload_and_checks():
+    body = text(RUNBOOK)
+    step8 = body[body.index("## Step 8:") : body.index("## Step 9:")]
+    step11 = body[body.index("## Step 11:") : body.index("## Step 12:")]
+    default = re.search(
+        r'^DEFAULT_COVER_FILE = "([^"]+)"$', text(STORAGE_SOURCE), flags=re.MULTILINE
+    ).group(1)
+    upload = (
+        'gcloud storage cp assets/cover-art/linkcast-cover-3000.png '
+        f'"gs://$BUCKET_NAME/test/{default}"'
+    )
+    assert upload in step8
+    assert (REPO_ROOT / "assets" / "cover-art" / "linkcast-cover-3000.png").exists()
+    assert f'"$SERVICE_URL/feed/$FEED_TOKEN/{default}"' in step11
+    assert "%{http_code} %{content_type}" in step11
+    assert f'"$SERVICE_URL/feed/wrong-token/{default}"' in step11
+    assert '"$SERVICE_URL/feed/$FEED_TOKEN/test-episode.mp3"' in step11
+    assert "## Changing the cover" in body
 
 
 def test_internal_links_are_valid():

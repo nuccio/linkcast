@@ -3,10 +3,12 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
+from conftest import COVER
 from helpers import AUDIO, TOKEN
 
 FEED = f"/feed/{TOKEN}/feed.xml"
 EPISODE = f"/feed/{TOKEN}/episodes/test-episode.mp3"
+COVER_PATH = f"/feed/{TOKEN}/linkcast-cover-v1.png"
 
 
 def test_feed_with_the_right_token(client):
@@ -272,3 +274,141 @@ def test_token_prefix_extension_and_case_change_give_the_same_404(client):
             assert response.status_code == 404
             assert response.data == reference.data
             assert dict(response.headers) == dict(reference.headers)
+
+
+def test_cover_with_the_right_token(client):
+    response = client.get(COVER_PATH)
+    assert response.status_code == 200
+    assert response.data == COVER
+    assert response.mimetype == "image/png"
+    assert response.headers["Content-Length"] == str(len(COVER))
+    assert response.headers["Cache-Control"] == "private, max-age=31536000, immutable"
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["X-Robots-Tag"] == "noindex"
+
+
+def test_cover_head_has_the_same_headers_and_no_body(client):
+    get = client.get(COVER_PATH)
+    head = client.head(COVER_PATH)
+    assert head.status_code == 200
+    assert head.data == b""
+    for name in ("Content-Type", "Content-Length", "Cache-Control", "X-Content-Type-Options"):
+        assert head.headers[name] == get.headers[name]
+
+
+def test_cover_ignores_a_range_header(client):
+    response = client.get(COVER_PATH, headers={"Range": "bytes=0-3"})
+    assert response.status_code == 200
+    assert response.data == COVER
+    assert "Content-Range" not in response.headers
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/feed/wrong-token/linkcast-cover-v1.png",
+        "/feed/linkcast-cover-v1.png",
+        "/feed//linkcast-cover-v1.png",
+        f"/feed/{TOKEN}/missing.png",
+        f"/feed/{TOKEN}/notes.txt",
+        f"/feed/{TOKEN}/test-episode.mp3",
+        f"/feed/{TOKEN}/linkcast-cover-v1.PNG",
+        f"/feed/{TOKEN}/.png",
+        f"/feed/{TOKEN}/.hidden.png",
+        f"/feed/{TOKEN}/" + "a" * 100 + ".png",
+        f"/feed/{TOKEN}/big.png",
+        f"/feed/{TOKEN}/episodes",
+        f"/feed/{TOKEN}/..png",
+        f"/feed/{TOKEN}/a..b.png",
+        f"/feed/{TOKEN}/..%2Flinkcast-cover-v1.png",
+        f"/feed/{TOKEN}/%2Flinkcast-cover-v1.png",
+        f"/feed/{TOKEN}/..%252Flinkcast-cover-v1.png",
+        f"/feed/{TOKEN}/a%252Fb.png",
+        f"/feed/{TOKEN}/a%5Cb.png",
+        f"/feed/{TOKEN}/a%20b.png",
+        f"/feed/{TOKEN}//linkcast-cover-v1.png",
+        f"/feed/{TOKEN}/../other/outside.png",
+        f"/feed/{TOKEN}/..%2Fother%2Foutside.png",
+    ],
+)
+def test_file_route_failures_give_the_same_404(client, bucket, path):
+    reference = client.get("/nothing-here")
+    del bucket.reads[:]
+    response = client.get(path)
+    assert response.status_code == 404
+    assert "Location" not in response.headers
+    assert response.data == reference.data
+    assert dict(response.headers) == dict(reference.headers)
+    # Nothing outside the prefix or of another type is ever read.
+    assert not [r for r in bucket.reads if r[0] == "list" or r[1] in (
+        "test/notes.txt", "test/..png", "test/a..b.png", "other/outside.png",
+    )]
+
+
+@pytest.mark.parametrize(
+    "path", ["/feed/wrong-token/linkcast-cover-v1.png", f"/feed/{TOKEN}/notes.txt",
+             f"/feed/{TOKEN}//x.png", f"/feed/{TOKEN}/..png", f"/feed/{TOKEN}/%252F.png"]
+)
+def test_file_route_does_not_touch_the_bucket_for_a_bad_token_or_name(client, bucket, path):
+    del bucket.reads[:]
+    assert client.get(path).status_code == 404
+    assert bucket.reads == []
+
+
+@pytest.mark.parametrize("method", ["post", "put", "delete", "patch", "options"])
+def test_other_methods_on_the_cover_give_the_same_404(client, method):
+    reference = client.get("/nothing-here")
+    response = getattr(client, method)(COVER_PATH)
+    assert response.status_code == 404
+    assert response.data == reference.data
+    assert dict(response.headers) == dict(reference.headers)
+    assert "Allow" not in response.headers
+
+
+def test_existing_routes_keep_their_own_handlers(client):
+    assert client.get(FEED).mimetype == "application/rss+xml"
+    assert client.get(EPISODE).mimetype == "audio/mpeg"
+    assert client.get(f"/feed/{TOKEN}/episodes/second.mp3").status_code == 200
+
+
+def test_cover_log_line_names_the_route_only(client, caplog):
+    caplog.set_level(logging.INFO, logger="linkcast")
+    client.get(COVER_PATH, headers={"User-Agent": "Castamatic/1.0"})
+    lines = [r.getMessage() for r in caplog.records if r.name == "linkcast"]
+    assert len(lines) == 1
+    assert f"route=file status=200 size={len(COVER)} " in lines[0]
+    everything = "\n".join(lines) + caplog.text
+    for forbidden in (TOKEN, "linkcast-cover", ".png", "/feed/"):
+        assert forbidden not in everything
+
+
+def test_cover_read_error_logs_route_and_exception_type_only(bucket, caplog):
+    caplog.set_level(logging.INFO)
+    client = _client_with(bucket, get_file=_boom)
+    response = client.get(COVER_PATH)
+    assert response.status_code == 500
+    _assert_clean(caplog, response)
+    assert "route=file exception=RuntimeError" in caplog.text
+
+
+def test_cover_setting_defaults_and_is_validated():
+    from linkcast.app import Config
+
+    base = {"FEED_TOKEN": TOKEN, "AUDIO_BUCKET": "b"}
+    assert Config.from_env(base).cover_file == "linkcast-cover-v1.png"
+    assert Config.from_env({**base, "COVER_FILE": "linkcast-cover-v2.png"}).cover_file == (
+        "linkcast-cover-v2.png"
+    )
+    for bad in ("../x.png", "cover.jpg", "", "a/b.png", "x.PNG"):
+        with pytest.raises(ValueError, match="COVER_FILE"):
+            Config.from_env({**base, "COVER_FILE": bad})
+
+
+def test_feed_uses_the_configured_cover(bucket):
+    from linkcast.app import Config, create_app
+    from linkcast.storage import AudioStorage
+
+    config = Config(feed_token=TOKEN, audio_bucket="b", cover_file="linkcast-cover-v2.png")
+    client = create_app(config, AudioStorage(bucket, "test/")).test_client()
+    body = client.get(FEED, base_url="http://svc.example.test").get_data(as_text=True)
+    assert f'href="https://svc.example.test/feed/{TOKEN}/linkcast-cover-v2.png"' in body

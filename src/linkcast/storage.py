@@ -1,4 +1,4 @@
-"""Read access to the private audio bucket: listing and ranged reads."""
+"""Read access to the private bucket: listing, ranged reads and small files."""
 
 import re
 from collections.abc import Iterator
@@ -9,6 +9,13 @@ from datetime import datetime
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _EXTENSION = ".mp3"
 CHUNK_SIZE = 1024 * 1024
+
+# Files other than episodes served by the file route: the allow-list maps an
+# exact, lowercase extension to its content type (never taken from the bucket).
+FILE_TYPES = {".png": "image/png"}
+MAX_FILE_NAME_LENGTH = 100
+MAX_FILE_BYTES = 2 * 1024 * 1024
+DEFAULT_COVER_FILE = "linkcast-cover-v1.png"
 
 
 @dataclass(frozen=True)
@@ -22,6 +29,16 @@ class Episode:
 
 def is_valid_name(name: str) -> bool:
     return bool(_NAME_RE.fullmatch(name)) and ".." not in name
+
+
+def file_content_type(name: str) -> str | None:
+    """Return the content type of a servable file name, or None if it is not one."""
+    if not is_valid_name(name) or len(name) > MAX_FILE_NAME_LENGTH:
+        return None
+    for extension, content_type in FILE_TYPES.items():
+        if name.endswith(extension) and len(name) > len(extension):
+            return content_type
+    return None
 
 
 class AudioStorage:
@@ -78,3 +95,25 @@ class AudioStorage:
             last = min(position + CHUNK_SIZE - 1, end)
             yield self.read_range(name, position, last)
             position = last + 1
+
+    def get_file(self, name: str) -> bytes | None:
+        """Return the bytes of a file directly under the prefix, read-only.
+
+        Returns None if the name is not servable, the object is missing, its size is
+        unknown or bigger than ``MAX_FILE_BYTES``, or the bytes read do not match.
+        The bucket is never listed.
+        """
+        if file_content_type(name) is None:
+            return None
+        blob = self._bucket.get_blob(self._prefix + name)
+        # An unknown size counts as too big: the cap must hold in every case.
+        if blob is None or blob.size is None or blob.size > MAX_FILE_BYTES:
+            return None
+        options = {"start": 0, "end": MAX_FILE_BYTES - 1, "raw_download": True}
+        generation = getattr(blob, "generation", None)
+        if generation is not None:
+            options["if_generation_match"] = generation
+        data = blob.download_as_bytes(**options)
+        if len(data) > MAX_FILE_BYTES or len(data) != blob.size:
+            return None
+        return data

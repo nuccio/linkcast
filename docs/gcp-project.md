@@ -15,7 +15,7 @@ The maintainer creates these resources by hand, following [`infra/setup.md`](../
 | APIs: Cloud Run, Firestore, Secret Manager, Artifact Registry | Needed by the resources below. Cloud Trace stays off: trace spans carry the request URL. The runbook checks before the deploy and in the final checks that the API is disabled, and disables it if it is enabled |
 | Logging exclusion for the request log of the service `linkcast` | Keeps the feed token out of the logs |
 | Service account `linkcast-run` | The only identity of the service |
-| Private Cloud Storage bucket | Holds the test MP3 under `test/` |
+| Private Cloud Storage bucket | Holds the test MP3 and the cover under `test/` |
 | Firestore `(default)` database, Native mode | Empty; ready for later issues |
 | Secret `feed-token` in Secret Manager | The feed token, read by the service at start |
 | Artifact Registry repository `linkcast`, keeping the last 2 images | Holds the container image |

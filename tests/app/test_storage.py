@@ -1,5 +1,8 @@
-from linkcast.storage import AudioStorage, is_valid_name
+from datetime import datetime, timezone
 
+from linkcast.storage import MAX_FILE_BYTES, AudioStorage, is_valid_name
+
+from conftest import COVER, FakeBlob
 from helpers import AUDIO
 
 
@@ -31,3 +34,68 @@ def test_name_validation():
     assert is_valid_name("test-episode")
     for bad in ["", "a/b", "..", "a..b", ".hidden", "a b", "ok\n"]:
         assert not is_valid_name(bad)
+
+
+def test_get_file_returns_the_bytes_and_never_lists(bucket):
+    storage = AudioStorage(bucket, "test/")
+    assert storage.get_file("linkcast-cover-v1.png") == COVER
+    assert bucket.reads == [("get", "test/linkcast-cover-v1.png")]
+
+
+def test_get_file_gives_nothing_for_missing_invalid_or_big(bucket):
+    storage = AudioStorage(bucket, "test/")
+    assert storage.get_file("nope.png") is None
+    assert storage.get_file("big.png") is None
+    for bad in ["../other/outside.png", "a/b.png", "..png", "x.PNG", ".png", "notes.txt", "test-episode.mp3", "a" * 100 + ".png"]:
+        assert storage.get_file(bad) is None
+    assert all(kind == "get" for kind, _ in bucket.reads)
+    assert ("get", "test/..png") not in bucket.reads
+    assert ("get", "test/notes.txt") not in bucket.reads
+
+
+def _put(bucket, name, data, **kwargs):
+    blob = FakeBlob("test/" + name, data, datetime(2026, 11, 3, tzinfo=timezone.utc), **kwargs)
+    bucket.blobs[blob.name] = blob
+    return blob
+
+
+def test_get_file_with_an_unknown_size_gives_nothing(bucket):
+    blob = _put(bucket, "unknown.png", COVER, size=None)
+    assert AudioStorage(bucket, "test/").get_file("unknown.png") is None
+    assert blob.downloads == []
+
+
+def test_get_file_serves_exactly_the_cap_and_refuses_one_more(bucket):
+    exact = _put(bucket, "exact.png", b"x" * MAX_FILE_BYTES)
+    _put(bucket, "over.png", b"x" * (MAX_FILE_BYTES + 1))
+    storage = AudioStorage(bucket, "test/")
+    assert storage.get_file("exact.png") == b"x" * MAX_FILE_BYTES
+    assert storage.get_file("over.png") is None
+    assert exact.downloads == [
+        {"start": 0, "end": MAX_FILE_BYTES - 1, "raw_download": True, "if_generation_match": 1}
+    ]
+
+
+def test_get_file_refuses_a_download_that_differs_from_the_size(bucket):
+    _put(bucket, "liar.png", COVER, size=len(COVER) - 1)
+    _put(bucket, "short.png", COVER, size=len(COVER) + 1)
+    storage = AudioStorage(bucket, "test/")
+    assert storage.get_file("liar.png") is None
+    assert storage.get_file("short.png") is None
+
+
+def test_get_file_never_reads_more_than_the_cap_even_if_the_size_lies(bucket):
+    blob = _put(bucket, "lie.png", b"x" * (MAX_FILE_BYTES + 10), size=5)
+    assert AudioStorage(bucket, "test/").get_file("lie.png") is None
+    assert blob.downloads[0]["end"] == MAX_FILE_BYTES - 1
+
+
+def test_name_length_limit_is_exactly_100(bucket):
+    ok = "a" * 96 + ".png"
+    too_long = "a" * 97 + ".png"
+    assert len(ok) == 100 and len(too_long) == 101
+    _put(bucket, ok, COVER)
+    _put(bucket, too_long, COVER)
+    storage = AudioStorage(bucket, "test/")
+    assert storage.get_file(ok) == COVER
+    assert storage.get_file(too_long) is None
