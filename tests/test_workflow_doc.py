@@ -2,10 +2,10 @@
 
 The rules of the agent sessions live in ``docs/maintainer-agent-workflow.md``
 and are summarised in ``CLAUDE.md``. These checks keep the internal links of
-the document working, the rules on issues that declare no design and on
-issues as the complete input present in both files, the model profiles of
-the session models in both files, and the rules that keep routine GitHub
-steps free of permission prompts in the document.
+the document working, keep it short, and keep the default path, the cost
+estimate and stop, the scouting rule, the Opus rule and the issues-as-the-
+complete-input rule in it and in ``CLAUDE.md``, with the threat model in
+``SECURITY.md``.
 """
 
 import json
@@ -16,7 +16,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW_DOC = REPO_ROOT / "docs" / "maintainer-agent-workflow.md"
 CLAUDE_MD = REPO_ROOT / "CLAUDE.md"
 
-NO_DESIGN_HEADING = "Issues that declare no design"
+MAX_LINES = 300
 
 
 def github_anchor(heading: str) -> str:
@@ -42,12 +42,10 @@ def headings(markdown: str) -> list[str]:
 
 def test_github_anchor_matches_github_rules():
     assert github_anchor("Waiting for CI") == "waiting-for-ci"
-    assert github_anchor("Issues that declare no design") == (
-        "issues-that-declare-no-design"
+    assert github_anchor("Approvals, merges and stops") == (
+        "approvals-merges-and-stops"
     )
-    assert github_anchor("Decision: full autonomy inside the scope") == (
-        "decision-full-autonomy-inside-the-scope"
-    )
+    assert github_anchor("The owner's own set-up") == "the-owners-own-set-up"
 
 
 def test_internal_links_of_the_workflow_doc_resolve():
@@ -57,27 +55,6 @@ def test_internal_links_of_the_workflow_doc_resolve():
     assert links, "the workflow document is expected to link its own sections"
     missing = sorted(link for link in links if link not in anchors)
     assert not missing, f"links to sections that do not exist: {missing}"
-
-
-def test_workflow_doc_defines_issues_that_declare_no_design():
-    text = WORKFLOW_DOC.read_text(encoding="utf-8")
-    assert NO_DESIGN_HEADING in headings(text)
-    section = text.split(f"### {NO_DESIGN_HEADING}", 1)[1].split("\n## ", 1)[0]
-    for required in (
-        "no protected area",
-        "single implementation step",
-        "small-issue path",
-        "`approved` label",
-        "hard stop",
-        "voids it",
-    ):
-        assert required in section, f"the section does not mention {required!r}"
-
-
-def test_claude_md_points_to_the_no_design_rule():
-    text = CLAUDE_MD.read_text(encoding="utf-8")
-    assert "declare that no design is needed" in text
-    assert f'"{NO_DESIGN_HEADING}"' in text
 
 
 def section(text: str, heading: str) -> str:
@@ -107,12 +84,11 @@ def test_routine_github_steps_use_gh_subcommands():
         assert required in commands, f"the section does not mention {required!r}"
 
 
-def test_approval_check_names_its_one_expected_prompt():
+def test_approval_check_has_no_graphql_step():
     text = WORKFLOW_DOC.read_text(encoding="utf-8")
-    check = section(text, "Checking an approval")
-    assert "gh issue view <N> --json updatedAt" in check
-    assert "lastEditedAt" in check
-    assert "one expected permission prompt" in check
+    assert "lastEditedAt" not in text
+    assert "gh api graphql" not in text
+    assert "with no GraphQL and so no permission prompt" in text
 
 
 def test_both_role_tokens_have_read_org():
@@ -127,9 +103,8 @@ def test_both_role_tokens_have_read_org():
 
 def test_final_report_lists_every_permission_prompt():
     text = WORKFLOW_DOC.read_text(encoding="utf-8")
-    assert "Each permission prompt is listed on its own" in text
-    assert "known gap" in text
-    assert "Starting a worker" in headings(text)
+    assert "every permission prompt seen" in text
+    assert "Interruptions" in text
 
 
 def test_settings_keep_ask_on_gh_api_writes_and_have_no_allow():
@@ -142,28 +117,26 @@ def test_settings_keep_ask_on_gh_api_writes_and_have_no_allow():
         assert entry in permissions["ask"]
 
 
-COMPLETE_INPUT_HEADING = "Issues are the complete input"
+COMPLETE_INPUT = "Issues are the complete input"
 
 
 def test_workflow_doc_defines_issues_as_the_complete_input():
     text = WORKFLOW_DOC.read_text(encoding="utf-8")
-    assert COMPLETE_INPUT_HEADING in headings(text)
-    rule = section(text, COMPLETE_INPUT_HEADING)
+    assert COMPLETE_INPUT in text
     for required in (
         "never open the maintainer's concept document",
         "do not ask about it and do not look it up",
         "Referenced decisions to confirm",
         "what the design assumed",
-        "does not list there",
         "hard stop",
     ):
-        assert required in rule, f"the section does not mention {required!r}"
+        assert required in text, f"the document does not mention {required!r}"
 
 
 def test_claude_md_points_to_the_complete_input_rule():
     text = CLAUDE_MD.read_text(encoding="utf-8")
     assert "Referenced decisions to confirm" in text
-    assert f'"{COMPLETE_INPUT_HEADING}"' in text
+    assert "complete input" in text
 
 
 def test_workflow_is_in_force_in_both_files():
@@ -173,92 +146,80 @@ def test_workflow_is_in_force_in_both_files():
         assert "not in force" not in text, path.name
 
 
-MODELS_HEADING = "Session models"
-OPUS_PROFILE_HEADING = "Issues that declare the Opus profile"
-OPUS_DECLARATION = "This issue uses the Opus profile."
+def test_workflow_doc_is_short():
+    lines = WORKFLOW_DOC.read_text(encoding="utf-8").splitlines()
+    assert len(lines) <= MAX_LINES, f"{len(lines)} lines, at most {MAX_LINES}"
 
 
-def profile_table(markdown: str) -> dict[str, tuple[str, str]]:
-    """Return the rows of the profiles table: first cell to (default, Opus)."""
-    rows = {}
-    for line in section(markdown, MODELS_HEADING).splitlines():
-        if not line.startswith("|"):
-            continue
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if len(cells) == 3:
-            rows[cells[0]] = (cells[1], cells[2])
-    return rows
-
-
-def test_session_models_table_has_two_profiles():
-    rows = profile_table(WORKFLOW_DOC.read_text(encoding="utf-8"))
-    assert rows["Session"] == ("Default profile", "Opus profile")
-
-    def row(prefix: str) -> tuple[str, str]:
-        found = [cells for name, cells in rows.items() if name.startswith(prefix)]
-        assert len(found) == 1, f"expected one row starting with {prefix!r}"
-        return found[0]
-
-    assert row("Coordinator") == ("Opus", "Opus")
-    for prefix in ("Worker for the design", "Security check", "Reviewer"):
-        assert row(prefix) == ("Sonnet", "Opus"), prefix
-    assert row("Every other worker") == ("Sonnet", "Sonnet")
-    default_opus = [name for name, cells in rows.items() if cells[0] == "Opus"]
-    assert len(default_opus) == 1 and default_opus[0].startswith("Coordinator")
-
-
-def test_session_models_define_triggers_and_switch():
-    models = section(WORKFLOW_DOC.read_text(encoding="utf-8"), MODELS_HEADING)
-    for required in (
-        "`agent-workflow` label",
-        OPUS_DECLARATION,
-        "second-group",
-        "before it starts the first worker",
-        "not redone",
-        "recorded decision",
-    ):
-        assert required in models, f"the section does not mention {required!r}"
-
-
-def test_workflow_doc_defines_issues_that_declare_the_opus_profile():
+def test_workflow_doc_has_the_default_path_and_the_cost_rules():
     text = WORKFLOW_DOC.read_text(encoding="utf-8")
-    assert OPUS_PROFILE_HEADING in headings(text)
-    declaration = section(text, OPUS_PROFILE_HEADING)
-    for required in (OPUS_DECLARATION, "`approved` label", "voids it"):
-        assert required in declaration, f"the section does not mention {required!r}"
-
-
-def test_no_leftover_single_model_wording():
-    workflow = WORKFLOW_DOC.read_text(encoding="utf-8")
-    claude = CLAUDE_MD.read_text(encoding="utf-8")
-    for phrase in (
-        "It always runs on Opus",
-        "no fallback to Sonnet",
-        "on Opus, before the maintainer is asked",
-        "started with the `opus` model",
-        "they run on Opus",
+    for heading in ("Paths", "Cost", "Checks"):
+        assert heading in headings(text)
+    for required in (
+        "**Default path.**",
+        "one PR to `main`",
+        "**Estimate.**",
+        "**Cost stop.**",
+        "compares the estimate with what was used",
+        "**Real run.**",
+        "`investigation`",
+        "`scouting/<N>-<topic>`",
+        "carries out the security check as well",
+        "Review: PASS",
+        "Security: PASS",
+        "Only for parts that are independent in content",
     ):
-        assert phrase not in workflow, f"leftover wording: {phrase!r}"
-    assert "the design worker, the security check and the reviewers run on Opus" not in claude
-    covered = section(workflow, MODELS_HEADING) + section(workflow, OPUS_PROFILE_HEADING)
-    for line in workflow.splitlines():
-        if "Opus" in line and line not in covered:
-            assert "profile" in line or "coordinator" in line, (
-                f"a line names Opus without a profile or the coordinator: {line[:80]!r}"
-            )
+        assert required in text, f"the document does not mention {required!r}"
 
 
-def test_claude_md_summarises_the_model_profiles():
+def test_opus_is_only_for_the_coordinator_and_rules_changes():
+    text = WORKFLOW_DOC.read_text(encoding="utf-8")
+    models = text.split("- **Models.**", 1)[1].split("\n\n", 1)[0]
+    for required in (
+        "The coordinator runs on Opus",
+        "Every other session runs on Sonnet",
+        "change to the agents' rules",
+        "loosens `.claude/settings.json`",
+        "Implementation workers always run on Sonnet",
+    ):
+        assert required in models, f"the Models rule does not mention {required!r}"
+    for gone in ("Opus profile", "default profile", "agent-workflow` label"):
+        assert gone not in text, f"leftover wording: {gone!r}"
+
+
+def test_removed_rules_are_gone():
+    text = WORKFLOW_DOC.read_text(encoding="utf-8")
+    for gone in (
+        "declare no design",
+        "small-issue path",
+        "This issue uses the Opus profile",
+        "`[#N docs]",
+        "`[#N memory]",
+        "remerge-diff",
+    ):
+        assert gone not in text, f"leftover wording: {gone!r}"
+
+
+def test_claude_md_summarises_the_new_rules():
     text = CLAUDE_MD.read_text(encoding="utf-8")
     for required in (
-        "only the coordinator runs on Opus",
-        "Opus profile",
-        OPUS_DECLARATION,
-        "`agent-workflow` label",
-        "second-group protected path",
-        f'"{MODELS_HEADING}"',
+        "Default path: one worker, one PR to `main`",
+        "the cost stop",
+        "Opus only for the coordinator",
+        "`investigation` label",
+        "Threat model of the agent sessions",
     ):
         assert required in text, f"CLAUDE.md does not mention {required!r}"
+    assert "Opus profile" not in text
+    assert "declare that no design is needed" not in text
+
+
+def test_security_md_has_the_threat_model():
+    text = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    assert "## Threat model of the agent sessions" in text
+    assert "hostile processes of the maintainer's own macOS user" in text
+    assert "Out of scope" in text
+    assert "not blocking" in text
 
 
 DEPLOY_RULE = (

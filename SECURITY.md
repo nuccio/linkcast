@@ -31,6 +31,10 @@ Anyone with the API secret can add links, and so spend money up to the daily epi
 - The service writes its own log: route name, status, size and user agent, never the path or the token. The error logs of the application never contain the path (only the route name and the exception type), the error log of gunicorn has the segment after `/feed/` replaced, and the container runs without an access log.
 - Tests check that the token does not reach the logs.
 
+## Threat model of the agent sessions
+
+The project defends against a Claude session doing something the maintainer did not ask for without a prompt: using a lasting login (GitHub as the owner, Google Cloud), reaching a secret (the API secret, the feed token, a key), deploying or changing the GCP project, merging to `main`, or changing its own rules. The controls are the role tokens, the rulesets, the `deny` entries, the absence of a lasting Google Cloud login and the maintainer's approval of every PR to `main`. Out of scope: hostile processes of the maintainer's own macOS user (another process writing files, git config, hooks or the environment). If those exist, the Mac is compromised and LinkCast is not the first concern. Findings that rely on them are not blocking.
+
 ## What protects the repository
 
 | Control | What it covers |
