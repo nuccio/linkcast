@@ -1,0 +1,15 @@
+[project]
+name = "linkcast-scouting-5"
+version = "0.0.0"
+description = "Scouting for issue 5: article text extraction from static and JavaScript pages"
+requires-python = ">=3.13"
+dependencies = [
+    "httpx",
+    "trafilatura",
+    "readability-lxml",
+    "playwright",
+    "psutil",
+]
+
+[tool.uv]
+package = false
