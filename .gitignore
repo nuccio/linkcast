@@ -236,3 +236,5 @@ credentials.json
 **/credentials.json
 *service-account*.json
 **/application_default_credentials.json
+# setup.sh holds the real values of the runbook variables (copy of infra/env.example.sh)
+setup.sh
