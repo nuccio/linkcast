@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 1000" width="1000" height="1000" role="img" aria-labelledby="title">
+<title id="title">LinkCast cover: two chain links that turn into sound waves</title>
+<rect width="1000" height="1000" fill="#14171C"/>
+<g transform="translate(167.3 832.7) scale(1.0559) rotate(-45)" fill="none">
+<rect x="0" y="-105" width="300" height="210" rx="105" stroke="#F3EFE6" stroke-width="66"/>
+<rect x="210" y="-105" width="300" height="210" rx="105" stroke="#14171C" stroke-width="114"/>
+<rect x="210" y="-105" width="300" height="210" rx="105" stroke="#FF6B35" stroke-width="66"/>
+<path d="M299.6 -9.2 A105 105 0 0 1 195 105 H150" stroke="#14171C" stroke-width="114"/>
+<path d="M299.6 -9.2 A105 105 0 0 1 195 105 H150" stroke="#F3EFE6" stroke-width="66" stroke-linecap="round"/>
+<path d="M542.5 -123.8 A185 185 0 0 1 542.5 123.8" stroke="#FF6B35" stroke-width="66" stroke-linecap="round"/>
+<path d="M613.1 -187.4 A280 280 0 0 1 613.1 187.4" stroke="#FF6B35" stroke-width="66" stroke-linecap="round"/>
+<path d="M683.7 -250.9 A375 375 0 0 1 683.7 250.9" stroke="#FF6B35" stroke-width="66" stroke-linecap="round"/>
+</g>
+</svg>
