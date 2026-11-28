@@ -4,7 +4,7 @@ from collections.abc import Iterable
 from email.utils import format_datetime
 from xml.etree import ElementTree as ET
 
-from linkcast.storage import Episode
+from linkcast.storage import DEFAULT_COVER_FILE, Episode
 
 ITUNES_NS = "http://www.itunes.com/dtds/podcast-1.0.dtd"
 ET.register_namespace("itunes", ITUNES_NS)
@@ -13,11 +13,16 @@ FEED_TITLE = "LinkCast (test)"
 FEED_DESCRIPTION = "Private test feed of LinkCast."
 
 
-def build_feed(episodes: Iterable[Episode], base_url: str, token: str) -> bytes:
+def build_feed(
+    episodes: Iterable[Episode],
+    base_url: str,
+    token: str,
+    cover_file: str = DEFAULT_COVER_FILE,
+) -> bytes:
     """Build the RSS document.
 
     ``base_url`` is ``https://<host>`` as seen in the request. Each enclosure
-    carries the same token as the feed address.
+    carries the same token as the feed address, and so does the cover.
     """
     rss = ET.Element("rss", {"version": "2.0"})
     channel = ET.SubElement(rss, "channel")
@@ -25,6 +30,9 @@ def build_feed(episodes: Iterable[Episode], base_url: str, token: str) -> bytes:
     ET.SubElement(channel, "description").text = FEED_DESCRIPTION
     ET.SubElement(channel, "language").text = "it"
     ET.SubElement(channel, f"{{{ITUNES_NS}}}block").text = "Yes"
+    ET.SubElement(
+        channel, f"{{{ITUNES_NS}}}image", {"href": f"{base_url}/feed/{token}/{cover_file}"}
+    )
     for episode in episodes:
         url = f"{base_url}/feed/{token}/episodes/{episode.name}.mp3"
         item = ET.SubElement(channel, "item")

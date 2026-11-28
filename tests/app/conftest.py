@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from helpers import AUDIO, TOKEN  # noqa: F401
+from helpers import AUDIO, COVER, PNG_SIGNATURE, TOKEN  # noqa: F401
 
 if importlib.util.find_spec("flask") is None:
     collect_ignore_glob = ["test_*.py"]
@@ -31,11 +31,14 @@ class FakeBlob:
 class FakeBucket:
     def __init__(self, blobs):
         self.blobs = {b.name: b for b in blobs}
+        self.reads = []  # every call that reaches the bucket
 
     def list_blobs(self, prefix=""):
+        self.reads.append(("list", prefix))
         return [b for n, b in sorted(self.blobs.items()) if n.startswith(prefix)]
 
     def get_blob(self, name):
+        self.reads.append(("get", name))
         return self.blobs.get(name)
 
 
@@ -45,6 +48,9 @@ def blobs():
         FakeBlob("test/test-episode.mp3", AUDIO, datetime(2026, 11, 1, 10, 0, tzinfo=timezone.utc)),
         FakeBlob("test/second.mp3", b"abc", datetime(2026, 11, 2, 10, 0, tzinfo=timezone.utc)),
         FakeBlob("test/notes.txt", b"x", datetime(2026, 11, 3, tzinfo=timezone.utc)),
+        FakeBlob("test/linkcast-cover-v1.png", COVER, datetime(2026, 11, 3, tzinfo=timezone.utc)),
+        FakeBlob("test/big.png", PNG_SIGNATURE + b"\0" * (2 * 1024 * 1024), datetime(2026, 11, 3, tzinfo=timezone.utc)),
+        FakeBlob("other/outside.png", COVER, datetime(2026, 11, 3, tzinfo=timezone.utc)),
         FakeBlob("other/outside.mp3", b"x", datetime(2026, 11, 3, tzinfo=timezone.utc)),
     ]
 
