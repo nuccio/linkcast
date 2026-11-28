@@ -251,7 +251,7 @@ On 2026-11-28 the push ended with a connection refused error, while `curl` to th
 3. Check that the image is there (the `v1` tag is listed):
 
    ```bash
-   gcloud artifacts docker images list "${REGION}-docker.pkg.dev/$PROJECT_ID/linkcast"
+   gcloud artifacts docker images list "${REGION}-docker.pkg.dev/$PROJECT_ID/linkcast" --include-tags
    ```
 
 4. Remove what the fallback added:
@@ -262,9 +262,9 @@ On 2026-11-28 the push ended with a connection refused error, while `curl` to th
    gcloud services list --enabled --format='value(config.name)' | sort | diff ~/apis-before.txt -
    ```
 
-   If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`.
+   The last command lists every API enabled since point 1 of this fallback. Any API listed there with `>` was enabled together with Cloud Build: disable it the same way. Cloud Trace must stay off in any case.
 
-   The last command lists every API enabled since step 1 of this fallback. Any API listed there with `>` was enabled together with Cloud Build: disable it the same way. Cloud Trace must stay off in any case.
+   If gcloud refuses to disable an API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
 
 ## Step 10: Deploy the service
 
@@ -405,7 +405,7 @@ gcloud services disable cloudbuild.googleapis.com
 gcloud storage rm --recursive "gs://${PROJECT_ID}_cloudbuild"
 ```
 
-If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`.
+If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
 
 Then, in this order:
 
