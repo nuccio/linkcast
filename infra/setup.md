@@ -24,7 +24,7 @@ Two more values are read from GCP into the shell and are never written in a file
 cd linkcast && source setup.sh
 ```
 
-The only angle-bracket placeholders left are in prose, where a value is typed in the console (step 1: the project id in the budget scope and the billing account) or described in words (the full feed address of step 12). They are never in a command.
+The only angle-bracket placeholders left are in prose, where a value is typed in the console (step 1: the project id in the budget scope; step 9: the name `<project id>_cloudbuild` of the Cloud Build bucket) or described in words (the full feed address of step 12). They are never in a command.
 
 ## Choices of the design
 
@@ -262,6 +262,8 @@ On 2026-11-28 the push ended with a connection refused error, while `curl` to th
    gcloud services list --enabled --format='value(config.name)' | sort | diff ~/apis-before.txt -
    ```
 
+   If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`.
+
    The last command lists every API enabled since step 1 of this fallback. Any API listed there with `>` was enabled together with Cloud Build: disable it the same way. Cloud Trace must stay off in any case.
 
 ## Step 10: Deploy the service
@@ -371,9 +373,10 @@ PA16 outcome
 
 ### If it fails
 
-- Points 1 or 2 fail (a problem found by the checks of step 11 is a new issue and a PR to `main`; this one is the maintainer's decision): D15 and D20 do not stand as written. This is the maintainer's decision: try another podcast app (only the test changes), or open an issue to change D15 (HTTP Basic authentication or another mechanism), which needs its own design. Nothing else is decided until you do.
+- Points 1 or 2 fail: D15 and D20 do not stand as written. This is the maintainer's decision: try another podcast app (only the test changes), or open an issue to change D15 (HTTP Basic authentication or another mechanism), which needs its own design. Nothing else is decided until you do.
 - Only point 3 fails: D15 and D20 stand. Record that new episodes appear only when Castamatic is opened, and decide whether that is enough for the MVP.
 - Point 4 fails: it is a bug in the service: open an issue, fixed by a PR to `main`.
+- A problem found by the checks of step 11 is a new issue and a PR to `main`.
 
 ## Regenerating the token
 
@@ -401,6 +404,8 @@ If the project is abandoned, remove every resource of this runbook. If the Cloud
 gcloud services disable cloudbuild.googleapis.com
 gcloud storage rm --recursive "gs://${PROJECT_ID}_cloudbuild"
 ```
+
+If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`.
 
 Then, in this order:
 

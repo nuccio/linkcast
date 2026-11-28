@@ -49,7 +49,6 @@ BUCKET_FORMS = {
     "${BUCKET_NAME}",
     "${PROJECT_ID}_cloudbuild",
 }
-SA_FORMS = {"$SA"}
 
 
 def text(path: Path) -> str:
@@ -152,8 +151,8 @@ def test_runbook_holds_the_pieces_of_the_first_run():
         "set-cleanup-policies"
     )
     teardown = body[body.index("## Teardown") :]
+    assert "gcloud builds submit" in step9
     for part in (step9, teardown):
-        assert "gcloud builds submit" in step9
         assert "gcloud services disable cloudbuild.googleapis.com" in part
         assert 'gcloud storage rm --recursive "gs://${PROJECT_ID}_cloudbuild"' in part
     assert "--replication-policy=user-managed" in body
