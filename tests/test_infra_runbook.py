@@ -127,6 +127,26 @@ def test_cover_upload_and_checks():
     assert "## Changing the cover" in body
 
 
+def test_updating_the_service_section():
+    body = text(RUNBOOK)
+    assert "## Updating the service" in body
+    assert body.index("## Step 12:") < body.index("## Updating the service")
+    assert body.index("## Updating the service") < body.index("## Regenerating the token")
+    section = body[
+        body.index("## Updating the service") : body.index("## Regenerating the token")
+    ]
+    assert "./gcp-deploy.sh" in section
+    assert (
+        "gcloud auth login\n./gcp-deploy.sh\ngcloud auth revoke --all\n" in section
+    )
+    assert "no session is working" in section
+    cover = body[body.index("## Changing the cover") : body.index("## Teardown")]
+    assert "./gcp-deploy.sh" in cover
+    assert "(#updating-the-service)" in cover
+    assert "(#updating-the-service)" in body
+    assert "gcp-deploy.sh" in body[: body.index("## Before you start")]
+
+
 def test_internal_links_are_valid():
     for path in (RUNBOOK, GCP_DOC):
         body = text(path)

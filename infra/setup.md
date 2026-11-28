@@ -32,7 +32,7 @@ The only angle-bracket placeholders left are in prose, where a value is typed in
 - Budget: **$5 per month**, with alerts at 50%, 90% and 100% of actual spending and at 100% of forecast spending.
 - Service account `linkcast-run` gets `roles/datastore.user` in step 6. It is not used by #1; it is granted now so that later issues need no other IAM change. You may skip that one binding and grant it later.
 - Cloud Run: minimum 0 and maximum 1 instance, 512 MiB, 1 vCPU, CPU only during requests.
-- Cloud Build is a temporary fallback of step 9 only, used when Docker cannot push the image. Only the resources and IAM roles named here are created, with one temporary exception: the Cloud Build API and its bucket, removed at the end of step 9. No service account key is ever created.
+- Cloud Build is a fallback of step 9 for the first setup, used when Docker cannot push the image, and the build of every run of `gcp-deploy.sh` ("Updating the service"). Only the resources and IAM roles named here are created, with one temporary exception: the Cloud Build API and its bucket, enabled and removed again within step 9 or within each run of the script. No service account key is ever created.
 
 ## Before you start
 
@@ -397,6 +397,36 @@ PA16 outcome
 - Point 4 fails: it is a bug in the service: open an issue, fixed by a PR to `main`.
 - A problem found by the checks of step 11 is a new issue and a PR to `main`.
 
+## Updating the service
+
+After a merge to `main`, `gcp-deploy.sh` rebuilds the image with Cloud Build, redeploys the service and runs the checks of step 11, in one command. You run it yourself, in Terminal.app on the Mac, from the checkout. No session ever runs it. Deploy when no session is working: between the login and its revocation, the login sits in the usual gcloud configuration, where any process of your macOS user can use it.
+
+The three commands are one sequence. Type the first and the last by hand, the script never logs in or out:
+
+```bash
+gcloud auth login
+./gcp-deploy.sh
+gcloud auth revoke --all
+```
+
+Run the last one also when the script fails or stops.
+
+What it needs:
+
+- The Google Cloud CLI (`gcloud`), `git` and `curl` installed on the Mac. Installing the CLI is not a login.
+- `setup.sh` in the checkout root, with the same values as in Cloud Shell (the script reads it as data and never runs it).
+- A clean checkout: the script brings it to the latest `main` and refuses to run with local changes.
+- An active gcloud account, which is the login you just made, and no application default credentials.
+
+What it does and prints: it asks you to type `deploy` on the terminal, then runs these steps and prints only their names and `ok` or the failure: `terminal`, `checkout`, `variables`, `account`, `build`, `deploy`, `checks`, `result` and `cleanup`. The image is tagged with the commit. The service is deployed with a maximum of one instance, and the checks of step 11 must pass. At the end it prints the revision name and the image tag, and as its last line `Now run: gcloud auth revoke --all`. The feed token, the service address and the project id are never printed. The cleanup disables the Cloud Build API again, deletes its bucket and compares the enabled APIs with the list taken before the build.
+
+If it fails:
+
+- It names the step that failed. For `build` and `deploy` it keeps a log folder outside the repository and prints its path. Read the log, then delete the folder: it can contain the project id and the service address.
+- If the `cleanup` step failed, finish it by hand with the commands of point 4 of "If the push fails" in step 9.
+- A `PERMISSION_DENIED` that persists after the retries is not fixed by granting roles: stop and open an issue.
+- Do not skip `gcloud auth revoke --all`.
+
 ## Regenerating the token
 
 Add a new version and deploy a new revision. The old address stops working and Castamatic must be subscribed again.
@@ -428,7 +458,7 @@ gcloud run services update linkcast --region="$REGION" \
 
 Expected: a completion line for the upload, then a new revision serving 100 percent of traffic. Run the cover check of step 11 again with the new name (read the token into the shell variable first if the session is new); it must print `200 image/png`. Refresh the show in the podcast app. The old object can be deleted once the app shows the new cover.
 
-**For a project that already exists** (set up before the cover), run in this order: the cover upload command of step 8, then steps 9 to 11 (new image, deploy, checks), then refresh the show in the podcast app.
+**For a project that already exists** (set up before the cover), run in this order: the cover upload command of step 8, set `COVER_FILE` as above, then run `./gcp-deploy.sh` as described in [Updating the service](#updating-the-service) instead of steps 9 to 11 (new image, deploy, checks), then refresh the show in the podcast app.
 
 ## Teardown
 
