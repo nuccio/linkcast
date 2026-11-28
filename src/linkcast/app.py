@@ -1,4 +1,4 @@
-"""The Flask application: two token-protected routes and one log line per request."""
+"""The Flask application: three token-protected routes and one log line per request."""
 
 import logging
 import os
@@ -10,13 +10,20 @@ from urllib.parse import quote
 from flask import Flask, Response, request
 
 from linkcast.feed import build_feed
-from linkcast.storage import AudioStorage, is_valid_name
+from linkcast.storage import (
+    DEFAULT_COVER_FILE,
+    AudioStorage,
+    file_content_type,
+    is_valid_name,
+)
 from linkcast.token import token_matches, validate_token
 
 logger = logging.getLogger("linkcast")
 
 DEFAULT_PREFIX = "test/"
 DEFAULT_PORT = 8080
+# The route names of the request log and of the error log: one list, so they agree.
+ROUTES = ("feed", "episode", "file")
 
 
 @dataclass(frozen=True)
@@ -25,6 +32,7 @@ class Config:
     audio_bucket: str
     audio_prefix: str = DEFAULT_PREFIX
     port: int = DEFAULT_PORT
+    cover_file: str = DEFAULT_COVER_FILE
 
     @classmethod
     def from_env(cls, environ=None) -> "Config":
@@ -35,11 +43,15 @@ class Config:
         prefix = environ.get("AUDIO_PREFIX") or DEFAULT_PREFIX
         if not prefix.endswith("/"):
             prefix += "/"
+        cover_file = environ.get("COVER_FILE", DEFAULT_COVER_FILE)
+        if file_content_type(cover_file) is None:
+            raise ValueError("COVER_FILE must be a plain file name ending in .png")
         return cls(
             feed_token=validate_token(environ.get("FEED_TOKEN")),
             audio_bucket=bucket,
             audio_prefix=prefix,
             port=int(environ.get("PORT") or DEFAULT_PORT),
+            cover_file=cover_file,
         )
 
 
@@ -91,7 +103,7 @@ class _App(Flask):
     """Flask whose error log never contains the request path (it holds the token)."""
 
     def log_exception(self, exc_info):
-        route = request.endpoint if request.endpoint in ("feed", "episode") else "other"
+        route = request.endpoint if request.endpoint in ROUTES else "other"
         logger.error("error route=%s exception=%s", route, exc_info[0].__name__)
 
 
@@ -129,7 +141,9 @@ def create_app(config: Config | None = None, storage: AudioStorage | None = None
     def feed(token: str):
         if not authorized(token):
             return _not_found()
-        body = build_feed(storage.list_episodes(), f"https://{request.host}", token)
+        body = build_feed(
+            storage.list_episodes(), f"https://{request.host}", token, config.cover_file
+        )
         return Response(body, mimetype="application/rss+xml")
 
     @app.get(
@@ -163,6 +177,26 @@ def create_app(config: Config | None = None, storage: AudioStorage | None = None
             direct_passthrough=True,
         )
 
+    @app.get("/feed/<token>/<file>", endpoint="file", provide_automatic_options=False)
+    def file(token: str, file: str):
+        # Order: token, then name and allow-list, then the bucket (existence, size cap).
+        if not authorized(token):
+            return _not_found()
+        content_type = file_content_type(file)
+        if content_type is None:
+            return _not_found()
+        data = storage.get_file(file)
+        if data is None:
+            return _not_found()
+        headers = {
+            "Content-Length": str(len(data)),
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+        }
+        if request.method == "HEAD":
+            return Response(status=200, mimetype=content_type, headers=headers)
+        return Response(data, mimetype=content_type, headers=headers)
+
     # Every other address, and a method other than GET or HEAD on a valid
     # one, gets the same 404, so nothing tells a stranger the address exists.
     @app.errorhandler(500)
@@ -178,7 +212,7 @@ def create_app(config: Config | None = None, storage: AudioStorage | None = None
     def finish(response: Response) -> Response:
         response.headers["X-Robots-Tag"] = "noindex"
         # Route name, status, size and user agent only: never the path or the token.
-        route = request.endpoint if request.endpoint in ("feed", "episode") else "other"
+        route = request.endpoint if request.endpoint in ROUTES else "other"
         size = response.headers.get("Content-Length", "-")
         agent = _clean(request.headers.get("User-Agent", "-"))
         logger.info("request route=%s status=%d size=%s user_agent=%s", route, response.status_code, size, agent)

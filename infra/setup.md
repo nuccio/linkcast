@@ -179,13 +179,21 @@ FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token)
 
 Never write the token in the repository, on GitHub or in a chat.
 
-## Step 8: Upload the test episode
+## Step 8: Upload the test episode and the cover
 
 ```bash
 gcloud storage cp infra/test-episode.mp3 "gs://$BUCKET_NAME/test/test-episode.mp3"
 ```
 
 Expected: a `Copying file://infra/test-episode.mp3 to ...` line with the destination in your bucket, and a completion line.
+
+Then upload the cover, from the checkout:
+
+```bash
+gcloud storage cp assets/cover-art/linkcast-cover-3000.png "gs://$BUCKET_NAME/test/linkcast-cover-v1.png"
+```
+
+Expected: a `Copying file://assets/cover-art/linkcast-cover-3000.png to ...` line with the destination in your bucket, and a completion line. The name must be the one the feed uses: the setting `COVER_FILE`, which defaults to `linkcast-cover-v1.png`. The deploy command of step 10 does not set it, so the default applies.
 
 ## Step 9: Artifact Registry and image
 
@@ -324,9 +332,19 @@ curl -s -o /dev/null -w '%{http_code}\n' "$SERVICE_URL/feed/wrong-token/episodes
 curl -s -o /dev/null -w '%{http_code}\n' "$SERVICE_URL/feed/feed.xml"
 curl -s -o /dev/null -w '%{http_code}\n' "$SERVICE_URL/feed//feed.xml"
 curl -s -o /dev/null -w '%{http_code}\n' "$SERVICE_URL/episodes/test-episode.mp3"
+
+# Cover with the right token: 200 image/png
+curl -s -o /dev/null -w '%{http_code} %{content_type}\n' \
+  "$SERVICE_URL/feed/$FEED_TOKEN/linkcast-cover-v1.png"
+
+# Cover with a wrong token: 404
+curl -s -o /dev/null -w '%{http_code}\n' "$SERVICE_URL/feed/wrong-token/linkcast-cover-v1.png"
+
+# The episode through the file route (only .png files are served there): 404
+curl -s -o /dev/null -w '%{http_code}\n' "$SERVICE_URL/feed/$FEED_TOKEN/test-episode.mp3"
 ```
 
-Expected output, in order: `200`, `206`, then `404` five times. If a result differs, stop: the first two failing means the deploy or the bucket access is wrong; a 200 or 206 where a 404 is expected is a bug in the service: open an issue, fixed by a PR to `main`.
+Expected output, in order: `200`, `206`, then `404` five times, then `200 image/png`, then `404` twice. If a result differs, stop: the first two failing means the deploy or the bucket access is wrong, and `200 image/png` missing means the cover was not uploaded under the name the feed uses (step 8); a 200 or 206 where a 404 is expected is a bug in the service: open an issue, fixed by a PR to `main`.
 
 Check that Cloud Trace is still off (the deploy must not have turned it on):
 
@@ -342,7 +360,7 @@ Also check that the request log is not recording the token: in Logging, the log 
 
 Done on the iPhone. The full address is `<SERVICE_URL>/feed/<FEED_TOKEN>/feed.xml`; send it to the phone by a private channel you trust and do not post it anywhere. Do not send it through apps that fetch link previews on their servers.
 
-1. **Subscribe with the token in the address.** In Castamatic add a podcast by address and paste the full address. Expected: the show "LinkCast (test)" appears with one episode.
+1. **Subscribe with the token in the address.** In Castamatic add a podcast by address and paste the full address. Expected: the show "LinkCast (test)" appears with one episode and with its cover.
 2. **Download with the same token.** Download the test episode and play it to the end. Expected: it downloads and plays; the service's log shows `episode` requests answered 200 or 206.
 3. **Refresh in the background.** In Cloud Shell upload a second copy under another name, without deploying:
 
@@ -357,7 +375,7 @@ Done on the iPhone. The full address is `<SERVICE_URL>/feed/<FEED_TOKEN>/feed.xm
    ```
 
 4. **The token is required.** From Safari on the iPhone or from Cloud Shell, the feed and the MP3 with a wrong token and without a token answer 404 (the checks of step 11).
-5. **Who fetches the feed.** The user agents in the service's own log tell whether the refresh comes from the iPhone or from Castamatic's own servers. If it comes from their servers, the token leaves your devices: record this and decide whether it is acceptable.
+5. **Who fetches the feed.** The user agents in the service's own log, for the `feed` requests and for the `file` requests of the cover, tell whether the refresh and the artwork come from the iPhone or from Castamatic's own servers (an app may fetch the artwork from its own servers). If it comes from their servers, the token leaves your devices: record this and decide whether it is acceptable.
 
 ### Recording the outcome
 
@@ -396,6 +414,21 @@ Expected: `Created version [2] of the secret [feed-token].` and a new revision s
 ```bash
 FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token)
 ```
+
+## Changing the cover
+
+A new cover always gets a new name, so that apps fetch the new image instead of keeping the old one (the service tells them to cache it for a year). Upload the new PNG under the next number, point the service at it, and check it:
+
+```bash
+gcloud storage cp assets/cover-art/linkcast-cover-3000.png "gs://$BUCKET_NAME/test/linkcast-cover-v2.png"
+
+gcloud run services update linkcast --region="$REGION" \
+  --update-env-vars=COVER_FILE=linkcast-cover-v2.png
+```
+
+Expected: a completion line for the upload, then a new revision serving 100 percent of traffic. Run the cover check of step 11 again with the new name (read the token into the shell variable first if the session is new); it must print `200 image/png`. Refresh the show in the podcast app. The old object can be deleted once the app shows the new cover.
+
+**For a project that already exists** (set up before the cover), run in this order: the cover upload command of step 8, then steps 9 to 11 (new image, deploy, checks), then refresh the show in the podcast app.
 
 ## Teardown
 

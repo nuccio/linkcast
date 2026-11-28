@@ -12,17 +12,23 @@ import pytest
 
 from helpers import AUDIO, TOKEN  # noqa: F401
 
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+COVER = PNG_SIGNATURE + b"cover-bytes"
+
 if importlib.util.find_spec("flask") is None:
     collect_ignore_glob = ["test_*.py"]
 
 class FakeBlob:
-    def __init__(self, name, data, created):
+    def __init__(self, name, data, created, size="auto", generation=1):
         self.name = name
         self.data = data
-        self.size = len(data)
+        self.size = len(data) if size == "auto" else size
         self.time_created = created
+        self.generation = generation
+        self.downloads = []  # the options of every download
 
-    def download_as_bytes(self, start=None, end=None):
+    def download_as_bytes(self, start=None, end=None, **options):
+        self.downloads.append({"start": start, "end": end, **options})
         start = 0 if start is None else start
         end = len(self.data) - 1 if end is None else end
         return self.data[start : end + 1]
@@ -31,11 +37,14 @@ class FakeBlob:
 class FakeBucket:
     def __init__(self, blobs):
         self.blobs = {b.name: b for b in blobs}
+        self.reads = []  # every call that reaches the bucket
 
     def list_blobs(self, prefix=""):
+        self.reads.append(("list", prefix))
         return [b for n, b in sorted(self.blobs.items()) if n.startswith(prefix)]
 
     def get_blob(self, name):
+        self.reads.append(("get", name))
         return self.blobs.get(name)
 
 
@@ -45,6 +54,9 @@ def blobs():
         FakeBlob("test/test-episode.mp3", AUDIO, datetime(2026, 11, 1, 10, 0, tzinfo=timezone.utc)),
         FakeBlob("test/second.mp3", b"abc", datetime(2026, 11, 2, 10, 0, tzinfo=timezone.utc)),
         FakeBlob("test/notes.txt", b"x", datetime(2026, 11, 3, tzinfo=timezone.utc)),
+        FakeBlob("test/linkcast-cover-v1.png", COVER, datetime(2026, 11, 3, tzinfo=timezone.utc)),
+        FakeBlob("test/big.png", PNG_SIGNATURE + b"\0" * (2 * 1024 * 1024), datetime(2026, 11, 3, tzinfo=timezone.utc)),
+        FakeBlob("other/outside.png", COVER, datetime(2026, 11, 3, tzinfo=timezone.utc)),
         FakeBlob("other/outside.mp3", b"x", datetime(2026, 11, 3, tzinfo=timezone.utc)),
     ]
 
