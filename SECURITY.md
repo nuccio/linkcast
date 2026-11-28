@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Do not open a public issue. Use **Security → Report a vulnerability** on GitHub, which reaches the maintainer privately. This includes any way to add links without the API secret, to read the feed or the MP3 files without the token, to get past the daily episode limit, or to reach the web UI without IAP.
+Do not open a public issue. Use **Security → Report a vulnerability** on GitHub, which reaches the maintainer privately. This includes any way to add links without the API secret, to read the feed or the files of the feed (the MP3 files and the cover) without the token, to get past the daily episode limit, or to reach the web UI without IAP.
 
 ## Supported versions
 
