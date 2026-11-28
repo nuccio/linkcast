@@ -399,15 +399,16 @@ FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token)
 
 ## Teardown
 
-If the project is abandoned, remove every resource of this runbook. If the Cloud Build fallback of step 9 was used and not cleaned up, start with it. The first line makes the shell stop if one of the variables is empty (for example after skipping `source setup.sh`), so no bucket address is built from an empty name:
+If the project is abandoned, remove every resource of this runbook. If the Cloud Build fallback of step 9 was used and not cleaned up, start with it. The first line prints an error if one of the variables is empty (for example after skipping `source setup.sh`). In an interactive shell it does not stop the lines pasted after it, so if you see the error, stop, run `source setup.sh` and start again; the `:?` in the bucket address then refuses an empty name as well:
 
 ```bash
 : "${PROJECT_ID:?}" "${REGION:?}" "${BUCKET_NAME:?}" "${SA:?}"
 gcloud services disable cloudbuild.googleapis.com
 gcloud storage rm --recursive "gs://${PROJECT_ID:?}_cloudbuild"
+gcloud storage ls | grep _cloudbuild
 ```
 
-If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
+The `grep` should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too. If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
 
 Then, in this order:
 

@@ -20,8 +20,11 @@ The maintainer creates these resources by hand, following [`infra/setup.md`](../
 | Secret `feed-token` in Secret Manager | The feed token, read by the service at start |
 | Artifact Registry repository `linkcast`, keeping the last 2 images | Holds the container image |
 | Cloud Run service `linkcast` | Serves the feed and the MP3 files, only with the right token |
+| Cloud Build API and its `<project id>_cloudbuild` bucket | Temporary, only if Docker cannot push in step 9; disabled and deleted at the end of the step |
 
 IAM roles: `roles/storage.objectViewer` on the bucket, `roles/secretmanager.secretAccessor` on the secret and `roles/datastore.user` on the project (optional: not used by #1, the maintainer may skip it and grant it with #3 or #4), all for `linkcast-run`; `roles/run.invoker` for `allUsers` on the service only. No service account key is created.
+
+The runbook takes the project id, the region, the bucket name and two derived values from shell variables. The maintainer copies [`infra/env.example.sh`](../infra/env.example.sh) to a local `setup.sh`, fills it in and sources it. Git ignores `setup.sh`; it holds the real values and is never committed.
 
 Cloud Translation and Text-to-Speech are not enabled by #1. The runbook ends with the Castamatic test and a teardown section that removes everything.
 
