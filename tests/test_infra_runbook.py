@@ -12,6 +12,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 RUNBOOK = REPO_ROOT / "infra" / "setup.md"
 GCP_DOC = REPO_ROOT / "docs" / "gcp-project.md"
 TEST_MP3 = REPO_ROOT / "infra" / "test-episode.mp3"
+ENV_EXAMPLE = REPO_ROOT / "infra" / "env.example.sh"
 
 STEPS = [
     "Budget with alerts",
@@ -35,6 +36,20 @@ PLACEHOLDERS = {
     "<SERVICE_URL>",
     "<FEED_TOKEN>",
 }
+
+VARIABLES = {"PROJECT_ID", "REGION", "BUCKET_NAME", "SA", "IMAGE"}
+READ_VALUES = {"FEED_TOKEN", "SERVICE_URL", "HOME"}
+
+# The forms of the shell variables that stand for an identifier, with or
+# without double quotes, and the Cloud Build bucket.
+PROJECT_FORMS = {"<PROJECT_ID>", "$PROJECT_ID", "${PROJECT_ID}"}
+BUCKET_FORMS = {
+    "<BUCKET_NAME>",
+    "$BUCKET_NAME",
+    "${BUCKET_NAME}",
+    "${PROJECT_ID}_cloudbuild",
+}
+SA_FORMS = {"$SA"}
 
 
 def text(path: Path) -> str:
@@ -108,30 +123,89 @@ def test_placeholders_only():
     body = text(RUNBOOK)
     used = set(re.findall(r"<[A-Z_]+>", body))
     assert used <= PLACEHOLDERS, used - PLACEHOLDERS
-    assert "<PROJECT_ID>" in used and "<BUCKET_NAME>" in used
+    assert "<PROJECT_ID>" in used
+
+
+def bash_blocks(markdown: str) -> list[str]:
+    return re.findall(r"```bash\n(.*?)```", markdown, flags=re.DOTALL)
+
+
+def test_bash_blocks_use_only_known_variables_and_no_placeholders():
+    blocks = bash_blocks(text(RUNBOOK))
+    assert blocks
+    for block in blocks:
+        assert not re.search(r"<[A-Z_]+>", block), block
+        used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", block))
+        assert used <= VARIABLES | READ_VALUES, used - VARIABLES - READ_VALUES
+
+
+def test_runbook_has_no_trace_of_the_old_branch_model():
+    body = text(RUNBOOK)
+    assert "issue/1/base" not in body
+    assert "final PR" not in body
+
+
+def test_runbook_holds_the_pieces_of_the_first_run():
+    body = text(RUNBOOK)
+    step9 = body[body.index("## Step 9:") : body.index("## Step 10:")]
+    assert step9.index("cat > \"$HOME/cleanup.json\" <<'EOF'") < step9.index(
+        "set-cleanup-policies"
+    )
+    teardown = body[body.index("## Teardown") :]
+    for part in (step9, teardown):
+        assert "gcloud builds submit" in step9
+        assert "gcloud services disable cloudbuild.googleapis.com" in part
+        assert 'gcloud storage rm --recursive "gs://${PROJECT_ID}_cloudbuild"' in part
+    assert "--replication-policy=user-managed" in body
+    step10 = body[body.index("## Step 10:") : body.index("## Step 11:")]
+    assert "autoscaling.knative.dev/maxScale" in step10
+    assert step10.index("gcloud run deploy") < step10.index("maxScale")
+    assert 'logName="projects/$PROJECT_ID/logs/' in body
+    assert "printf '%s\\n'" in body
+
+
+def test_env_example_has_the_five_variables_and_placeholders_only():
+    body = text(ENV_EXAMPLE)
+    assert identifier_problems(body) == []
+    exports = dict(re.findall(r'^export (\w+)="([^"]*)"$', body, flags=re.MULTILINE))
+    assert set(exports) == VARIABLES
+    assert exports["PROJECT_ID"] == "<PROJECT_ID>"
+    assert exports["BUCKET_NAME"] == "<BUCKET_NAME>"
+    assert "${PROJECT_ID}" in exports["SA"]
+    assert "${PROJECT_ID}" in exports["IMAGE"] and "${REGION}" in exports["IMAGE"]
+    assert "FEED_TOKEN" not in re.sub(r"#.*", "", body)
+    assert "SERVICE_URL" not in re.sub(r"#.*", "", body)
+
+
+def clean(value: str) -> str:
+    return value.strip("\"'")
 
 
 def identifier_problems(body: str) -> list[str]:
-    """Return one line per value that should be a placeholder but is not."""
+    """Return one line per value that should be a variable or placeholder."""
     problems = []
     if re.search(r"run\.app\b", body):
         problems.append("service address")
     patterns = {
-        "service account": (r"@([\w.-]+)\.iam\.gserviceaccount\.com", "<PROJECT_ID>"),
-        "bucket": (r"gs://([^\s/]+)", "<BUCKET_NAME>"),
-        "AUDIO_BUCKET": (r"AUDIO_BUCKET=([^\s,]+)", "<BUCKET_NAME>"),
-        "--project": (r"--project[= ](\S+)", "<PROJECT_ID>"),
-        "config project": (r"config set project (\S+)", "<PROJECT_ID>"),
-        "image path": (r"-docker\.pkg\.dev/([^/\s]+)/", "<PROJECT_ID>"),
+        "service account": (
+            r"@([^\s@/\"']+?)\.iam\.gserviceaccount\.com",
+            PROJECT_FORMS,
+        ),
+        "bucket": (r"gs://([^\s/]+)", BUCKET_FORMS),
+        "AUDIO_BUCKET": (r"AUDIO_BUCKET=([^\s,]+)", BUCKET_FORMS),
+        "--project": (r"--project[= ](\S+)", PROJECT_FORMS),
+        "config project": (r"config set project (\S+)", PROJECT_FORMS),
+        "image path": (r"-docker\.pkg\.dev/([^/\s]+)/", PROJECT_FORMS),
         "project binding": (
             r"projects (?:add|remove)-iam-policy-binding (\S+)",
-            "<PROJECT_ID>",
+            PROJECT_FORMS,
         ),
+        "log name": (r"projects/([^/\s]+)/logs/", PROJECT_FORMS),
     }
-    for name, (pattern, placeholder) in patterns.items():
+    for name, (pattern, allowed) in patterns.items():
         for match in re.findall(pattern, body):
-            if match != placeholder:
-                problems.append(f"{name}: {match}")
+            if clean(match) not in allowed:
+                problems.append(f"{name}: {clean(match)}")
     for match in re.findall(r"/feed/([^/\s\"]*)/", body):
         if match not in {"<FEED_TOKEN>", "$FEED_TOKEN", "wrong-token", ""}:
             problems.append(f"feed token: {match}")
@@ -142,7 +216,7 @@ def identifier_problems(body: str) -> list[str]:
 
 
 def test_no_identifiers_or_tokens():
-    for path in (RUNBOOK, GCP_DOC):
+    for path in (RUNBOOK, GCP_DOC, ENV_EXAMPLE):
         assert identifier_problems(text(path)) == [], path
 
 
@@ -156,6 +230,11 @@ def test_identifier_check_fails_on_real_looking_values():
         "gcloud storage cp x gs://my-real-bucket/test/x.mp3\n"
         "linkcast-run@linkcast-123456.iam.gserviceaccount.com\n"
         "gcloud run deploy --project=linkcast-123456\n"
+        'filter logName="projects/linkcast-123456/logs/run.googleapis.com%2Frequests"\n'
+        'gcloud storage rm "gs://linkcast-123456_cloudbuild"\n'
+        'gcloud config set project "linkcast-123456"\n'
+        'gcloud storage cp x "gs://my-real-bucket/x"\n'
+        'AUDIO_BUCKET="$BUCKET_NAME",x AUDIO_BUCKET=real-b,y\n'
     )
     problems = identifier_problems(sample)
     for expected in (
@@ -168,8 +247,30 @@ def test_identifier_check_fails_on_real_looking_values():
         "bucket: my-real-bucket",
         "service account: linkcast-123456",
         "--project: linkcast-123456",
+        "log name: linkcast-123456",
+        "bucket: linkcast-123456_cloudbuild",
+        "config project: linkcast-123456",
+        "bucket: my-real-bucket",
+        "AUDIO_BUCKET: real-b",
     ):
         assert expected in problems, expected
+
+
+def test_identifier_check_accepts_the_variable_forms():
+    sample = (
+        'gcloud config set project "$PROJECT_ID"\n'
+        'gcloud storage buckets create "gs://$BUCKET_NAME" --location="$REGION"\n'
+        "gcloud storage rm gs://${BUCKET_NAME}/x\n"
+        'gcloud storage rm --recursive "gs://${PROJECT_ID}_cloudbuild"\n'
+        '--set-env-vars="AUDIO_BUCKET=$BUCKET_NAME,AUDIO_PREFIX=test/"\n'
+        '--member="serviceAccount:$SA"\n'
+        'gcloud projects add-iam-policy-binding "${PROJECT_ID}" --member=x\n'
+        'docker push "${REGION}-docker.pkg.dev/$PROJECT_ID/linkcast/linkcast:v1"\n'
+        'logName="projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests"\n'
+        "linkcast-run@${PROJECT_ID}.iam.gserviceaccount.com\n"
+        'curl "$SERVICE_URL/feed/$FEED_TOKEN/feed.xml"\n'
+    )
+    assert identifier_problems(sample) == []
 
 
 def test_token_like_check_catches_a_token():

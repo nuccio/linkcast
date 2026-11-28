@@ -4,19 +4,27 @@ This runbook sets up the LinkCast infrastructure of issue #1 and proves that the
 
 ![Architecture of #1](../docs/diagrams/issue-1-architecture.svg)
 
-Read the whole runbook before starting. Do the steps in order: the Logging exclusion (step 3) must exist before the service is deployed (step 10), so that no request carrying the token is ever logged.
+This runbook is the single source of truth for the setup. It can be run again, unchanged, from `main` on a new project: every command uses shell variables, set once from a local file. Read the whole runbook before starting. Do the steps in order: the Logging exclusion (step 3) must exist before the service is deployed (step 10), so that no request carrying the token is ever logged.
 
-## Placeholders
+## Variables
 
-Nothing real is written in this repository, which is public. Replace each placeholder when you type a command, and never paste the real value on GitHub.
+Nothing real is written in this repository, which is public. Every command uses the shell variables below, which you set from a local file (see "Before you start"), so commands can be pasted unchanged. Never paste a real value on GitHub.
 
-| Placeholder | Meaning |
+| Variable | Meaning |
 |---|---|
-| `<PROJECT_ID>` | The id of the existing GCP project named LinkCast |
-| `<BILLING_ACCOUNT_ID>` | The id of the billing account linked to the project |
-| `<BUCKET_NAME>` | A globally unique bucket name you choose in step 5 |
-| `<SERVICE_URL>` | The address Cloud Run gives to the service in step 10 |
-| `<FEED_TOKEN>` | The random token made in step 7 |
+| `PROJECT_ID` | The id of the existing GCP project named LinkCast |
+| `REGION` | The region of every regional resource (`europe-west1`) |
+| `BUCKET_NAME` | A globally unique bucket name you choose (used in step 5) |
+| `SA` | The address of the service account of step 4; derived from `PROJECT_ID` |
+| `IMAGE` | The full name of the container image of step 9; derived from `REGION` and `PROJECT_ID` |
+
+Two more values are read from GCP into the shell and are never written in a file: `FEED_TOKEN` (step 7) and `SERVICE_URL` (step 10). In a new Cloud Shell session, go back to the checkout and load the variables again, then repeat the two read lines you need:
+
+```bash
+cd linkcast && source setup.sh
+```
+
+The only angle-bracket placeholders left are in prose, where a value is typed in the console (step 1: the project id in the budget scope and the billing account) or described in words (the full feed address of step 12). They are never in a command.
 
 ## Choices of the design
 
@@ -24,27 +32,33 @@ Nothing real is written in this repository, which is public. Replace each placeh
 - Budget: **$5 per month**, with alerts at 50%, 90% and 100% of actual spending and at 100% of forecast spending.
 - Service account `linkcast-run` gets `roles/datastore.user` in step 6. It is not used by #1; it is granted now so that later issues need no other IAM change. You may skip that one binding and grant it later.
 - Cloud Run: minimum 0 and maximum 1 instance, 512 MiB, 1 vCPU, CPU only during requests.
-- Only the resources and IAM roles named here are created. No service account key is ever created.
+- Cloud Build is a temporary fallback of step 9 only, used when Docker cannot push the image. Only the resources and IAM roles named here are created, with one temporary exception: the Cloud Build API and its bucket, removed at the end of step 9. No service account key is ever created.
 
 ## Before you start
 
-In Cloud Shell, open the project and the repository at the head branch of the final PR of #1 (the final PR is merged only after the Castamatic test):
+In Cloud Shell, clone `main`, make your local copy of the variables file, fill it in, load it and open the project:
 
 ```bash
-gcloud config set project <PROJECT_ID>
-gcloud config set run/region europe-west1
-git clone https://github.com/nuccio/linkcast.git
-cd linkcast
-git checkout issue/1/base
+git clone https://github.com/nuccio/linkcast.git && cd linkcast
+cp infra/env.example.sh setup.sh
 ```
 
-Expected: `Updated property [core/project].`, then `Updated property [run/region].`, and the checkout succeeds.
+Edit `setup.sh` with a text editor: set `PROJECT_ID` and `BUCKET_NAME` (and `REGION` if you chose another one). Git ignores `setup.sh`, so the real values stay out of every commit; never commit it, force-add it or paste it anywhere. Then:
+
+```bash
+source setup.sh
+git check-ignore setup.sh
+gcloud config set project "$PROJECT_ID"
+gcloud config set run/region "$REGION"
+```
+
+Expected: `git check-ignore` prints `setup.sh` (it is ignored), then `Updated property [core/project].` and `Updated property [run/region].`
 
 ## Step 1: Budget with alerts
 
 In the console: Billing, select the billing account, Budgets & alerts, Create budget.
 
-- Scope: only the project `<PROJECT_ID>`, all services.
+- Scope: only the project `<PROJECT_ID>`, all services. The console does not read your shell: type the real project id there (`echo "$PROJECT_ID"` prints it).
 - Amount: specified amount, **$5** per month.
 - Alert thresholds: 50% actual, 90% actual, 100% actual and 100% forecasted.
 - Notifications: e-mail to the billing account administrators.
@@ -83,8 +97,16 @@ In the console: Logging, Logs Router: edit the `_Default` sink, and under "Exclu
 ```text
 resource.type="cloud_run_revision"
 resource.labels.service_name="linkcast"
-log_id("run.googleapis.com/requests")
+logName="projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests"
 ```
+
+The console does not expand `$PROJECT_ID`. This line prints the filter with the real project id, to copy into the console (the output is for your terminal only, never for GitHub):
+
+```bash
+printf '%s\n' 'resource.type="cloud_run_revision"' 'resource.labels.service_name="linkcast"' "logName=\"projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests\""
+```
+
+An equivalent form of the last line is `log_id("run.googleapis.com/requests")`.
 
 Expected: the exclusion is listed on the `_Default` sink, enabled. The service's own one-line logs (route, status, size, user agent; never the path) are in a different log and are not excluded. If this step is missed and the service has already been used, the token is in the logs: regenerate it (see "Regenerating the token").
 
@@ -95,30 +117,30 @@ gcloud iam service-accounts create linkcast-run \
   --display-name="LinkCast Cloud Run service"
 ```
 
-Expected: `Created service account [linkcast-run].` The account address is `linkcast-run@<PROJECT_ID>.iam.gserviceaccount.com`.
+Expected: `Created service account [linkcast-run].` The address of the new account is what `$SA` holds.
 
 ## Step 5: Bucket
 
 ```bash
-gcloud storage buckets create gs://<BUCKET_NAME> \
-  --location=europe-west1 \
+gcloud storage buckets create "gs://$BUCKET_NAME" \
+  --location="$REGION" \
   --uniform-bucket-level-access \
   --public-access-prevention
 
-gcloud storage buckets add-iam-policy-binding gs://<BUCKET_NAME> \
-  --member="serviceAccount:linkcast-run@<PROJECT_ID>.iam.gserviceaccount.com" \
+gcloud storage buckets add-iam-policy-binding "gs://$BUCKET_NAME" \
+  --member="serviceAccount:$SA" \
   --role="roles/storage.objectViewer"
 ```
 
-Expected: `Creating gs://<BUCKET_NAME>/...`, then the updated IAM policy listing the binding. The bucket is private; only `linkcast-run` can read it, and only this bucket.
+Expected: a `Creating` line with your bucket name, then the updated IAM policy listing the binding. The bucket is private; only `linkcast-run` can read it, and only this bucket.
 
 ## Step 6: Firestore
 
 ```bash
-gcloud firestore databases create --location=europe-west1 --type=firestore-native
+gcloud firestore databases create --location="$REGION" --type=firestore-native
 
-gcloud projects add-iam-policy-binding <PROJECT_ID> \
-  --member="serviceAccount:linkcast-run@<PROJECT_ID>.iam.gserviceaccount.com" \
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:$SA" \
   --role="roles/datastore.user" --condition=None
 ```
 
@@ -126,14 +148,26 @@ Expected: the `(default)` database is created in Native mode and stays empty; th
 
 ## Step 7: Secret with the feed token
 
-Make the token in Cloud Shell and store it directly, without printing it:
+Make the token in Cloud Shell and store it directly, without printing it. **The replication policy of a secret cannot be changed after the secret is created: choose now.** The default is automatic replication (what the first setup used):
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" \
   | gcloud secrets create feed-token --data-file=-
+```
 
+To keep the secret in the region only, run this command instead of the one above:
+
+```bash
+python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" \
+  | gcloud secrets create feed-token --data-file=- \
+    --replication-policy=user-managed --locations="$REGION"
+```
+
+Then give the service account access:
+
+```bash
 gcloud secrets add-iam-policy-binding feed-token \
-  --member="serviceAccount:linkcast-run@<PROJECT_ID>.iam.gserviceaccount.com" \
+  --member="serviceAccount:$SA" \
   --role="roles/secretmanager.secretAccessor"
 ```
 
@@ -148,21 +182,22 @@ Never write the token in the repository, on GitHub or in a chat.
 ## Step 8: Upload the test episode
 
 ```bash
-gcloud storage cp infra/test-episode.mp3 gs://<BUCKET_NAME>/test/test-episode.mp3
+gcloud storage cp infra/test-episode.mp3 "gs://$BUCKET_NAME/test/test-episode.mp3"
 ```
 
-Expected: `Copying file://infra/test-episode.mp3 to gs://<BUCKET_NAME>/test/test-episode.mp3` and a completion line.
+Expected: a `Copying file://infra/test-episode.mp3 to ...` line with the destination in your bucket, and a completion line.
 
 ## Step 9: Artifact Registry and image
 
 ```bash
 gcloud artifacts repositories create linkcast \
-  --repository-format=docker --location=europe-west1
+  --repository-format=docker --location="$REGION"
 ```
 
-Expected: `Created repository [linkcast].` Now add a cleanup policy that keeps the last 2 images. A `Keep` policy alone deletes nothing, so the file has a `Delete` policy for everything else next to it. Save this as `~/cleanup.json` in Cloud Shell (your home directory, outside the repository):
+Expected: `Created repository [linkcast].` Now add a cleanup policy that keeps the last 2 images. A `Keep` policy alone deletes nothing, so the file has a `Delete` policy for everything else next to it. Create `~/cleanup.json` in Cloud Shell (your home directory, outside the repository):
 
-```json
+```bash
+cat > "$HOME/cleanup.json" <<'EOF'
 [
   {
     "name": "keep-last-2",
@@ -175,43 +210,95 @@ Expected: `Created repository [linkcast].` Now add a cleanup policy that keeps t
     "condition": {"tagState": "any"}
   }
 ]
+EOF
 ```
 
 ```bash
 gcloud artifacts repositories set-cleanup-policies linkcast \
-  --location=europe-west1 --policy="$HOME/cleanup.json" --no-dry-run
+  --location="$REGION" --policy="$HOME/cleanup.json" --no-dry-run
 ```
 
 Expected: the command prints the two policies (`keep-last-2` and `delete-others`) now set on the repository; any image beyond the 2 most recent is deleted. Then build and push the image with Docker in Cloud Shell (it uses your own login and adds no IAM):
 
 ```bash
-gcloud auth configure-docker europe-west1-docker.pkg.dev
-docker build -t europe-west1-docker.pkg.dev/<PROJECT_ID>/linkcast/linkcast:v1 .
-docker push europe-west1-docker.pkg.dev/<PROJECT_ID>/linkcast/linkcast:v1
+gcloud auth configure-docker "${REGION}-docker.pkg.dev"
+docker build -t "$IMAGE" .
+docker push "$IMAGE"
 ```
 
 Expected: the build ends with `Successfully tagged ...` and the push with a `digest: sha256:...` line.
+
+### If the push fails
+
+On 2026-11-28 the push ended with a connection refused error, while `curl` to the registry worked. If the same happens, build the image with Cloud Build instead. This is a temporary exception to "only the resources named here": it enables one extra API and creates one bucket, and you remove both at the end of this step. Run it from the checkout.
+
+1. Note the APIs that are enabled now:
+
+   ```bash
+   gcloud services list --enabled --format='value(config.name)' | sort > ~/apis-before.txt
+   ```
+
+2. Build and push:
+
+   ```bash
+   gcloud builds submit --tag "$IMAGE" --region="$REGION" .
+   ```
+
+   It asks to enable the Cloud Build API: answering yes is your choice at run time. Right after the API is enabled a `PERMISSION_DENIED` can appear: wait a few minutes and retry. If it persists, stop. Do not grant roles to any account: that is an IAM change, which needs its own issue.
+
+   The command creates a bucket named `<project id>_cloudbuild`, uploads the checkout to it (filtered by `.gitignore`, because the repository has no `.gcloudignore`, so the local `setup.sh` is not uploaded) and runs the build as a Google-managed service account, not as `linkcast-run`.
+
+3. Check that the image is there (the `v1` tag is listed):
+
+   ```bash
+   gcloud artifacts docker images list "${REGION}-docker.pkg.dev/$PROJECT_ID/linkcast"
+   ```
+
+4. Remove what the fallback added:
+
+   ```bash
+   gcloud services disable cloudbuild.googleapis.com
+   gcloud storage rm --recursive "gs://${PROJECT_ID}_cloudbuild"
+   gcloud services list --enabled --format='value(config.name)' | sort | diff ~/apis-before.txt -
+   ```
+
+   The last command lists every API enabled since step 1 of this fallback. Any API listed there with `>` was enabled together with Cloud Build: disable it the same way. Cloud Trace must stay off in any case.
 
 ## Step 10: Deploy the service
 
 ```bash
 gcloud run deploy linkcast \
-  --image=europe-west1-docker.pkg.dev/<PROJECT_ID>/linkcast/linkcast:v1 \
-  --region=europe-west1 \
-  --service-account=linkcast-run@<PROJECT_ID>.iam.gserviceaccount.com \
-  --set-env-vars=AUDIO_BUCKET=<BUCKET_NAME>,AUDIO_PREFIX=test/ \
+  --image="$IMAGE" \
+  --region="$REGION" \
+  --service-account="$SA" \
+  --set-env-vars="AUDIO_BUCKET=$BUCKET_NAME,AUDIO_PREFIX=test/" \
   --set-secrets=FEED_TOKEN=feed-token:latest \
   --min-instances=0 --max-instances=1 \
   --memory=512Mi --cpu=1 --cpu-throttling \
   --allow-unauthenticated
 ```
 
-Expected: `Service [linkcast] revision [linkcast-00001-...] has been deployed and is serving 100 percent of traffic.` and a line `Service URL: <SERVICE_URL>`. Public access (`roles/run.invoker` for `allUsers` on this service only) is needed because a podcast app cannot log in; the token is the protection. If the command asks to enable an API or to create a repository, answer no and stop: it means a step above was missed.
+Expected: `Service [linkcast] revision [linkcast-00001-...] has been deployed and is serving 100 percent of traffic.` and a line `Service URL: ...`. Public access (`roles/run.invoker` for `allUsers` on this service only) is needed because a podcast app cannot log in; the token is the protection. If the command asks to enable an API or to create a repository, answer no and stop: it means a step above was missed.
+
+**`--max-instances=1` must be in the command.** Without it Cloud Run applies its own default maximum (the first setup ended up with 20), and the cost ceiling of the design is lost. Check the maximum of the live revision; the expected output is `1`:
+
+```bash
+gcloud run services describe linkcast --region="$REGION" \
+  --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale")'
+```
+
+If it prints anything else, fix it:
+
+```bash
+gcloud run services update linkcast --region="$REGION" --max-instances=1
+```
+
+A second way to read the value is the console: Cloud Run, the service `linkcast`, Revisions. The `--format` path above is verified on the first run; if it prints nothing, use the console.
 
 Keep the address in a shell variable of the same session:
 
 ```bash
-SERVICE_URL=$(gcloud run services describe linkcast --region=europe-west1 --format='value(status.url)')
+SERVICE_URL=$(gcloud run services describe linkcast --region="$REGION" --format='value(status.url)')
 ```
 
 ## Step 11: Checks from Cloud Shell
@@ -236,7 +323,7 @@ curl -s -o /dev/null -w '%{http_code}\n' "$SERVICE_URL/feed//feed.xml"
 curl -s -o /dev/null -w '%{http_code}\n' "$SERVICE_URL/episodes/test-episode.mp3"
 ```
 
-Expected output, in order: `200`, `206`, then `404` five times. If a result differs, stop: the first two failing means the deploy or the bucket access is wrong; a 200 or 206 where a 404 is expected is a bug in the service, to be fixed in the final PR before merging.
+Expected output, in order: `200`, `206`, then `404` five times. If a result differs, stop: the first two failing means the deploy or the bucket access is wrong; a 200 or 206 where a 404 is expected is a bug in the service: open an issue, fixed by a PR to `main`.
 
 Check that Cloud Trace is still off (the deploy must not have turned it on):
 
@@ -257,13 +344,13 @@ Done on the iPhone. The full address is `<SERVICE_URL>/feed/<FEED_TOKEN>/feed.xm
 3. **Refresh in the background.** In Cloud Shell upload a second copy under another name, without deploying:
 
    ```bash
-   gcloud storage cp gs://<BUCKET_NAME>/test/test-episode.mp3 gs://<BUCKET_NAME>/test/test-episode-2.mp3
+   gcloud storage cp "gs://$BUCKET_NAME/test/test-episode.mp3" "gs://$BUCKET_NAME/test/test-episode-2.mp3"
    ```
 
    Do not open Castamatic. Expected: within a few hours it shows the second episode (notification or badge). Then delete the second copy:
 
    ```bash
-   gcloud storage rm gs://<BUCKET_NAME>/test/test-episode-2.mp3
+   gcloud storage rm "gs://$BUCKET_NAME/test/test-episode-2.mp3"
    ```
 
 4. **The token is required.** From Safari on the iPhone or from Cloud Shell, the feed and the MP3 with a wrong token and without a token answer 404 (the checks of step 11).
@@ -284,9 +371,9 @@ PA16 outcome
 
 ### If it fails
 
-- Points 1 or 2 fail: D15 and D20 do not stand as written. This is the maintainer's decision: try another podcast app (only the test changes), or open an issue to change D15 (HTTP Basic authentication or another mechanism), which needs its own design. #1 stays open and the final PR stays unmerged until you decide.
+- Points 1 or 2 fail (a problem found by the checks of step 11 is a new issue and a PR to `main`; this one is the maintainer's decision): D15 and D20 do not stand as written. This is the maintainer's decision: try another podcast app (only the test changes), or open an issue to change D15 (HTTP Basic authentication or another mechanism), which needs its own design. Nothing else is decided until you do.
 - Only point 3 fails: D15 and D20 stand. Record that new episodes appear only when Castamatic is opened, and decide whether that is enough for the MVP.
-- Point 4 fails: it is a bug in the service, fixed in the same final PR before merging.
+- Point 4 fails: it is a bug in the service: open an issue, fixed by a PR to `main`.
 
 ## Regenerating the token
 
@@ -296,7 +383,7 @@ Add a new version and deploy a new revision. The old address stops working and C
 python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" \
   | gcloud secrets versions add feed-token --data-file=-
 
-gcloud run services update linkcast --region=europe-west1 \
+gcloud run services update linkcast --region="$REGION" \
   --set-secrets=FEED_TOKEN=feed-token:latest
 ```
 
@@ -308,24 +395,37 @@ FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token)
 
 ## Teardown
 
-If the project is abandoned, remove every resource of this runbook, in this order:
+If the project is abandoned, remove every resource of this runbook. If the Cloud Build fallback of step 9 was used and not cleaned up, start with it:
 
 ```bash
-gcloud run services delete linkcast --region=europe-west1
-gcloud artifacts repositories delete linkcast --location=europe-west1
+gcloud services disable cloudbuild.googleapis.com
+gcloud storage rm --recursive "gs://${PROJECT_ID}_cloudbuild"
+```
+
+Then, in this order:
+
+```bash
+gcloud run services delete linkcast --region="$REGION"
+gcloud artifacts repositories delete linkcast --location="$REGION"
 gcloud secrets delete feed-token
-gcloud storage rm --recursive gs://<BUCKET_NAME>
+gcloud storage rm --recursive "gs://$BUCKET_NAME"
 gcloud firestore databases delete --database='(default)'
 ```
 
 Before the service account is deleted, remove its project-level binding (the deletion does not remove it, and it would stay in the policy as a deleted account):
 
 ```bash
-gcloud projects remove-iam-policy-binding <PROJECT_ID> \
-  --member="serviceAccount:linkcast-run@<PROJECT_ID>.iam.gserviceaccount.com" \
+gcloud projects remove-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:$SA" \
   --role="roles/datastore.user" --condition=None
 
-gcloud iam service-accounts delete linkcast-run@<PROJECT_ID>.iam.gserviceaccount.com
+gcloud iam service-accounts delete "$SA"
 ```
 
 Then in the console: delete the Logging exclusion `linkcast-request-log` from the `_Default` sink, delete the budget, and optionally disable the APIs enabled in step 2 (Cloud Trace must stay off). Each command asks for confirmation. The bucket and secret bindings disappear with the bucket and the secret.
+
+At the end, delete the local files that held the real values:
+
+```bash
+rm -f setup.sh "$HOME/cleanup.json" "$HOME/apis-before.txt"
+```
