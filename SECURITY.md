@@ -35,7 +35,7 @@ Anyone with the API secret can add links, and so spend money up to the daily epi
 
 | Control | What it covers |
 |---|---|
-| `.gitignore` for `.env`, `client_secret*.json`, `credentials.json`, service account keys | accidental commits of credentials |
+| `.gitignore` for `.env`, `client_secret*.json`, `credentials.json`, service account keys, and the local `setup.sh` (the real values of the runbook variables) | accidental commits of credentials |
 | Dependabot with a 7-day cooldown | outdated dependencies, grouped in few pull requests |
 | Actions pinned to commit SHAs | the workflows that test the code |
 | Branch rules on `main` (see `docs/maintainer-agent-workflow.md`) | unreviewed or unsigned changes |

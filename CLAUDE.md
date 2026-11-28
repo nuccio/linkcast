@@ -22,16 +22,16 @@ The service runs in the container built from `Dockerfile` (gunicorn, `linkcast.a
 
 - `src/linkcast/`: the feed service: `app.py` (routes, configuration, request log), `token.py` (feed token check), `storage.py` (reads the bucket), `feed.py` (RSS).
 - `tests/app/`: tests of the service, run with `uv run pytest tests/app`.
-- `tests/`: repository checks, `test_infra_runbook.py` checks that the twelve steps of `infra/setup.md` are present and in order, that the internal links of it and of `docs/gcp-project.md` resolve, and that neither holds a project id, bucket name, service address or token; `test_repository_language.py` enforces the English-only rule, `test_workflow_doc.py` checks the internal links of the workflow document and that the no-design rule and the complete-input rule are in it and in this file.
+- `tests/`: repository checks, `test_infra_runbook.py` checks that the twelve steps of `infra/setup.md` are present and in order, that the internal links of it and of `docs/gcp-project.md` resolve, and that neither holds a project id, bucket name, service address or token (the identifier checks cover `infra/env.example.sh` too); `test_gitignore.py` checks that the local `setup.sh` is ignored while the runbook and the example are not; `test_repository_language.py` enforces the English-only rule, `test_workflow_doc.py` checks the internal links of the workflow document and that the no-design rule and the complete-input rule are in it and in this file.
 - `docs/maintainer-agent-workflow.md`: the rules of the maintainer's Claude sessions.
-- `infra/`: the runbook `setup.md` (run by the maintainer by hand, never by a session) and the test MP3.
+- `infra/`: the runbook `setup.md` (run by the maintainer by hand, never by a session), the example environment file `env.example.sh` (copied to a local, ignored `setup.sh`) and the test MP3.
 - `docs/gcp-project.md`: the GCP project and what the runbook creates; `docs/diagrams/`: diagrams of the designs.
 - `Dockerfile`, `.dockerignore`, `pyproject.toml`, `uv.lock`, `.env.example`: container and dependencies of the service.
 - `.github/`: CI (`workflows/tests.yml`), Dependabot, `CODEOWNERS`.
 
 ## Rules that matter
 
-- **Never commit or print secrets**: `.env`, `client_secret*.json`, `credentials.json`, service account keys, the API secret used by the digest and the feed token. Only `.env.example` files with placeholders are tracked. Don't read real credential files.
+- **Never commit or print secrets**: `.env`, `client_secret*.json`, `credentials.json`, service account keys, the API secret used by the digest and the feed token. Only `.env.example` files and `infra/env.example.sh`, with placeholders, are tracked; the local `setup.sh` is ignored. Don't read real credential files.
 - Never log the API secret, the feed token, or the text of the articles.
 - **Cloud costs and the GCP project.** Sessions never deploy and never create or change resources in the real GCP project. A new GCP resource or API, a change of quota, budget or the daily episode limit, and any change to IAM, IAP, the API secret or the feed token need an issue agreed with the maintainer. See `SECURITY.md`.
 - `tests/test_repository_language.py` fails when a tracked file contains Italian, outside its exceptions. Fix the text; an exception is one line with a reason in that test.
