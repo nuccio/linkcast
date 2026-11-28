@@ -39,4 +39,4 @@ Anyone with the API secret can add links, and so spend money up to the daily epi
 | Dependabot with a 7-day cooldown | outdated dependencies, grouped in few pull requests |
 | Actions pinned to commit SHAs | the workflows that test the code |
 | Branch rules on `main` (see `docs/maintainer-agent-workflow.md`) | unreviewed or unsigned changes |
-| No Google Cloud login for agent sessions (see `docs/maintainer-agent-workflow.md`) | deploys, resources and spending started by an agent |
+| No lasting Google Cloud login on the maintainer's macOS user: the owner logs in by hand only for a deploy with `gcp-deploy.sh` and revokes right after (see `docs/maintainer-agent-workflow.md`) | deploys, resources and spending started by an agent |
