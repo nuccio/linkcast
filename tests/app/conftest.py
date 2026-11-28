@@ -10,7 +10,10 @@ from datetime import datetime, timezone
 
 import pytest
 
-from helpers import AUDIO, COVER, PNG_SIGNATURE, TOKEN  # noqa: F401
+from helpers import AUDIO, TOKEN  # noqa: F401
+
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+COVER = PNG_SIGNATURE + b"cover-bytes"
 
 if importlib.util.find_spec("flask") is None:
     collect_ignore_glob = ["test_*.py"]

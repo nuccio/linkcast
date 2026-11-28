@@ -3,7 +3,8 @@ from xml.etree import ElementTree as ET
 
 import pytest
 
-from helpers import AUDIO, COVER, TOKEN
+from conftest import COVER
+from helpers import AUDIO, TOKEN
 
 FEED = f"/feed/{TOKEN}/feed.xml"
 EPISODE = f"/feed/{TOKEN}/episodes/test-episode.mp3"

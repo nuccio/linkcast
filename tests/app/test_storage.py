@@ -1,6 +1,7 @@
 from linkcast.storage import AudioStorage, is_valid_name
 
-from helpers import AUDIO, COVER
+from conftest import COVER
+from helpers import AUDIO
 
 
 def test_lists_only_mp3_under_the_prefix(bucket):
