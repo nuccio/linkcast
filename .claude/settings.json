@@ -61,7 +61,16 @@
       "Bash(gcloud config config-helper*)",
       "Bash(gcloud auth login*)",
       "Bash(gcloud auth application-default login*)",
-      "Read(**/.env.*)"
+      "Read(**/.env.*)",
+      "Bash(./gcp-deploy.sh*)",
+      "Bash(bash gcp-deploy.sh*)",
+      "Bash(bash ./gcp-deploy.sh*)",
+      "Bash(sh gcp-deploy.sh*)",
+      "Bash(sh ./gcp-deploy.sh*)",
+      "Bash(zsh gcp-deploy.sh*)",
+      "Bash(zsh ./gcp-deploy.sh*)",
+      "Read(**/setup.sh)",
+      "Edit(**/setup.sh)"
     ],
     "ask": [
       "Bash(gh release *)",
