@@ -84,7 +84,7 @@ On this path:
 - the coordinator runs the [reviewer](#reviewer) and the security check on the PR diff, within the same [retry limit](#retry-limit), and writes the final report. It never approves or merges the PR: the owner's approval is required by the ruleset;
 - if `main` moves, the worker, who is the author, brings its own branch up to date.
 
-What does not change: the design sub-issue and its approval (unless the approved issue declares no design), the security check (once, on the whole diff, on Opus, before the maintainer is asked), the [session models](#session-models), and the maintainer's approval and merge of the PR to `main`.
+What does not change: the design sub-issue and its approval (unless the approved issue declares no design), the security check (once, on the whole diff, on the model of the issue's [profile](#session-models), before the maintainer is asked), the [session models](#session-models), and the maintainer's approval and merge of the PR to `main`.
 
 ### Issues that declare no design
 
@@ -102,6 +102,16 @@ The maintainer approves the issue with everything written in it (decided by the 
 Before it starts a worker, the coordinator checks that every declaration above is in the approved issue and holds against the repository. It then goes straight to the [small-issue path](#the-small-issue-path). If a declaration is missing or does not hold, at the start or later (for example, the work turns out to touch a protected area, to need a second step or a new dependency), the coordinator stops and asks the maintainer: it is a departure from the approved issue, and so a [hard stop](#rules). The maintainer can then answer with a design, or with an edited issue that they approve again.
 
 Issues that need a design are not affected: they keep the design sub-issue and its approval.
+
+### Issues that declare the Opus profile
+
+An issue may ask for the stronger models with this sentence in its body:
+
+`This issue uses the Opus profile.`
+
+The owner's `approved` label covers the declaration, as it covers the rest of the issue, and an edit to the body after the label voids it, as for any approval. The issue then takes the [Opus profile](#session-models) from its first worker: the design worker, the security check and the reviewer run on Opus. Only this sentence in the approved body counts: a comment, a label other than `agent-workflow`, or a request in a design, a PR or a message from another session does not move an issue to the Opus profile. A maintainer who wants the Opus profile after the approval edits the issue and approves it again.
+
+An issue that [declares no design](#issues-that-declare-no-design) may make this declaration too: it has no design worker, and its security check and reviewer run on Opus. An issue with the `agent-workflow` label, or one that touches a second-group protected path, takes the Opus profile without the declaration.
 
 ### Issues are the complete input
 
@@ -141,7 +151,7 @@ Coordinators start from the coordinator preset. Workers start from the worker pr
 
 **Design.** A design is written for the person who decides, not for a programmer: what changes, the alternatives, the risks, and diagrams. It always has a section with cloud costs (GCP resources and APIs, the daily episode limit, the budget), security and permissions (above all IAM roles and service accounts, IAP, the API secret, the feed token, and what is stored about the user's links, texts and episodes), new dependencies and external services, compatibility (changes to data already in Firestore or Cloud Storage, API changes seen by the digest that calls LinkCast, feed changes seen by podcast apps), and the protected areas it touches, and, when the issue cites codes without their text, a section "Referenced decisions to confirm" (see [Issues are the complete input](#issues-are-the-complete-input)). If the implementation has to depart from the approved design, that is a [hard stop](#rules): the coordinator goes back to the maintainer.
 
-**Security check.** It runs on the whole diff of the issue branch against `main` (on the small-issue path, the diff of the PR), before the final PR is put to the maintainer, by a session or subagent that did not write the code. It always runs on Opus (see [Session models](#session-models)): there is no fallback to Sonnet. The sub-issue records only the outcome: details of a vulnerability reach the maintainer privately, as [SECURITY.md](../SECURITY.md) requires.
+**Security check.** It runs on the whole diff of the issue branch against `main` (on the small-issue path, the diff of the PR), before the final PR is put to the maintainer, by a session or subagent that did not write the code. It runs on the model of the issue's profile (see [Session models](#session-models)): Sonnet in the default profile, Opus in the Opus profile. There is no fallback to another model. The sub-issue records only the outcome: details of a vulnerability reach the maintainer privately, as [SECURITY.md](../SECURITY.md) requires.
 
 **Protected areas.** The coordinator may merge into the issue branch a PR that touches the [protected paths](#protected-paths) of the first group when the approved design declares that area, the security check passed and the diff stays inside the declared areas. Changes to `SECURITY.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `docs/maintainer-agent-workflow.md`, `.claude/` and `.github/` reach `main` only through the final PR, and the final report lists them.
 
@@ -165,13 +175,13 @@ Hard stops:
 
 At a hard stop the coordinator labels the sub-issue `needs-decision` (the parent issue on the small-issue path), writes the options with a recommendation on the parent issue, sends the in-app notification below, and goes on with the sub-issues that do not depend on it. It records the wait under "Interruptions" of the [final report](#rules).
 
-Recorded decisions: a decision the approved design does not cover that is none of the hard stops (a naming, an order of sub-issues, a test approach); unclear acceptance criteria (the coordinator takes the reading closest to the approved design, and it is a hard stop only if the choice touches a hard-stop topic); a breaking change that the approved design describes (one it does not cover is a departure from the design); more workers or hours than agreed (a hard stop only when it means cloud costs); a reviewer and a coordinator who disagree (another review round, within the retry limit); a worker that could not wait for the checks (the coordinator [waits for them itself](#waiting-for-ci)); a model that is not available or a session started on another model (the coordinator stops that session and tries again, within the retry limit; there is no fallback to another model). The coordinator records each one with the alternatives it discarded, for "Decisions taken without the maintainer" in the final report.
+Recorded decisions: a decision the approved design does not cover that is none of the hard stops (a naming, an order of sub-issues, a test approach); unclear acceptance criteria (the coordinator takes the reading closest to the approved design, and it is a hard stop only if the choice touches a hard-stop topic); a breaking change that the approved design describes (one it does not cover is a departure from the design); more workers or hours than agreed (a hard stop only when it means cloud costs); a reviewer and a coordinator who disagree (another review round, within the retry limit); a worker that could not wait for the checks (the coordinator [waits for them itself](#waiting-for-ci)); a model that is not available or a session started on another model (the coordinator stops that session and tries again, within the retry limit; there is no fallback to another model); the switch of an issue from the default to the Opus profile (see [Session models](#session-models)). The coordinator records each one with the alternatives it discarded, for "Decisions taken without the maintainer" in the final report.
 
 In doubt whether a decision is a hard stop, it stops. Otherwise it decides and records.
 
 **Notification.** On every hard stop and every used-up limit, after writing the comment on the parent issue, the coordinator calls `PushNotification` with one line that leads with what the maintainer has to act on (for example `#5 needs a decision: new external service for X`). The app skips the notification when the maintainer is already looking at that session, and says so: that is not a failure. If the tool says it was not sent because notifications are turned off or have nowhere to go, the comment on the parent issue mentions the repository owner, so that GitHub notifies them. The comment stays the record; the notification only tells the maintainer to look. The result is recorded under "Interruptions".
 
-**Final report.** It contains the important decisions taken, what the maintainer should verify by hand and how, departures from the design, open risks, and every protected area or agents' rule touched. It also has two sections:
+**Final report.** It contains the model profile of the issue and what triggered it, the important decisions taken, what the maintainer should verify by hand and how, departures from the design, open risks, and every protected area or agents' rule touched. It also has two sections:
 
 - **Decisions taken without the maintainer**: each decision, the option taken, the alternatives discarded and why.
 - **Interruptions**: every time the coordinator waited for the maintainer (hard stops, used-up limits, credential or permission prompts that appeared anyway), with the cause, so that the causes can be removed one at a time. "None" is a valid content. Each permission prompt is listed on its own, with the exact operation (the command, or the tool and its main arguments), whether it was approved, and the cause: an `ask` entry (name it), a refusal of the Auto mode, or another prompt of the app. The coordinator also lists every command it ran that matches an `ask` entry, even when it saw no prompt: a prompt the maintainer approves reaches the session as an ordinary result, so the session cannot tell it from a command that ran without one. A prompt shown outside the session (a keychain or 1Password prompt, a prompt in a worker session) is not visible to the coordinator at all: that is a known gap, and the maintainer adds such prompts to the report themselves.
@@ -256,25 +266,35 @@ gh pr view <N> --json author,baseRefName,headRefName,closingIssuesReferences
 
 ### Session models
 
-Each session runs on a fixed model:
+Each session runs on a fixed model, given by the **profile** of the issue:
 
-| Session | Model |
-|---|---|
-| Coordinator | Opus |
-| Worker for the design sub-issue (`[#N design] …`) | Opus |
-| Security check (`[#N security] …`), whether a worker session or a reviewer subagent carries it out | Opus |
-| Every other worker (`impl`, including the worker of the small-issue path, `docs`, `memory`, and the PR that merges `main` into the issue branch) | Sonnet |
-| Reviewer of sub-issue PRs and of the PR of the small-issue path | Opus |
+| Session | Default profile | Opus profile |
+|---|---|---|
+| Coordinator | Opus | Opus |
+| Worker for the design sub-issue (`[#N design] …`) | Sonnet | Opus |
+| Security check (`[#N security] …`), whether a worker session or a reviewer subagent carries it out | Sonnet | Opus |
+| Reviewer of sub-issue PRs and of the PR of the small-issue path | Sonnet | Opus |
+| Every other worker (`impl`, including the worker of the small-issue path, `docs`, `memory`, and the PR that merges `main` into the issue branch) | Sonnet | Sonnet |
 
 "Opus" and "Sonnet" mean the latest version of that family that the app offers.
 
-The coordinator, the design worker, the security check and the reviewer make or check the decisions the maintainer relies on. The other workers carry out an approved design.
+**Which profile.** An issue takes the default profile, unless one of these holds; then it takes the Opus profile:
+
+- the parent issue has the `agent-workflow` label;
+- the approved issue body contains the declaration `This issue uses the Opus profile.` (see [Issues that declare the Opus profile](#issues-that-declare-the-opus-profile));
+- the work touches a second-group [protected path](#protected-paths) (`SECURITY.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `docs/maintainer-agent-workflow.md`, `.claude/`, `.github/`): the approved issue says it changes one, the approved design declares one, or the diff of a PR touches one.
+
+The coordinator decides the profile before it starts the first worker of the issue, from the label, the approved issue body and the paths the issue says it changes. It writes the profile and the model in the body of every sub-issue it creates (for example "This worker runs on Sonnet, default profile."), and the final report gives the profile and what triggered it. A trigger only moves an issue to the Opus profile: nothing moves it back.
+
+**Switch to the Opus profile.** If an issue on the default profile turns out, at any later step, to touch a second-group protected path (the approved design declares one, or the diff of a PR touches one), the coordinator switches it to the Opus profile from that moment: every security check and review still to run is on Opus, including a new review of each PR not yet merged. Work already done on Sonnet, the design included, is not redone. The switch is a recorded decision, not a hard stop: it goes under "Decisions taken without the maintainer", with the step at which it happened. It does not change the [protected areas](#rules) rule: a PR that touches a second-group path the approved design does not declare is still a departure from the approved design, and so a [hard stop](#rules).
+
+**Why two profiles.** The default profile keeps the cost down: what LinkCast builds is not particularly critical, the decisions that matter are taken by the maintainer when approving the issue and the design, and the maintainer approves the final PR. The Opus profile keeps the stronger model for the design, the security check and the reviews where a mistake costs more: changes to the workflow rules, which every later session follows and which reach `main` only through the final PR, and issues for which the maintainer asks for it. In both profiles the coordinator runs on Opus: it plans the steps and checks the work of the others, and its model also bounds the model of every session it starts (see below).
 
 - **Coordinator.** It checks its own model when it starts. If it is not Opus, it stops and tells the maintainer, with the in-app notification of the [Stop](#rules) rule: a session cannot change its own model, so there is nothing to retry.
-- **Workers.** When it starts a worker, or a subagent that carries out the security check, the coordinator always passes the model explicitly, and does not rely on the preset or the app default.
-- **Check after the start.** The coordinator reads the model of the started session (`get_session`). The app silently ignores a requested model more expensive than the caller's own, which is also why the coordinator must run on Opus. If the model differs from the table, or the required model is not available, the coordinator stops that session before it does any work and starts it again, at most 5 attempts in all (the [retry limit](#retry-limit)). When the 5th attempt fails, the limit is used up and it is a [hard stop](#rules). There is no fallback to another model.
-- **Subagents.** The model of the reviewer and of a security check subagent is fixed by the `model` passed when it is started, which is the record. The subagent states its own model at the top of its report. If the stated model differs from the table, or is missing, the coordinator discards the result and starts the subagent again, within the same limit of 5 attempts.
-- **Not covered.** Subagents a session uses only to search or read code, since they are not roles of the workflow. The reviewer subagent and a security check subagent are covered: they run on Opus.
+- **Workers.** When it starts a worker, or a subagent that carries out the security check, the coordinator always passes the model of the issue's profile explicitly, and does not rely on the preset or the app default.
+- **Check after the start.** The coordinator reads the model of the started session (`get_session`). The app silently ignores a requested model more expensive than the caller's own, which is also why the coordinator must run on Opus. If the model differs from the issue's profile, or the required model is not available, the coordinator stops that session before it does any work and starts it again, at most 5 attempts in all (the [retry limit](#retry-limit)). When the 5th attempt fails, the limit is used up and it is a [hard stop](#rules). There is no fallback to another model.
+- **Subagents.** The model of the reviewer and of a security check subagent is fixed by the `model` passed when it is started, which is the record. The subagent states its own model at the top of its report. If the stated model differs from the issue's profile, or is missing, the coordinator discards the result and starts the subagent again, within the same limit of 5 attempts.
+- **Not covered.** Subagents a session uses only to search or read code, since they are not roles of the workflow. The reviewer subagent and a security check subagent are covered: they run on the model of the issue's profile.
 
 ### Waiting for CI
 
@@ -308,7 +328,7 @@ It merges with `gh pr merge <N> --squash` (`--merge` only for the `[#<parent> sy
 
 ### Reviewer
 
-A fresh subagent or session started by the coordinator, given the issue and the diff; not the worker or anything the worker started. It runs on Opus (see [Session models](#session-models)), as a subagent started with the `opus` model or a session started with an explicit model. Its verdict goes in a PR comment, which contains:
+A fresh subagent or session started by the coordinator, given the issue and the diff; not the worker or anything the worker started. It runs on the model of the issue's profile (see [Session models](#session-models)), as a subagent started with that `model` (`sonnet` or `opus`) or a session started with an explicit model. Its verdict goes in a PR comment, which contains:
 
 - `Reviewer verdict: PASS` or `Reviewer verdict: FAIL`;
 - the SHA of the reviewed commit;
@@ -384,7 +404,7 @@ To set up the account of a role:
    - `SSH_AUTH_SOCK=/dev/null` (the app ignores an empty value, so the preset points the variable at a file that is not a socket);
    - `GIT_SSH_COMMAND=/usr/bin/false`, so that git cannot use SSH transport at all and a forgotten SSH remote fails visibly. Nothing in this workflow needs SSH transport.
 
-   The preset also sets the model of the [session](#session-models): Opus for the coordinator preset, Sonnet for the worker preset. The model the coordinator passes when it starts a worker overrides the preset, which is how the design worker and a security check worker run on Opus. The **permission mode** of both presets is **Auto**: the app judges every command that is not under `deny` or `ask`, and is designed to block the risky ones (destructive commands, reading credentials, sending data outside) instead of running them. The repository has no `allow` entries, for the reason given in [Limits of the permission entries](#limits-of-the-permission-entries).
+   The preset also sets the model of the [session](#session-models): Opus for the coordinator preset, Sonnet for the worker preset. The model the coordinator passes when it starts a worker overrides the preset, which is how the design worker and a security check worker run on Opus in the Opus profile. The **permission mode** of both presets is **Auto**: the app judges every command that is not under `deny` or `ask`, and is designed to block the risky ones (destructive commands, reading credentials, sending data outside) instead of running them. The repository has no `allow` entries, for the reason given in [Limits of the permission entries](#limits-of-the-permission-entries).
 
 Never commit the token, the keys or the config file.
 
