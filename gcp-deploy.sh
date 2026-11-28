@@ -1,0 +1,333 @@
+#!/usr/bin/env bash
+# Updates the running LinkCast feed service: builds the image of the latest main
+# with Cloud Build, deploys it, runs the checks of step 11 of infra/setup.md and
+# cleans up. Run only by the maintainer, in a terminal, between a login and a
+# revocation typed by hand; see "Updating the service" in infra/setup.md.
+#
+# The script never logs in or out. It prints step names, statuses, exit codes,
+# API names, the image tag (the commit) and the revision name, and nothing else.
+set -euo pipefail
+umask 077
+
+# Everything is in functions, and main is called on the last line, so bash has
+# read the whole file before it runs any of it (the pull below may replace it).
+
+# A value inherited from the caller's environment must never become exported.
+unset FEED_TOKEN SERVICE_URL
+
+# Repository hooks and fsmonitor must not run during a deploy.
+git() { command git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+
+STEP="start"
+WORK=""
+LOGDIR=""
+SRC=""
+CHANGING=0
+REMIND=0
+BUILD_ENABLED_BY_RUN=0
+APIS_BEFORE=""
+CLEANUP_FAILED=0
+PROJECT_ID=""
+REGION=""
+BUCKET_NAME=""
+SA=""
+IMAGE_REPO=""
+COMMIT=""
+SERVICE_URL=""
+FEED_TOKEN=""
+CHECK_FAILED=0
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
+
+cleanup() {
+  # Runs once, from the trap, after the first change to the project.
+  STEP="cleanup"
+  local after
+  if (( BUILD_ENABLED_BY_RUN )); then
+    if ! gcloud services disable cloudbuild.googleapis.com \
+      --project "$PROJECT_ID" >/dev/null 2>&1; then
+      say "cleanup: could not disable cloudbuild.googleapis.com"
+      CLEANUP_FAILED=1
+    fi
+  else
+    say "cleanup: the Cloud Build API was already enabled before this run; left enabled"
+  fi
+  # The bucket is deleted on every run that reached the build step.
+  if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_ID}_cloudbuild" >/dev/null 2>&1; then
+    gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID}_cloudbuild" >/dev/null 2>&1 \
+      || { say "cleanup: could not delete the Cloud Build bucket"; CLEANUP_FAILED=1; }
+  fi
+  if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1; then
+    gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1 \
+      || { say "cleanup: could not delete the regional Cloud Build bucket"; CLEANUP_FAILED=1; }
+  fi
+  if after=$(gcloud services list --enabled --project "$PROJECT_ID" \
+    --format='value(config.name)' 2>/dev/null | sort); then
+    local diffs
+    diffs=$(comm -3 <(printf '%s\n' "$APIS_BEFORE") <(printf '%s\n' "$after") | tr -d '\t' || true)
+    if [[ -n $diffs ]]; then
+      say "cleanup: enabled APIs differ from before the run (disable by hand if unwanted):"
+      printf '%s\n' "$diffs"
+      CLEANUP_FAILED=1
+    fi
+  else
+    say "cleanup: could not list the enabled APIs"
+    CLEANUP_FAILED=1
+  fi
+  if [[ -n $SRC && -d $SRC ]]; then
+    rm -rf "${SRC:?}"
+  fi
+}
+
+on_exit() {
+  local rc=$?
+  trap - EXIT
+  trap '' INT TERM HUP
+  set +e
+  if (( rc != 0 )) && [[ $STEP != "cleanup" ]]; then
+    printf 'FAILED at step: %s (exit code %s)\n' "$STEP" "$rc" >&2
+  fi
+  if (( CHANGING )); then
+    cleanup
+    if (( CLEANUP_FAILED )) && (( rc == 0 )); then
+      rc=1
+      printf 'FAILED at step: cleanup; finish it by hand with the steps of "Updating the service" in infra/setup.md\n' >&2
+    fi
+  fi
+  if [[ -n $WORK && -d $WORK ]]; then
+    if (( rc == 0 )); then
+      rm -rf "${WORK:?}"
+    else
+      printf 'Logs kept in %s (they may hold the project id and the service address: read them, then delete the folder)\n' "$WORK" >&2
+    fi
+  fi
+  if (( REMIND )); then
+    say "Now run: gcloud auth revoke --all"
+  fi
+  exit "$rc"
+}
+
+step_terminal() {
+  STEP="terminal"
+  if [[ -n ${CLAUDECODE:-} || -n ${AGENT_ROLE:-} || -n ${AGENT_GH_LOGIN:-} ]]; then
+    die "refusing to run inside a Claude Code shell or a session preset"
+  fi
+  if ! { : </dev/tty; } 2>/dev/null || [[ ! -t 0 || ! -t 1 ]]; then
+    die "refusing to run without a terminal"
+  fi
+  local tool
+  for tool in git curl gcloud; do
+    type -P "$tool" >/dev/null 2>&1 || die "missing tool: $tool"
+  done
+}
+
+step_confirm() {
+  # Asked in the copy that actually runs, after the pull and the re-exec; the
+  # marker of the pull never skips it.
+  STEP="confirm"
+  say "This run will: read setup.sh as data, build the image of this commit"
+  say "with Cloud Build, deploy the service with --max-instances=1, run the checks,"
+  say "then disable Cloud Build and delete its bucket. It never logs in or out of gcloud."
+  local answer=""
+  printf 'Type deploy to continue: '
+  read -r answer </dev/tty || true
+  [[ $answer == "deploy" ]] || die "not confirmed; nothing changed"
+}
+
+step_checkout() {
+  STEP="checkout"
+  local root
+  root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  cd "$root"
+  local dirty
+  dirty=$(git status --porcelain) || die "could not read the state of the working tree"
+  [[ -z $dirty ]] || die "the working tree is not clean (untracked files included)"
+  if [[ -n ${GCP_DEPLOY_PULLED_AT:-} ]]; then
+    [[ $(git rev-parse HEAD) == "$GCP_DEPLOY_PULLED_AT" ]] || die "HEAD moved after the pull"
+    [[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]] || die "HEAD is not origin/main"
+    return 0
+  fi
+  git switch main
+  git pull --ff-only
+  [[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]] || die "local main is not the same commit as origin/main"
+  GCP_DEPLOY_PULLED_AT=$(git rev-parse HEAD)
+  export GCP_DEPLOY_PULLED_AT
+  exec bash "$root/gcp-deploy.sh" "$@"
+}
+
+read_setup() {
+  # Reads setup.sh as data: only exact export lines, never sourced or executed.
+  STEP="variables"
+  local file="setup.sh" line name value seen_sa=0 seen_image=0
+  [[ -f $file ]] || die "setup.sh not found in the checkout root"
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line =~ ^export\ (PROJECT_ID|REGION|BUCKET_NAME)=\"([^\"]*)\"$ ]]; then
+      name=${BASH_REMATCH[1]}
+      value=${BASH_REMATCH[2]}
+      case $name in
+        PROJECT_ID) [[ $value =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || die "PROJECT_ID in setup.sh has an invalid form"; PROJECT_ID=$value ;;
+        REGION) [[ $value =~ ^[a-z]+-[a-z]+[0-9]+$ ]] || die "REGION in setup.sh has an invalid form"; REGION=$value ;;
+        BUCKET_NAME) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "BUCKET_NAME in setup.sh has an invalid form"; BUCKET_NAME=$value ;;
+      esac
+    elif [[ $line =~ ^export\ SA=\"linkcast-run@\$\{PROJECT_ID\}\.iam\.gserviceaccount\.com\"$ ]]; then
+      seen_sa=1
+    elif [[ $line =~ ^export\ IMAGE=\"\$\{REGION\}-docker\.pkg\.dev/\$\{PROJECT_ID\}/linkcast/linkcast:[A-Za-z0-9._-]+\"$ ]]; then
+      seen_image=1
+    fi
+  done <"$file"
+  [[ -n $PROJECT_ID ]] || die "PROJECT_ID is missing or empty in setup.sh"
+  [[ -n $REGION ]] || die "REGION is missing or empty in setup.sh"
+  [[ -n $BUCKET_NAME ]] || die "BUCKET_NAME is missing or empty in setup.sh"
+  (( seen_sa )) || die "the SA line of setup.sh is missing or not the one of infra/env.example.sh"
+  (( seen_image )) || die "the IMAGE line of setup.sh is missing or not the one of infra/env.example.sh"
+  SA="linkcast-run@${PROJECT_ID}.iam.gserviceaccount.com"
+  IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast"
+}
+
+step_account() {
+  STEP="account"
+  REMIND=1
+  local active adc
+  active=$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
+  [[ -n $active ]] || die "no active gcloud account: log in by hand first"
+  adc="${CLOUDSDK_CONFIG:-$HOME/.config/gcloud}/application_default_credentials.json"
+  [[ ! -e $adc ]] || die "an application default credentials file exists; remove it first"
+  WORK=$(mktemp -d "${TMPDIR:-/tmp}/gcp-deploy.XXXXXX")
+  LOGDIR="$WORK/logs"
+  SRC="$WORK/src"
+  mkdir -p "$LOGDIR" "$SRC"
+}
+
+step_build() {
+  STEP="build"
+  APIS_BEFORE=$(gcloud services list --enabled --project "$PROJECT_ID" \
+    --format='value(config.name)' 2>/dev/null | sort)
+  if ! grep -qx 'cloudbuild.googleapis.com' <<<"$APIS_BEFORE"; then
+    BUILD_ENABLED_BY_RUN=1
+  fi
+  CHANGING=1
+  gcloud services enable cloudbuild.googleapis.com --project "$PROJECT_ID" >/dev/null 2>&1 \
+    || die "could not enable the Cloud Build API"
+  COMMIT=$(git rev-parse --short=12 HEAD)
+  git archive HEAD | tar -x -C "$SRC"
+  local attempts=0
+  while true; do
+    if gcloud builds submit "$SRC" --tag "${IMAGE_REPO}:${COMMIT}" \
+      --region "$REGION" --project "$PROJECT_ID" >"$LOGDIR/build.log" 2>&1; then
+      break
+    fi
+    if grep -q 'PERMISSION_DENIED' "$LOGDIR/build.log" && (( attempts < 3 )); then
+      attempts=$((attempts + 1))
+      say "build: PERMISSION_DENIED right after enabling the API; retry $attempts of 3 in 60 seconds"
+      sleep 60
+    else
+      die "the build failed"
+    fi
+  done
+}
+
+step_deploy() {
+  STEP="deploy"
+  gcloud run deploy linkcast \
+    --image="${IMAGE_REPO}:${COMMIT}" \
+    --region="$REGION" --project "$PROJECT_ID" \
+    --service-account="$SA" \
+    --update-env-vars="AUDIO_BUCKET=${BUCKET_NAME},AUDIO_PREFIX=test/" \
+    --set-secrets=FEED_TOKEN=feed-token:latest \
+    --min-instances=0 --max-instances=1 \
+    --memory=512Mi --cpu=1 --cpu-throttling \
+    </dev/null >"$LOGDIR/deploy.log" 2>&1 || die "the deploy failed"
+  local max
+  max=$(gcloud run services describe linkcast --region "$REGION" --project "$PROJECT_ID" \
+    --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale")' 2>/dev/null) \
+    || die "could not read the live maximum of instances"
+  [[ $max == "1" ]] || die "the live maximum of instances is not 1"
+}
+
+check_status() {
+  # name, expected, format, path, extra curl config line. The address and the
+  # token reach curl on its standard input, never in its arguments.
+  local name=$1 want=$2 fmt=$3 path=$4 extra=${5-} got
+  got=$(printf 'url = "%s%s"\n%s\n' "$SERVICE_URL" "$path" "$extra" | curl -s -o /dev/null -w "$fmt" --max-time 60 --config -) || got="curl-error"
+  if [[ $got == "$want" ]]; then
+    say "check ok: $name"
+  else
+    say "check FAILED: $name (got $got, expected $want)"
+    CHECK_FAILED=1
+  fi
+}
+
+step_checks() {
+  STEP="checks"
+  local cover env_text
+  SERVICE_URL=$(gcloud run services describe linkcast --region "$REGION" --project "$PROJECT_ID" \
+    --format='value(status.url)' 2>/dev/null) || die "could not read the service address"
+  FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token --project "$PROJECT_ID" 2>/dev/null) \
+    || die "could not read the feed token"
+  [[ -n $SERVICE_URL && -n $FEED_TOKEN ]] || die "the service address or the feed token is empty"
+  env_text=$(gcloud run services describe linkcast --region "$REGION" --project "$PROJECT_ID" \
+    --format='value(spec.template.spec.containers[0].env)' 2>/dev/null) || die "could not read the live environment"
+  cover=$(grep -o "'name': 'COVER_FILE', 'value': '[^']*'" <<<"$env_text" | sed "s/.*'value': '//; s/'\$//" || true)
+  cover=${cover:-linkcast-cover-v1.png}
+  [[ $cover =~ ^[A-Za-z0-9._-]+\.png$ ]] || die "the live COVER_FILE has an invalid form"
+
+  local plain='%{http_code}'
+  check_status "feed with the right token" 200 "$plain" "/feed/$FEED_TOKEN/feed.xml"
+  check_status "mp3 with a byte range" 206 "$plain" "/feed/$FEED_TOKEN/episodes/test-episode.mp3" 'header = "Range: bytes=0-1023"'
+  check_status "wrong token, feed" 404 "$plain" "/feed/wrong-token/feed.xml"
+  check_status "wrong token, mp3" 404 "$plain" "/feed/wrong-token/episodes/test-episode.mp3"
+  check_status "no token, feed" 404 "$plain" "/feed/feed.xml"
+  check_status "empty token, feed" 404 "$plain" "/feed//feed.xml"
+  check_status "no token, mp3" 404 "$plain" "/episodes/test-episode.mp3"
+  check_status "cover with the right token" "200 image/png" '%{http_code} %{content_type}' "/feed/$FEED_TOKEN/$cover"
+  check_status "cover with a wrong token" 404 "$plain" "/feed/wrong-token/$cover"
+  check_status "mp3 through the file route" 404 "$plain" "/feed/$FEED_TOKEN/test-episode.mp3"
+
+  if ( set +o pipefail; printf 'url = "%s%s"\n' "$SERVICE_URL" "/feed/$FEED_TOKEN/feed.xml" \
+    | curl -s --max-time 60 --config - | grep -q '<itunes:image' ); then
+    say "check ok: the feed has itunes:image"
+  else
+    say "check FAILED: the feed has no itunes:image"
+    CHECK_FAILED=1
+  fi
+
+  local trace
+  trace=$(gcloud services list --enabled --project "$PROJECT_ID" \
+    --filter=cloudtrace.googleapis.com --format='value(config.name)' 2>/dev/null) \
+    || die "could not list the enabled APIs"
+  if [[ -z $trace ]]; then
+    say "check ok: Cloud Trace is off"
+  else
+    say "check FAILED: Cloud Trace is on"
+    CHECK_FAILED=1
+  fi
+  (( CHECK_FAILED == 0 )) || die "a check failed"
+}
+
+step_result() {
+  STEP="result"
+  local revision
+  revision=$(gcloud run services describe linkcast --region "$REGION" --project "$PROJECT_ID" \
+    --format='value(status.latestReadyRevisionName)' 2>/dev/null) || revision="unknown"
+  say "Deployed revision: $revision"
+  say "Image tag: $COMMIT"
+}
+
+main() {
+  trap on_exit EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  step_terminal
+  step_checkout "$@"
+  step_confirm
+  read_setup
+  step_account
+  step_build
+  step_deploy
+  step_checks
+  step_result
+}
+
+main "$@"

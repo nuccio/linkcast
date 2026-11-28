@@ -51,6 +51,7 @@ BUCKET_FORMS = {
     "${BUCKET_NAME:?}",
     "${PROJECT_ID}_cloudbuild",
     "${PROJECT_ID:?}_cloudbuild",
+    "${PROJECT_ID:?}_${REGION:?}_cloudbuild",
 }
 
 
@@ -125,6 +126,30 @@ def test_cover_upload_and_checks():
     assert f'"$SERVICE_URL/feed/wrong-token/{default}"' in step11
     assert '"$SERVICE_URL/feed/$FEED_TOKEN/test-episode.mp3"' in step11
     assert "## Changing the cover" in body
+
+
+def test_updating_the_service_section():
+    body = text(RUNBOOK)
+    assert "## Updating the service" in body
+    assert body.index("## Step 12:") < body.index("## Updating the service")
+    assert body.index("## Updating the service") < body.index("## Regenerating the token")
+    section = body[
+        body.index("## Updating the service") : body.index("## Regenerating the token")
+    ]
+    assert "./gcp-deploy.sh" in section
+    assert (
+        "gcloud auth login\n./gcp-deploy.sh\ngcloud auth revoke --all\n" in section
+    )
+    assert "no session is working" in section
+    assert "`confirm`" in section
+    assert "before** `gcloud auth revoke --all`" in section
+    assert section.index("gcloud services disable cloudbuild.googleapis.com") < section.index(
+        "Only then run `gcloud auth revoke --all`"
+    )
+    cover = body[body.index("## Changing the cover") : body.index("## Teardown")]
+    assert "./gcp-deploy.sh" in cover
+    assert "(#updating-the-service)" in cover
+    assert "gcp-deploy.sh" in body[: body.index("## Before you start")]
 
 
 def test_internal_links_are_valid():
