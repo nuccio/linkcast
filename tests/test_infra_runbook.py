@@ -141,6 +141,7 @@ def test_updating_the_service_section():
         "gcloud auth login\n./gcp-deploy.sh\ngcloud auth revoke --all\n" in section
     )
     assert "no session is working" in section
+    assert "`confirm`" in section
     assert "before** `gcloud auth revoke --all`" in section
     assert section.index("gcloud services disable cloudbuild.googleapis.com") < section.index(
         "Only then run `gcloud auth revoke --all`"
