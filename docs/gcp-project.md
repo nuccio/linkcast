@@ -20,7 +20,7 @@ The maintainer creates these resources by hand, following [`infra/setup.md`](../
 | Secret `feed-token` in Secret Manager | The feed token, read by the service at start |
 | Artifact Registry repository `linkcast`, keeping the last 2 images | Holds the container image |
 | Cloud Run service `linkcast` | Serves the feed and the MP3 files, only with the right token |
-| Cloud Build API and its `<project id>_cloudbuild` bucket | Temporary: enabled during each run of `gcp-deploy.sh` and during the fallback of step 9 (if Docker cannot push), and disabled and its bucket deleted at the end of each, only if that run enabled it. The image tag is the commit for every deploy made with the script |
+| Cloud Build API and its bucket (`<project id>_cloudbuild` or `<project id>_<region>_cloudbuild`) | Temporary: enabled during each run of `gcp-deploy.sh` (only if it was not already enabled) and during the fallback of step 9 (if Docker cannot push); at the end of each, the bucket is deleted (both name forms of the runbook) and the API is disabled if that run enabled it. The image tag is the commit for every deploy made with the script |
 
 IAM roles: `roles/storage.objectViewer` on the bucket, `roles/secretmanager.secretAccessor` on the secret and `roles/datastore.user` on the project (optional: not used by #1, the maintainer may skip it and grant it with #3 or #4), all for `linkcast-run`; `roles/run.invoker` for `allUsers` on the service only. No service account key is created.
 
