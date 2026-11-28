@@ -185,6 +185,13 @@ def test_build_uses_git_archive_and_the_commit_as_tag():
     assert "--allow-unauthenticated" not in script_text()
 
 
+def test_build_source_is_extracted_under_a_readable_umask():
+    # The container runs as a non-root user: files extracted under umask 077
+    # (set at the top of the script) would be unreadable inside the image.
+    assert '( umask 022; git archive HEAD | tar -x -C "$SRC" )' in code()
+    assert code().count("tar -x") == 1
+
+
 def test_deploy_flags_and_live_maximum():
     text = code()
     assert "--max-instances=1" in text

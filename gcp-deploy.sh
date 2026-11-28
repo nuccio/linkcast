@@ -210,7 +210,7 @@ step_build() {
   gcloud services enable cloudbuild.googleapis.com --project "$PROJECT_ID" >/dev/null 2>&1 \
     || die "could not enable the Cloud Build API"
   COMMIT=$(git rev-parse --short=12 HEAD)
-  git archive HEAD | tar -x -C "$SRC"
+  ( umask 022; git archive HEAD | tar -x -C "$SRC" )
   local attempts=0
   while true; do
     if gcloud builds submit "$SRC" --tag "${IMAGE_REPO}:${COMMIT}" \
