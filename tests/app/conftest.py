@@ -19,13 +19,16 @@ if importlib.util.find_spec("flask") is None:
     collect_ignore_glob = ["test_*.py"]
 
 class FakeBlob:
-    def __init__(self, name, data, created):
+    def __init__(self, name, data, created, size="auto", generation=1):
         self.name = name
         self.data = data
-        self.size = len(data)
+        self.size = len(data) if size == "auto" else size
         self.time_created = created
+        self.generation = generation
+        self.downloads = []  # the options of every download
 
-    def download_as_bytes(self, start=None, end=None):
+    def download_as_bytes(self, start=None, end=None, **options):
+        self.downloads.append({"start": start, "end": end, **options})
         start = 0 if start is None else start
         end = len(self.data) - 1 if end is None else end
         return self.data[start : end + 1]

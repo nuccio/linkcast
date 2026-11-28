@@ -99,12 +99,21 @@ class AudioStorage:
     def get_file(self, name: str) -> bytes | None:
         """Return the bytes of a file directly under the prefix, read-only.
 
-        Returns None if the name is not servable, the object is missing or it is
-        bigger than ``MAX_FILE_BYTES``. The bucket is never listed.
+        Returns None if the name is not servable, the object is missing, its size is
+        unknown or bigger than ``MAX_FILE_BYTES``, or the bytes read do not match.
+        The bucket is never listed.
         """
         if file_content_type(name) is None:
             return None
         blob = self._bucket.get_blob(self._prefix + name)
-        if blob is None or (blob.size or 0) > MAX_FILE_BYTES:
+        # An unknown size counts as too big: the cap must hold in every case.
+        if blob is None or blob.size is None or blob.size > MAX_FILE_BYTES:
             return None
-        return blob.download_as_bytes()
+        options = {"start": 0, "end": MAX_FILE_BYTES - 1, "raw_download": True}
+        generation = getattr(blob, "generation", None)
+        if generation is not None:
+            options["if_generation_match"] = generation
+        data = blob.download_as_bytes(**options)
+        if len(data) > MAX_FILE_BYTES or len(data) != blob.size:
+            return None
+        return data
