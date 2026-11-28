@@ -12,6 +12,12 @@ umask 077
 # Everything is in functions, and main is called on the last line, so bash has
 # read the whole file before it runs any of it (the pull below may replace it).
 
+# A value inherited from the caller's environment must never become exported.
+unset FEED_TOKEN SERVICE_URL
+
+# Repository hooks and fsmonitor must not run during a deploy.
+git() { command git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+
 STEP="start"
 WORK=""
 LOGDIR=""
@@ -37,28 +43,24 @@ die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
 cleanup() {
   # Runs once, from the trap, after the first change to the project.
   STEP="cleanup"
-  local bucket after
+  local after
   if (( BUILD_ENABLED_BY_RUN )); then
     if ! gcloud services disable cloudbuild.googleapis.com \
       --project "$PROJECT_ID" >/dev/null 2>&1; then
       say "cleanup: could not disable cloudbuild.googleapis.com"
       CLEANUP_FAILED=1
     fi
-    for bucket in "${PROJECT_ID}_cloudbuild" "${PROJECT_ID}_${REGION}_cloudbuild"; do
-      if [[ $bucket == "${PROJECT_ID}_cloudbuild" ]]; then
-        if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_ID}_cloudbuild" >/dev/null 2>&1; then
-          gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID}_cloudbuild" >/dev/null 2>&1 \
-            || { say "cleanup: could not delete the Cloud Build bucket"; CLEANUP_FAILED=1; }
-        fi
-      else
-        if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1; then
-          gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1 \
-            || { say "cleanup: could not delete the regional Cloud Build bucket"; CLEANUP_FAILED=1; }
-        fi
-      fi
-    done
   else
-    say "cleanup: the Cloud Build API was already enabled before this run; left as it is"
+    say "cleanup: the Cloud Build API was already enabled before this run; left enabled"
+  fi
+  # The bucket is deleted on every run that reached the build step.
+  if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_ID}_cloudbuild" >/dev/null 2>&1; then
+    gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID}_cloudbuild" >/dev/null 2>&1 \
+      || { say "cleanup: could not delete the Cloud Build bucket"; CLEANUP_FAILED=1; }
+  fi
+  if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1; then
+    gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1 \
+      || { say "cleanup: could not delete the regional Cloud Build bucket"; CLEANUP_FAILED=1; }
   fi
   if after=$(gcloud services list --enabled --project "$PROJECT_ID" \
     --format='value(config.name)' 2>/dev/null | sort); then
@@ -80,7 +82,8 @@ cleanup() {
 
 on_exit() {
   local rc=$?
-  trap - EXIT INT TERM HUP
+  trap - EXIT
+  trap '' INT TERM HUP
   set +e
   if (( rc != 0 )) && [[ $STEP != "cleanup" ]]; then
     printf 'FAILED at step: %s (exit code %s)\n' "$STEP" "$rc" >&2
@@ -115,15 +118,17 @@ step_terminal() {
   fi
   local tool
   for tool in git curl gcloud; do
-    command -v "$tool" >/dev/null 2>&1 || die "missing tool: $tool"
+    type -P "$tool" >/dev/null 2>&1 || die "missing tool: $tool"
   done
-  if [[ -n ${GCP_DEPLOY_PULLED_AT:-} ]]; then
-    return 0
-  fi
-  say "This run will: update the checkout to the latest main, read setup.sh as data,"
-  say "build the image of that commit with Cloud Build, deploy the service with"
-  say "--max-instances=1, run the checks, then disable Cloud Build and delete its bucket."
-  say "It never logs in or out of gcloud."
+}
+
+step_confirm() {
+  # Asked in the copy that actually runs, after the pull and the re-exec; the
+  # marker of the pull never skips it.
+  STEP="confirm"
+  say "This run will: read setup.sh as data, build the image of this commit"
+  say "with Cloud Build, deploy the service with --max-instances=1, run the checks,"
+  say "then disable Cloud Build and delete its bucket. It never logs in or out of gcloud."
   local answer=""
   printf 'Type deploy to continue: '
   read -r answer </dev/tty || true
@@ -135,7 +140,9 @@ step_checkout() {
   local root
   root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
   cd "$root"
-  [[ -z $(git status --porcelain) ]] || die "the working tree is not clean (untracked files included)"
+  local dirty
+  dirty=$(git status --porcelain) || die "could not read the state of the working tree"
+  [[ -z $dirty ]] || die "the working tree is not clean (untracked files included)"
   if [[ -n ${GCP_DEPLOY_PULLED_AT:-} ]]; then
     [[ $(git rev-parse HEAD) == "$GCP_DEPLOY_PULLED_AT" ]] || die "HEAD moved after the pull"
     [[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]] || die "HEAD is not origin/main"
@@ -314,6 +321,7 @@ main() {
   trap 'exit 129' HUP
   step_terminal
   step_checkout "$@"
+  step_confirm
   read_setup
   step_account
   step_build
