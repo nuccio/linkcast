@@ -6,10 +6,10 @@ The project is at the start: the backlog is in the [issues](https://github.com/n
 
 ## What the repository holds
 
-- **The feed service** (`src/linkcast/`): a small Flask application for Cloud Run. It answers only `/feed/<token>/feed.xml` and `/feed/<token>/episodes/<name>.mp3`, and only when the address carries the right feed token. Any other address, a wrong token and a missing token all get the same 404. The feed lists the MP3 files under a prefix of a private Cloud Storage bucket and marks the show as not to be indexed. Episodes are read from the bucket through the service, with byte ranges, so the bucket is never public.
+- **The feed service** (`src/linkcast/`): a small Flask application for Cloud Run. It answers only three addresses: `/feed/<token>/feed.xml`, `/feed/<token>/episodes/<name>.mp3` and `/feed/<token>/<name>.png` (a `.png` file of the bucket, such as the cover), and only when the address carries the right feed token. Any other address, a wrong token and a missing token all get the same 404. The feed lists the MP3 files under a prefix of a private Cloud Storage bucket, points to the cover with `<itunes:image>` and marks the show as not to be indexed. Episodes are read from the bucket through the service, with byte ranges, and the `.png` files are read whole (up to 2 MiB), so the bucket is never public.
 - **The runbook** ([infra/setup.md](infra/setup.md)): the steps the maintainer runs by hand to create the resources in the GCP project, deploy the service and test the feed in Castamatic. It uses shell variables set from the example file `infra/env.example.sh`, and ends with a teardown section. Sessions never run it.
 - **A short test episode** (`infra/test-episode.mp3`) used by the runbook.
-- **The cover art** ([assets/cover-art/](assets/cover-art/README.md)): the SVG source and the PNG renders of the podcast cover. The feed does not publish it yet.
+- **The cover art** ([assets/cover-art/](assets/cover-art/README.md)): the SVG source and the PNG renders of the podcast cover. The feed publishes the PNG render uploaded to the bucket (see `COVER_FILE`).
 
 ## Configuration
 
@@ -20,9 +20,10 @@ The service reads these environment variables. A template with placeholders is i
 | `FEED_TOKEN` | The feed token, at least 32 characters. The service refuses to start without it. On Cloud Run it comes from Secret Manager. |
 | `AUDIO_BUCKET` | Name of the private bucket that holds the MP3 files. Required. |
 | `AUDIO_PREFIX` | Prefix of the episodes in the bucket. Default `test/`. |
+| `COVER_FILE` | Optional. Name of the cover, a file name directly under `AUDIO_PREFIX`, ending in `.png`. Default `linkcast-cover-v1.png`. Checked at start: an invalid value stops the service. |
 | `PORT` | Port to listen on. Set by Cloud Run; default 8080. |
 
-The service logs one line per request with the route name, the status, the size and the user agent. It never logs the path, the token or the text of an article. The error logs of the application never contain the path (only the route name and the exception type), the error log of gunicorn redacts the segment after `/feed/`, and the container has no access log. The deployment also needs the Logging exclusion for the request log and Cloud Trace kept off; both are steps of the runbook.
+The service logs one line per request with the route name (`feed`, `episode` or `file`), the status, the size and the user agent. It never logs the path, the token or the text of an article. The error logs of the application never contain the path (only the route name and the exception type), the error log of gunicorn redacts the segment after `/feed/`, and the container has no access log. The deployment also needs the Logging exclusion for the request log and Cloud Trace kept off; both are steps of the runbook.
 
 ## Tests
 
