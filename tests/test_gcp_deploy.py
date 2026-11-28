@@ -84,7 +84,8 @@ def test_terminal_check_comes_first():
     # In main, the terminal step is the first step and the checkout the second.
     main = text[text.index("main() {") :]
     assert main.index("step_terminal") < main.index("step_checkout")
-    assert main.index("step_checkout") < main.index("read_setup")
+    assert main.index("step_checkout") < main.index("step_confirm")
+    assert main.index("step_confirm") < main.index("read_setup")
     assert main.index("read_setup") < main.index("step_account")
     assert main.index("step_account") < main.index("step_build")
     assert main.index("step_build") < main.index("step_deploy")
@@ -268,7 +269,95 @@ def test_settings_have_the_deny_entries_and_no_allow():
     assert "allow" not in settings["permissions"]
 
 
+def function_body(name: str) -> str:
+    text = code()
+    start = text.index(f"{name}() {{")
+    match = re.search(r"^}$", text[start:], flags=re.MULTILINE)
+    assert match
+    return text[start : start + match.end()]
+
+
+def test_cleanup_deletes_both_buckets_on_every_run_that_reached_the_build():
+    body = function_body("cleanup")
+    disable = body.index("gcloud services disable cloudbuild.googleapis.com")
+    first_if = body.index("if (( BUILD_ENABLED_BY_RUN ))")
+    after_disable = body.index("gcloud storage ls")
+    # Only the disable depends on this run having enabled the API.
+    assert first_if < disable < after_disable
+    rest = body[after_disable:]
+    assert "BUILD_ENABLED_BY_RUN" not in rest
+    assert 'gs://${PROJECT_ID}_cloudbuild"' in rest
+    assert 'gs://${PROJECT_ID}_${REGION}_cloudbuild"' in rest
+    assert rest.count("gcloud storage rm --recursive") == 2
+
+
+def test_confirmation_is_asked_in_the_copy_that_runs_and_never_skipped():
+    confirm = function_body("step_confirm")
+    assert "GCP_DEPLOY_PULLED_AT" not in confirm
+    assert "/dev/tty" in confirm and '"deploy"' in confirm
+    assert "GCP_DEPLOY_PULLED_AT" not in function_body("step_terminal")
+    # Nothing that changes the project runs before the confirmation.
+    text = code()
+    main = text[text.index("main() {") :]
+    assert main.index("step_confirm") < main.index("step_account")
+    assert main.index("step_confirm") < main.index("step_build")
+    # The marker skips only the pull.
+    checkout = function_body("step_checkout")
+    assert "GCP_DEPLOY_PULLED_AT" in checkout
+    assert "read -r" not in checkout
+
+
+def test_inherited_secret_variables_are_unset_before_their_assignments():
+    text = code()
+    unset = text.index("unset FEED_TOKEN SERVICE_URL")
+    assert unset < text.index('SERVICE_URL=""')
+    assert unset < text.index('FEED_TOKEN=""')
+    assert unset < text.index("main() {")
+
+
+def test_exit_trap_cannot_be_interrupted_during_the_cleanup():
+    body = function_body("on_exit")
+    assert "trap - EXIT\n" in body
+    assert "trap '' INT TERM HUP" in body
+    assert "trap - EXIT INT TERM HUP" not in body
+    assert body.index("trap '' INT TERM HUP") < body.index("cleanup")
+
+
+def test_clean_tree_check_fails_when_git_status_fails():
+    body = function_body("step_checkout")
+    assert re.search(r'dirty=\$\(git status --porcelain\) \|\| die', body)
+    assert "[[ -z $dirty ]]" in body
+    assert "$(git status --porcelain)" not in body.replace(
+        "dirty=$(git status --porcelain)", ""
+    )
+
+
+def test_git_runs_without_hooks_and_fsmonitor():
+    text = code()
+    wrapper = re.search(r"^git\(\) \{(.*)\}$", text, flags=re.MULTILINE)
+    assert wrapper
+    assert "-c core.hooksPath=/dev/null" in wrapper.group(1)
+    assert "-c core.fsmonitor=false" in wrapper.group(1)
+    assert "command git" in wrapper.group(1)
+    # The wrapper is defined before anything runs, and the only other
+    # "command git" is none: every git call goes through it.
+    assert text.count("command git") == 1
+    assert text.index("git() {") < text.index("main() {")
+    # The tool check must not be fooled by the wrapper.
+    assert "type -P" in function_body("step_terminal")
+
+
+def matches_deny_pattern(pattern: str, path: str) -> bool:
+    """Match a ``Read(**/name)`` style pattern, where ``**/`` is any folders or none."""
+    glob = pattern[pattern.index("(") + 1 : -1]
+    regex = re.escape(glob).replace(r"\*\*/", "(?:.*/)?").replace(r"\*", "[^/]*")
+    return re.fullmatch(regex, path) is not None
+
+
 @pytest.mark.parametrize("pattern", ["Read(**/setup.sh)", "Edit(**/setup.sh)"])
-def test_setup_deny_entries_do_not_match_the_runbook(pattern):
-    # The entries name setup.sh only: infra/setup.md and infra/env.example.sh stay readable.
-    assert pattern.endswith("/setup.sh)")
+def test_setup_deny_entries_match_setup_sh_and_not_the_runbook(pattern):
+    # infra/setup.md and infra/env.example.sh stay readable and editable.
+    assert not matches_deny_pattern(pattern, "infra/setup.md")
+    assert not matches_deny_pattern(pattern, "infra/env.example.sh")
+    assert matches_deny_pattern(pattern, "setup.sh")
+    assert matches_deny_pattern(pattern, "infra/setup.sh")
