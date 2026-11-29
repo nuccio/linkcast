@@ -1,0 +1,283 @@
+# linkcast-episode: the orchestrator of one link. It registers the link, calls
+# the five steps in order, retries transient errors, and is the only writer of
+# the run state (Firestore), the tracking (BigQuery) and the request/ and
+# outcome/ files. It reads its parameters from its own environment variables,
+# set at deploy time: ENVIRONMENT, PIPELINE_BUCKET, STEP_MAX_RETRIES,
+# STEP_TIMEOUT_SECONDS, STEP_RETRY_WAIT_SECONDS and STEP_URL_<STEP>.
+main:
+  params: [args]
+  steps:
+    - init:
+        assign:
+          - project: '${sys.get_env("GOOGLE_CLOUD_PROJECT_ID")}'
+          - environment: '${sys.get_env("ENVIRONMENT")}'
+          - bucket: '${sys.get_env("PIPELINE_BUCKET")}'
+          - execution: '${sys.get_env("GOOGLE_CLOUD_WORKFLOW_EXECUTION_ID")}'
+          - step_list: [extraction, translation, audio, mp3, feed]
+          - stamp: '${text.replace_all_regex(text.substring(time.format(sys.now()), 0, 19), "[-:]", "")}'
+          - suffix: '${text.substring(text.replace_all(uuid.generate(), "-", ""), 0, 6)}'
+          - link_id: '${text.replace_all(stamp, "T", "-") + "-" + suffix}'
+          - request_line: '${args.url + " " + text.replace_all_regex(args.brief, "\\s+", " ")}'
+          - failed_step: ""
+          - failure: ""
+          - input: '${environment + "/request/" + link_id + ".txt"}'
+    - write_request:
+        call: put_file
+        args: {bucket: '${bucket}', name: '${input}', text: '${request_line}'}
+    - create_document:
+        call: googleapis.firestore.v1.projects.databases.documents.createDocument
+        args:
+          parent: '${"projects/" + project + "/databases/(default)/documents"}'
+          collectionId: links
+          documentId: '${link_id}'
+          body:
+            fields:
+              url: {stringValue: '${args.url}'}
+              brief: {stringValue: '${args.brief}'}
+              environment: {stringValue: '${environment}'}
+              execution: {stringValue: '${execution}'}
+              status: {stringValue: pending}
+              stage: {stringValue: register}
+              created: {timestampValue: '${time.format(sys.now())}'}
+              updated: {timestampValue: '${time.format(sys.now())}'}
+    # The checks of #4 (duplicates) and #14 (daily limit) are a stand-in in the
+    # skeleton: a URL that contains mock_reject is rejected.
+    - check_link:
+        switch:
+          - condition: '${text.match_regex(args.url, "mock_reject")}'
+            next: rejected
+    - registered:
+        call: track
+        args: {project: '${project}', environment: '${environment}', execution: '${execution}', link_id: '${link_id}', step: register, event: done, attempt: 1, input: '${input}', output: '${input}'}
+    - run_steps:
+        for:
+          value: step_name
+          in: '${step_list}'
+          steps:
+            - call_step:
+                call: run_step
+                args: {project: '${project}', environment: '${environment}', execution: '${execution}', link_id: '${link_id}', step: '${step_name}', input: '${input}'}
+                result: outcome
+            - check_step:
+                switch:
+                  - condition: '${outcome.ok}'
+                    assign:
+                      - input: '${outcome.output}'
+                    next: continue
+            - step_failed:
+                assign:
+                  - failed_step: '${step_name}'
+                  - failure: '${outcome.error}'
+                next: break
+    - after_steps:
+        switch:
+          - condition: '${failed_step != ""}'
+            next: failed
+    - processed:
+        call: finish
+        args: {project: '${project}', environment: '${environment}', bucket: '${bucket}', execution: '${execution}', link_id: '${link_id}', status: processed, stage: feed, step: finish, text: processed, error_step: "", reason: ""}
+    - done:
+        return: '${link_id}'
+    - failed:
+        call: finish
+        args: {project: '${project}', environment: '${environment}', bucket: '${bucket}', execution: '${execution}', link_id: '${link_id}', status: failed, stage: '${failed_step}', step: finish, text: '${"failed " + failed_step + ": " + failure}', error_step: '${failed_step}', reason: '${failure}'}
+    - raise_failed:
+        raise: '${"failed " + failed_step + ": " + failure}'
+    - rejected:
+        call: finish
+        args: {project: '${project}', environment: '${environment}', bucket: '${bucket}', execution: '${execution}', link_id: '${link_id}', status: rejected, stage: register, step: finish, text: "rejected: the link did not pass the checks", error_step: register, reason: "the link did not pass the checks"}
+    - raise_rejected:
+        raise: "rejected: the link did not pass the checks"
+
+# Calls one step with retries. Returns {ok: true, output} or {ok: false, error}.
+run_step:
+  params: [project, environment, execution, link_id, step, input]
+  steps:
+    - init:
+        assign:
+          - url: '${sys.get_env("STEP_URL_" + text.to_upper(step))}'
+          - max_attempts: '${int(sys.get_env("STEP_MAX_RETRIES")) + 1}'
+          - wait: '${int(sys.get_env("STEP_RETRY_WAIT_SECONDS"))}'
+          - attempt: 0
+    - next_attempt:
+        assign:
+          - attempt: '${attempt + 1}'
+          - kind: ""
+          - reason: ""
+          - output: ""
+    - running:
+        call: patch_link
+        args: {project: '${project}', link_id: '${link_id}', mask: [status, stage], fields: {status: {stringValue: running}, stage: {stringValue: '${step}'}}}
+    - started:
+        call: track
+        args: {project: '${project}', environment: '${environment}', execution: '${execution}', link_id: '${link_id}', step: '${step}', event: started, attempt: '${attempt}', input: '${input}'}
+    - call_step:
+        try:
+          steps:
+            - post:
+                call: http.post
+                args:
+                  url: '${url}'
+                  auth: {type: OIDC, audience: '${url}'}
+                  timeout: '${int(sys.get_env("STEP_TIMEOUT_SECONDS"))}'
+                  body: {link_id: '${link_id}', input: '${input}', attempt: '${attempt}', params: {}}
+                result: response
+            - ok:
+                assign:
+                  - output: '${response.body.output}'
+        except:
+          as: e
+          steps:
+            - classify:
+                switch:
+                  - condition: '${not("code" in e)}'
+                    assign:
+                      - kind: transient
+                      - reason: "no answer from the step"
+                  - condition: '${e.code in [429, 500, 502, 503, 504]}'
+                    assign:
+                      - kind: transient
+                      - reason: '${default(map.get(e, ["body", "error"]), "step busy or failing")}'
+                  - condition: true
+                    assign:
+                      - kind: permanent
+                      - reason: '${default(map.get(e, ["body", "error"]), "the step refused the call")}'
+    - after_call:
+        switch:
+          - condition: '${kind == ""}'
+            next: succeeded
+          - condition: '${kind == "transient" and attempt < max_attempts}'
+            next: retry
+    - gave_up:
+        call: track
+        args: {project: '${project}', environment: '${environment}', execution: '${execution}', link_id: '${link_id}', step: '${step}', event: failed, attempt: '${attempt}', input: '${input}', error_kind: '${kind}', error: '${reason}'}
+    - return_failure:
+        return: {ok: false, error: '${reason}'}
+    - retry:
+        call: track
+        args: {project: '${project}', environment: '${environment}', execution: '${execution}', link_id: '${link_id}', step: '${step}', event: failed, attempt: '${attempt}', input: '${input}', error_kind: transient, error: '${reason}'}
+    - wait_to_retry:
+        call: sys.sleep
+        args: {seconds: '${wait}'}
+        next: next_attempt
+    - succeeded:
+        assign:
+          - output_fields: {}
+          - output_fields[step]: {stringValue: '${output}'}
+    - save_output:
+        call: patch_link
+        args: {project: '${project}', link_id: '${link_id}', mask: ['${"outputs." + step}'], fields: {outputs: {mapValue: {fields: '${output_fields}'}}}}
+    - metadata:
+        # A step may answer with a few short fields about the episode.
+        call: save_metadata
+        args: {project: '${project}', link_id: '${link_id}', metadata: '${default(map.get(response.body, "metadata"), {})}'}
+    - done:
+        call: track
+        args: {project: '${project}', environment: '${environment}', execution: '${execution}', link_id: '${link_id}', step: '${step}', event: done, attempt: '${attempt}', input: '${input}', output: '${output}'}
+    - return_output:
+        return: {ok: true, output: '${output}'}
+
+save_metadata:
+  params: [project, link_id, metadata]
+  steps:
+    - convert:
+        assign:
+          - fields: {}
+    - each:
+        for:
+          value: key
+          in: '${keys(metadata)}'
+          steps:
+            - put:
+                assign:
+                  - fields[key]: {stringValue: '${string(metadata[key])}'}
+    - save:
+        switch:
+          - condition: '${len(fields) > 0}'
+            steps:
+              - patch_metadata:
+                  call: patch_link
+                  args: {project: '${project}', link_id: '${link_id}', mask: [metadata], fields: {metadata: {mapValue: {fields: '${fields}'}}}}
+
+# The end of every run: the final status, the outcome file and the finish row.
+finish:
+  params: [project, environment, bucket, execution, link_id, status, stage, step, text, error_step, reason]
+  steps:
+    - state:
+        call: patch_link
+        args: {project: '${project}', link_id: '${link_id}', mask: [status, stage], fields: {status: {stringValue: '${status}'}, stage: {stringValue: '${stage}'}}}
+    - has_error:
+        switch:
+          - condition: '${error_step == ""}'
+            next: outcome_file
+    - save_error:
+        call: patch_link
+        args:
+          project: '${project}'
+          link_id: '${link_id}'
+          mask: [error]
+          fields:
+            error: {mapValue: {fields: {step: {stringValue: '${error_step}'}, kind: {stringValue: '${if(status == "rejected", "rejected", "permanent")}'}, reason: {stringValue: '${reason}'}}}}
+    - outcome_file:
+        call: put_file
+        args: {bucket: '${bucket}', name: '${environment + "/outcome/" + link_id + ".txt"}', text: '${text}'}
+    - register_row:
+        switch:
+          - condition: '${status == "rejected"}'
+            steps:
+              - rejected_row:
+                  call: track
+                  args: {project: '${project}', environment: '${environment}', execution: '${execution}', link_id: '${link_id}', step: register, event: rejected, attempt: 1, error: '${reason}'}
+    - finish_row:
+        call: track
+        args: {project: '${project}', environment: '${environment}', execution: '${execution}', link_id: '${link_id}', step: finish, event: '${status}', attempt: 1, error: '${reason}'}
+
+put_file:
+  params: [bucket, name, text]
+  steps:
+    - insert:
+        call: googleapis.storage.v1.objects.insert
+        args:
+          bucket: '${bucket}'
+          name: '${name}'
+          uploadType: media
+          body: '${text}'
+
+patch_link:
+  params: [project, link_id, mask, fields]
+  steps:
+    - stamp:
+        assign:
+          - fields['updated']: {timestampValue: '${time.format(sys.now())}'}
+          - mask: '${list.concat(mask, ["updated"])}'
+    - patch:
+        call: googleapis.firestore.v1.projects.databases.documents.patch
+        args:
+          name: '${"projects/" + project + "/databases/(default)/documents/links/" + link_id}'
+          updateMask.fieldPaths: '${mask}'
+          body:
+            fields: '${fields}'
+
+track:
+  params: [project, environment, execution, link_id, step, event, attempt, {input: null}, {output: null}, {error_kind: null}, {error: null}]
+  steps:
+    - insert:
+        call: googleapis.bigquery.v2.tabledata.insertAll
+        args:
+          projectId: '${project}'
+          datasetId: linkcast
+          tableId: step_runs
+          body:
+            rows:
+              - json:
+                  time: '${time.format(sys.now())}'
+                  environment: '${environment}'
+                  execution: '${execution}'
+                  link_id: '${link_id}'
+                  step: '${step}'
+                  event: '${event}'
+                  attempt: '${attempt}'
+                  input: '${input}'
+                  output: '${output}'
+                  error_kind: '${error_kind}'
+                  error: '${error}'

@@ -1,0 +1,354 @@
+#!/usr/bin/env bash
+# Deploys one environment of the pipeline (dev or prod): builds the five step
+# images with Cloud Build, deploys the five step services, the workflow and the
+# entry function, runs the checks and cleans up. Run only by the maintainer, in a
+# terminal, between a login and a revocation typed by hand; see "Pipeline" in
+# infra/pipeline.md. Usage: ./pipeline-deploy.sh dev|prod
+#
+# The script never logs in or out. It prints step names, statuses, exit codes,
+# API names, the image tag (the commit) and the revision names, and nothing else.
+set -euo pipefail
+umask 077
+
+# Everything is in functions, and main is called on the last line, so bash has
+# read the whole file before it runs any of it (the pull below may replace it).
+
+# A value inherited from the caller's environment must never become exported.
+unset STEP_URL_EXTRACTION STEP_URL_TRANSLATION STEP_URL_AUDIO STEP_URL_MP3 STEP_URL_FEED
+
+# Repository hooks and fsmonitor must not run during a deploy.
+git() { command git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
+
+STEP="start"
+WORK=""
+LOGDIR=""
+SRC=""
+CHANGING=0
+REMIND=0
+BUILD_ENABLED_BY_RUN=0
+APIS_BEFORE=""
+CLEANUP_FAILED=0
+PROJECT_ID=""
+REGION=""
+PIPELINE_BUCKET=""
+IMAGE_REPO=""
+COMMIT=""
+ENVIRONMENT=""
+MOCK_STEPS=""
+STEP_MAX_RETRIES=""
+STEP_TIMEOUT_SECONDS=""
+STEP_RETRY_WAIT_SECONDS=""
+STEP_MAX_INSTANCES=""
+STEP_CONCURRENCY=""
+STEP_URL_EXTRACTION=""
+STEP_URL_TRANSLATION=""
+STEP_URL_AUDIO=""
+STEP_URL_MP3=""
+STEP_URL_FEED=""
+STEPS="extraction translation audio mp3 feed"
+CHECK_FAILED=0
+
+say() { printf '%s\n' "$*"; }
+die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
+
+cleanup() {
+  # Runs once, from the trap, after the first change to the project.
+  STEP="cleanup"
+  local after
+  if (( BUILD_ENABLED_BY_RUN )); then
+    if ! gcloud services disable cloudbuild.googleapis.com \
+      --project "$PROJECT_ID" >/dev/null 2>&1; then
+      say "cleanup: could not disable cloudbuild.googleapis.com"
+      CLEANUP_FAILED=1
+    fi
+  else
+    say "cleanup: the Cloud Build API was already enabled before this run; left enabled"
+  fi
+  # The bucket is deleted on every run that reached the build step.
+  if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_ID}_cloudbuild" >/dev/null 2>&1; then
+    gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID}_cloudbuild" >/dev/null 2>&1 \
+      || { say "cleanup: could not delete the Cloud Build bucket"; CLEANUP_FAILED=1; }
+  fi
+  if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1; then
+    gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1 \
+      || { say "cleanup: could not delete the regional Cloud Build bucket"; CLEANUP_FAILED=1; }
+  fi
+  if after=$(gcloud services list --enabled --project "$PROJECT_ID" \
+    --format='value(config.name)' 2>/dev/null | sort); then
+    local diffs
+    diffs=$(comm -3 <(printf '%s\n' "$APIS_BEFORE") <(printf '%s\n' "$after") | tr -d '\t' || true)
+    if [[ -n $diffs ]]; then
+      say "cleanup: enabled APIs differ from before the run (disable by hand if unwanted):"
+      printf '%s\n' "$diffs"
+      CLEANUP_FAILED=1
+    fi
+  else
+    say "cleanup: could not list the enabled APIs"
+    CLEANUP_FAILED=1
+  fi
+  if [[ -n $SRC && -d $SRC ]]; then
+    rm -rf "${SRC:?}"
+  fi
+}
+
+on_exit() {
+  local rc=$?
+  trap - EXIT
+  trap '' INT TERM HUP
+  set +e
+  if (( rc != 0 )) && [[ $STEP != "cleanup" ]]; then
+    printf 'FAILED at step: %s (exit code %s)\n' "$STEP" "$rc" >&2
+  fi
+  if (( CHANGING )); then
+    cleanup
+    if (( CLEANUP_FAILED )) && (( rc == 0 )); then
+      rc=1
+      printf 'FAILED at step: cleanup; finish it by hand with the steps of "Pipeline" in infra/pipeline.md\n' >&2
+    fi
+  fi
+  if [[ -n $WORK && -d $WORK ]]; then
+    if (( rc == 0 )); then
+      rm -rf "${WORK:?}"
+    else
+      printf 'Logs kept in %s (they may hold the project id and the service addresses: read them, then delete the folder)\n' "$WORK" >&2
+    fi
+  fi
+  if (( REMIND )); then
+    say "Now run: gcloud auth revoke --all"
+  fi
+  exit "$rc"
+}
+
+step_terminal() {
+  STEP="terminal"
+  if [[ -n ${CLAUDECODE:-} || -n ${AGENT_ROLE:-} || -n ${AGENT_GH_LOGIN:-} ]]; then
+    die "refusing to run inside a Claude Code shell or a session preset"
+  fi
+  if ! { : </dev/tty; } 2>/dev/null || [[ ! -t 0 || ! -t 1 ]]; then
+    die "refusing to run without a terminal"
+  fi
+  local tool
+  for tool in git gcloud; do
+    type -P "$tool" >/dev/null 2>&1 || die "missing tool: $tool"
+  done
+  [[ ${1:-} == "dev" || ${1:-} == "prod" ]] || die "usage: ./pipeline-deploy.sh dev|prod"
+}
+
+step_confirm() {
+  # Asked in the copy that actually runs, after the pull and the re-exec; the
+  # marker of the pull never skips it.
+  STEP="confirm"
+  say "This run will: read setup.sh and config/$1.env as data, build the five step"
+  say "images of this commit with Cloud Build, deploy the five step services, the"
+  say "workflow and the entry function of the $1 environment, run the checks,"
+  say "then disable Cloud Build and delete its bucket. It never logs in or out of gcloud."
+  local answer=""
+  printf 'Type deploy to continue: '
+  read -r answer </dev/tty || true
+  [[ $answer == "deploy" ]] || die "not confirmed; nothing changed"
+}
+
+step_checkout() {
+  STEP="checkout"
+  local root
+  root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+  cd "$root"
+  local dirty
+  dirty=$(git status --porcelain) || die "could not read the state of the working tree"
+  [[ -z $dirty ]] || die "the working tree is not clean (untracked files included)"
+  if [[ -n ${PIPELINE_DEPLOY_PULLED_AT:-} ]]; then
+    [[ $(git rev-parse HEAD) == "$PIPELINE_DEPLOY_PULLED_AT" ]] || die "HEAD moved after the pull"
+    [[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]] || die "HEAD is not origin/main"
+    return 0
+  fi
+  git switch main
+  git pull --ff-only
+  [[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]] || die "local main is not the same commit as origin/main"
+  PIPELINE_DEPLOY_PULLED_AT=$(git rev-parse HEAD)
+  export PIPELINE_DEPLOY_PULLED_AT
+  exec bash "$root/pipeline-deploy.sh" "$@"
+}
+
+read_setup() {
+  # Reads setup.sh as data: only exact export lines, never sourced or executed.
+  STEP="variables"
+  local file="setup.sh" line name value
+  [[ -f $file ]] || die "setup.sh not found in the checkout root"
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line =~ ^export\ (PROJECT_ID|REGION|PIPELINE_BUCKET)=\"([^\"]*)\"$ ]]; then
+      name=${BASH_REMATCH[1]}
+      value=${BASH_REMATCH[2]}
+      case $name in
+        PROJECT_ID) [[ $value =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || die "PROJECT_ID in setup.sh has an invalid form"; PROJECT_ID=$value ;;
+        REGION) [[ $value =~ ^[a-z]+-[a-z]+[0-9]+$ ]] || die "REGION in setup.sh has an invalid form"; REGION=$value ;;
+        PIPELINE_BUCKET) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "PIPELINE_BUCKET in setup.sh has an invalid form"; PIPELINE_BUCKET=$value ;;
+      esac
+    fi
+  done <"$file"
+  [[ -n $PROJECT_ID ]] || die "PROJECT_ID is missing or empty in setup.sh"
+  [[ -n $REGION ]] || die "REGION is missing or empty in setup.sh"
+  [[ -n $PIPELINE_BUCKET ]] || die "PIPELINE_BUCKET is missing or empty in setup.sh"
+  IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast"
+}
+
+read_config() {
+  # Reads config/<environment>.env as data: only NAME=value lines of known names.
+  STEP="config"
+  local file="config/$1.env" line name value
+  [[ -f $file ]] || die "$file not found"
+  while IFS= read -r line || [[ -n $line ]]; do
+    [[ -z $line || $line == \#* ]] && continue
+    if [[ $line =~ ^(ENVIRONMENT|MOCK_STEPS|STEP_MAX_RETRIES|STEP_TIMEOUT_SECONDS|STEP_RETRY_WAIT_SECONDS|STEP_MAX_INSTANCES|STEP_CONCURRENCY)=([A-Za-z0-9,_-]*)$ ]]; then
+      name=${BASH_REMATCH[1]}
+      value=${BASH_REMATCH[2]}
+      printf -v "$name" '%s' "$value"
+    else
+      die "a line of $file is not NAME=value of a known variable"
+    fi
+  done <"$file"
+  [[ $ENVIRONMENT == "$1" ]] || die "ENVIRONMENT in $file is not $1"
+  local required
+  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY; do
+    [[ -n ${!required} ]] || die "$required is missing in $file"
+  done
+}
+
+step_account() {
+  STEP="account"
+  REMIND=1
+  local active adc
+  active=$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
+  [[ -n $active ]] || die "no active gcloud account: log in by hand first"
+  adc="${CLOUDSDK_CONFIG:-$HOME/.config/gcloud}/application_default_credentials.json"
+  [[ ! -e $adc ]] || die "an application default credentials file exists; remove it first"
+  WORK=$(mktemp -d "${TMPDIR:-/tmp}/pipeline-deploy.XXXXXX")
+  LOGDIR="$WORK/logs"
+  SRC="$WORK/src"
+  mkdir -p "$LOGDIR" "$SRC"
+}
+
+step_build() {
+  STEP="build"
+  APIS_BEFORE=$(gcloud services list --enabled --project "$PROJECT_ID" \
+    --format='value(config.name)' 2>/dev/null | sort)
+  if ! grep -qx 'cloudbuild.googleapis.com' <<<"$APIS_BEFORE"; then
+    BUILD_ENABLED_BY_RUN=1
+  fi
+  CHANGING=1
+  gcloud services enable cloudbuild.googleapis.com --project "$PROJECT_ID" >/dev/null 2>&1 \
+    || die "could not enable the Cloud Build API"
+  COMMIT=$(git rev-parse --short=12 HEAD)
+  ( umask 022; git archive HEAD | tar -x -C "$SRC" )
+  local step attempts
+  for step in $STEPS; do
+    attempts=0
+    while true; do
+      if gcloud builds submit "$SRC" --config "$SRC/src/linkcast/pipeline/cloudbuild.yaml" \
+        --substitutions="_DOCKERFILE=src/linkcast/pipeline/dockerfiles/${step}.Dockerfile,_IMAGE=${IMAGE_REPO}/linkcast-step-${step}:${COMMIT}" \
+        --region "$REGION" --project "$PROJECT_ID" >"$LOGDIR/build-${step}.log" 2>&1; then
+        break
+      fi
+      if grep -q 'PERMISSION_DENIED' "$LOGDIR/build-${step}.log" && (( attempts < 3 )); then
+        attempts=$((attempts + 1))
+        say "build: PERMISSION_DENIED right after enabling the API; retry $attempts of 3 in 60 seconds"
+        sleep 60
+      else
+        die "the build of the $step image failed"
+      fi
+    done
+  done
+}
+
+step_deploy() {
+  STEP="deploy"
+  local step url max concurrency
+  for step in $STEPS; do
+    gcloud run deploy "linkcast-step-${step}-${ENVIRONMENT}" \
+      --image="${IMAGE_REPO}/linkcast-step-${step}:${COMMIT}" \
+      --region="$REGION" --project "$PROJECT_ID" \
+      --service-account="linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --no-allow-unauthenticated \
+      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@MOCK_STEPS=${MOCK_STEPS}@PIPELINE_BUCKET=${PIPELINE_BUCKET}" \
+      --min-instances=0 --max-instances="$STEP_MAX_INSTANCES" --concurrency="$STEP_CONCURRENCY" \
+      --memory=512Mi --cpu=1 --cpu-throttling \
+      </dev/null >"$LOGDIR/deploy-${step}.log" 2>&1 || die "the deploy of the $step service failed"
+    url=$(gcloud run services describe "linkcast-step-${step}-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
+      --format='value(status.url)' 2>/dev/null) || die "could not read the address of the $step service"
+    [[ -n $url ]] || die "the address of the $step service is empty"
+    case $step in
+      extraction) STEP_URL_EXTRACTION=$url ;;
+      translation) STEP_URL_TRANSLATION=$url ;;
+      audio) STEP_URL_AUDIO=$url ;;
+      mp3) STEP_URL_MP3=$url ;;
+      feed) STEP_URL_FEED=$url ;;
+    esac
+    max=$(gcloud run services describe "linkcast-step-${step}-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
+      --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale")' 2>/dev/null) \
+      || die "could not read the live maximum of instances of $step"
+    concurrency=$(gcloud run services describe "linkcast-step-${step}-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
+      --format='value(spec.template.spec.containerConcurrency)' 2>/dev/null) \
+      || die "could not read the live concurrency of $step"
+    [[ $max == "$STEP_MAX_INSTANCES" ]] || die "the live maximum of instances of $step is not $STEP_MAX_INSTANCES"
+    [[ $concurrency == "$STEP_CONCURRENCY" ]] || die "the live concurrency of $step is not $STEP_CONCURRENCY"
+  done
+
+  gcloud workflows deploy "linkcast-episode-${ENVIRONMENT}" \
+    --source="$SRC/src/linkcast/pipeline/workflow.yaml" \
+    --location="$REGION" --project "$PROJECT_ID" \
+    --service-account="linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" \
+    --set-env-vars="ENVIRONMENT=${ENVIRONMENT},PIPELINE_BUCKET=${PIPELINE_BUCKET},STEP_MAX_RETRIES=${STEP_MAX_RETRIES},STEP_TIMEOUT_SECONDS=${STEP_TIMEOUT_SECONDS},STEP_RETRY_WAIT_SECONDS=${STEP_RETRY_WAIT_SECONDS},STEP_URL_EXTRACTION=${STEP_URL_EXTRACTION},STEP_URL_TRANSLATION=${STEP_URL_TRANSLATION},STEP_URL_AUDIO=${STEP_URL_AUDIO},STEP_URL_MP3=${STEP_URL_MP3},STEP_URL_FEED=${STEP_URL_FEED}" \
+    </dev/null >"$LOGDIR/deploy-workflow.log" 2>&1 || die "the deploy of the workflow failed"
+
+  # The entry is a Cloud Run function deployed from source: no image of ours.
+  gcloud run deploy "linkcast-entry-${ENVIRONMENT}" \
+    --source "$SRC/src/linkcast/pipeline/entry" --function entry --base-image python313 \
+    --region="$REGION" --project "$PROJECT_ID" \
+    --service-account="linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" \
+    --no-allow-unauthenticated \
+    --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT}" \
+    --min-instances=0 --max-instances=1 \
+    </dev/null >"$LOGDIR/deploy-entry.log" 2>&1 || die "the deploy of the entry function failed"
+}
+
+step_checks() {
+  STEP="checks"
+  local step state
+  for step in $STEPS; do
+    gcloud run services describe "linkcast-step-${step}-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
+      --format='value(status.url)' >/dev/null 2>&1 || { say "check FAILED: the $step service is missing"; CHECK_FAILED=1; }
+  done
+  state=$(gcloud workflows describe "linkcast-episode-${ENVIRONMENT}" --location "$REGION" --project "$PROJECT_ID" \
+    --format='value(state)' 2>/dev/null) || state="unknown"
+  if [[ $state == "ACTIVE" ]]; then
+    say "check ok: the workflow is active"
+  else
+    say "check FAILED: the workflow is $state"
+    CHECK_FAILED=1
+  fi
+  (( CHECK_FAILED == 0 )) || die "a check failed"
+}
+
+step_result() {
+  STEP="result"
+  say "Deployed environment: $ENVIRONMENT"
+  say "Image tag: $COMMIT"
+}
+
+main() {
+  trap on_exit EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+  step_terminal "$@"
+  step_checkout "$@"
+  step_confirm "$@"
+  read_setup
+  read_config "$1"
+  step_account
+  step_build
+  step_deploy
+  step_checks
+  step_result
+}
+
+main "$@"

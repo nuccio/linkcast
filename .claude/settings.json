@@ -70,6 +70,13 @@
       "Bash(sh ./gcp-deploy.sh*)",
       "Bash(zsh gcp-deploy.sh*)",
       "Bash(zsh ./gcp-deploy.sh*)",
+      "Bash(./pipeline-deploy.sh*)",
+      "Bash(bash pipeline-deploy.sh*)",
+      "Bash(bash ./pipeline-deploy.sh*)",
+      "Bash(sh pipeline-deploy.sh*)",
+      "Bash(sh ./pipeline-deploy.sh*)",
+      "Bash(zsh pipeline-deploy.sh*)",
+      "Bash(zsh ./pipeline-deploy.sh*)",
       "Read(**/setup.sh)",
       "Edit(**/setup.sh)"
     ],

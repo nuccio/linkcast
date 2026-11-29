@@ -13,7 +13,7 @@ Turns links to articles, mostly in English, into a private podcast feed: the tex
 python3 -m pip install pytest             # test dependencies of the repository checks
 python3 -m pytest tests                   # repository checks, from the repository root
 uv sync --frozen                          # service dependencies from uv.lock (Python 3.13)
-uv run pytest tests/app                   # service tests, from the repository root
+uv run pytest tests/app                   # service and pipeline tests, from the repository root
 ```
 
 The service runs in the container built from `Dockerfile` (gunicorn, `linkcast.app:create_app()`); it needs `FEED_TOKEN` and `AUDIO_BUCKET`, see `.env.example`. Sessions never run it against the real GCP project. The jobs in `.github/workflows/tests.yml` are `Repository checks` (`python -m pytest tests`) and `Service tests` (`uv sync --frozen`, `uv run pytest tests/app`). No linter yet.
@@ -21,13 +21,15 @@ The service runs in the container built from `Dockerfile` (gunicorn, `linkcast.a
 ## Layout
 
 - `src/linkcast/`: the feed service: `app.py` (routes, configuration, request log), `token.py` (feed token check), `storage.py` (reads the bucket), `feed.py` (RSS).
-- `tests/app/`: tests of the service, run with `uv run pytest tests/app`.
+- `src/linkcast/pipeline/`: the walking skeleton of the core workflow (#111): `entry/` (the Cloud Run function `linkcast-entry`, deployed from source, no Dockerfile), `step.py` and one module per step (`extraction.py` ... `feed.py`, mocks), `workflow.yaml` (the Workflows definition `linkcast-episode`), `dockerfiles/` (one per step), `cloudbuild.yaml`, `step_runs.schema.json`. Design: `docs/core-workflow.md`; diagram in `docs/diagrams/`. `config/dev.env` and `config/prod.env` hold its limits and parameters.
+- `tests/app/`: tests of the service, run with `uv run pytest tests/app`; `tests/app/test_pipeline_*.py`: tests of the pipeline entry and steps; `tests/pipeline/`: checks of the workflow, `pipeline-deploy.sh` (never run) and the runbook.
 - `tests/`: repository checks, `test_infra_runbook.py` checks that the twelve steps of `infra/setup.md` are present and in order, that the internal links of it and of `docs/gcp-project.md` resolve, and that neither holds a project id, bucket name, service address or token (the identifier checks cover `infra/env.example.sh` too); `test_gitignore.py` checks that the local `setup.sh` is ignored while the runbook and the example are not; `test_repository_language.py` enforces the English-only rule, `test_workflow_doc.py` checks the internal links of the workflow document, its length (at most 300 lines) and that the default path, the cost estimate, the scouting rule and the Opus rule are in it and in this file.
 - `docs/maintainer-agent-workflow.md`: the rules of the maintainer's Claude sessions.
 - `infra/`: the runbook `setup.md` (run by the maintainer by hand, never by a session), the example environment file `env.example.sh` (copied to a local, ignored `setup.sh`) and the test MP3.
 - `assets/cover-art/`: the podcast cover, SVG source and PNG renders from 64 to 3000 pixels; `tests/test_cover_assets.py` checks that every PNG is square, RGB and of its size.
 - `docs/gcp-project.md`: the GCP project and what the runbook creates; `docs/diagrams/`: diagrams of the designs.
 - `gcp-deploy.sh`, `tests/test_gcp_deploy.py`: the script the maintainer runs by hand on the Mac to rebuild with Cloud Build and redeploy the feed service, and its test, which reads the text of the script and never runs it.
+- `pipeline-deploy.sh`: the script the maintainer runs by hand on the Mac to deploy one environment of the pipeline (`dev` or `prod`); `infra/pipeline.md` is its runbook.
 - `Dockerfile`, `.dockerignore`, `pyproject.toml`, `uv.lock`, `.env.example`: container and dependencies of the service.
 - `.github/`: CI (`workflows/tests.yml`), Dependabot, `CODEOWNERS`.
 
@@ -37,6 +39,7 @@ The service runs in the container built from `Dockerfile` (gunicorn, `linkcast.a
 - Never log the API secret, the feed token, or the text of the articles.
 - **Cloud costs and the GCP project.** Sessions never deploy and never create or change resources in the real GCP project. A new GCP resource or API, a change of quota, budget or the daily episode limit, and any change to IAM, IAP, the API secret or the feed token need an issue agreed with the maintainer. See `SECURITY.md`.
 - **`gcp-deploy.sh` is the maintainer's.** It deploys to the real GCP project between a `gcloud auth login` and a `gcloud auth revoke --all` that the maintainer types by hand. Rule: sessions never run `gcp-deploy.sh`, in any form and in any terminal, and never read or write `setup.sh`. The real values live in `setup.sh`.
+- **`pipeline-deploy.sh` is the maintainer's.** It deploys the pipeline to the real GCP project between a `gcloud auth login` and a `gcloud auth revoke --all` that the maintainer types by hand. Rule: sessions never run `pipeline-deploy.sh`, in any form and in any terminal, and never read or write `setup.sh`.
 - `tests/test_repository_language.py` fails when a tracked file contains Italian, outside its exceptions. Fix the text; an exception is one line with a reason in that test.
 - Add tests with every change.
 - Update `README.md` when behaviour or configuration changes.
@@ -68,4 +71,4 @@ A session follows `docs/maintainer-agent-workflow.md` when its preset sets `AGEN
 - An issue with the `investigation` label is technology scouting, outside the workflow: `scouting/<N>-<topic>/` on its own branch, never merged into `main`. Exception: scouting scripts may use the restricted API key described in `scouting/README.md`; sessions never read it.
 - Hard stops: the coordinator waits for the maintainer only for cloud costs, IAM, IAP, the API secret, the feed token and anything stored about the user, a change that drops or rewrites stored data, any change to the real GCP project, a new external service, a communication outside the repository, credentials, a departure from the approved design or issue, a problem found by the security check, a used-up retry limit (5), and anything else the final PR cannot undo. Each sends an in-app notification and is recorded under "Interruptions".
 - Permissions: Auto mode in both presets; `.claude/settings.json` has no `allow` entries, `ask` for the write forms of `gh api`, and `deny` for the common forms of the dangerous commands. Routine GitHub steps use `gh` subcommands, never a write form of `gh api`.
-- Never: push to `main`, use `--admin`, approve or merge a PR to `main` (only the maintainer does), delete a branch unless the maintainer explicitly asks for it, change branch protection, rulesets or these rules, create a repository or a fork, deploy or change the GCP project, read or print credentials. Rule: sessions never run `gcp-deploy.sh`, in any form and in any terminal, and never read or write `setup.sh`. SSH and the owner's credentials are never used.
+- Never: push to `main`, use `--admin`, approve or merge a PR to `main` (only the maintainer does), delete a branch unless the maintainer explicitly asks for it, change branch protection, rulesets or these rules, create a repository or a fork, deploy or change the GCP project, read or print credentials. Rule: sessions never run `gcp-deploy.sh`, in any form and in any terminal, and never read or write `setup.sh`. Rule: sessions never run `pipeline-deploy.sh`, in any form and in any terminal. SSH and the owner's credentials are never used.
