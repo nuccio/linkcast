@@ -79,7 +79,7 @@ The output, with the elapsed time and every new `progress_percentage`, answers t
 
 - The 4,564 Italian characters were synthesized in 48 s, and Long Audio Synthesis accepts the Chirp3 HD voice chosen in #11.
 - The percentage moves in coarse steps: one intermediate value (a third) in 48 s. The step of a third suggests that the text is processed in a few pieces and the percentage counts finished pieces; a longer article probably gives more steps, but this was one run of one length.
-- `MP3` as encoding was not tried yet.
+- `--encoding MP3` (second maintainer run, same day) fails with HTTP 400 `INVALID_ARGUMENT`: the API says that, temporarily, only LINEAR16 is supported for Long Audio Synthesis. The WAV has to be converted to MP3 for the feed, which serves only `.mp3` objects.
 
 ## Answer
 
@@ -98,6 +98,6 @@ The maintainer confirmed on 2026-11-29 that the UI shows progress by stage only,
 
 - [x] Observe `progress_percentage` during a real Long Audio Synthesis: done in the maintainer run above.
 - [x] Long Audio Synthesis accepts `it-IT-Chirp3-HD-Sadachbia`.
-- [ ] Try `--encoding MP3`, to see whether the conversion from WAV can be avoided.
+- [x] Try `--encoding MP3`: not supported, only LINEAR16.
 - [ ] The feed service needs an identity for Long Audio (its service account with write access to the bucket): an IAM change, for a normal issue.
 - [ ] Turn the UI decision into a normal issue.
