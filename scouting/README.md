@@ -13,5 +13,6 @@ Only material shared by several investigations, so that every new scouting branc
 | File | Content |
 | --- | --- |
 | [`articles.md`](articles.md) | Real article pages to try (title, kind, link), for extraction, translation and speech |
+| [`test-pages/`](test-pages/README.md) | Local pages that load the articles of `articles.md` with JavaScript, and the articles as JSON; the data is generated locally and never committed |
 
 Only titles and links are stored: the text of an article is never kept in the repository. A file added here is in English, like the rest of the repository, and gets a row in the table above.
