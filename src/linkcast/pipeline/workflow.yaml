@@ -283,7 +283,7 @@ patch_link:
     - stamp:
         assign:
           - fields["updated"]: {timestampValue: '${time.format(sys.now())}'}
-          - mask: '${list.concat(mask, ["updated"])}'
+          - mask: '${list.concat(mask, "updated")}'
     - patch:
         call: googleapis.firestore.v1.projects.databases.documents.patch
         args:

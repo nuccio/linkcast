@@ -231,3 +231,12 @@ def test_no_connector_argument_name_has_a_dot():
                 break
             assert not re.match(r"\s*[A-Za-z_]\w*\.[\w.]*:", following), following
     assert calls >= 4
+
+
+def test_list_concat_appends_a_value_not_a_list_literal():
+    """Workflows list.concat(list, value) appends one value: a list literal nests."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    calls = re.findall(r"list\.concat\(([^()]*)\)", text)
+    assert calls
+    for arguments in calls:
+        assert "[" not in arguments, arguments
