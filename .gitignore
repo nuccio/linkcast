@@ -236,6 +236,10 @@ credentials.json
 **/credentials.json
 *service-account*.json
 **/application_default_credentials.json
+# Local files of the digest sender: the API secret and the entry address (second guard,
+# they live under ~/.config/linkcast/, outside the repository)
+api-secret-*
+entry-url-*
 # setup.sh holds the real values of the runbook variables (copy of infra/env.example.sh)
 setup.sh
 .DS_Store
