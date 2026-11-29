@@ -41,7 +41,7 @@ Requests go one page at a time, with a pause between pages and an identifying us
 
 ## Results on the shared test articles (2026-11-29, local run)
 
-The seven real pages of `scouting/articles.md` on `main`, run with the declared-length check.
+The seven real pages of `scouting/articles.md` on `main`, run with the declared-length check. One file per link, with metadata, word counts and a note on quality, is in [`results/`](results/README.md).
 
 | # | Page | Method | Words static | Readability | Author / date found |
 | --- | --- | --- | --- | --- | --- |
