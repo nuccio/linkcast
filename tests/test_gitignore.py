@@ -28,3 +28,14 @@ def test_local_values_file_is_ignored_in_any_folder():
 def test_runbook_and_example_file_are_not_ignored():
     assert not is_ignored("infra/setup.md")
     assert not is_ignored("infra/env.example.sh")
+
+
+def test_digest_sender_secret_and_entry_address_files_are_ignored_anywhere():
+    for name in ("api-secret-dev", "api-secret-prod", "entry-url-dev", "entry-url-prod"):
+        assert is_ignored(name)
+        assert is_ignored(f"some/folder/{name}")
+
+
+def test_digest_sender_script_and_runbook_are_not_ignored():
+    assert not is_ignored("scripts/send-link.sh")
+    assert not is_ignored("infra/digest-sender.md")
