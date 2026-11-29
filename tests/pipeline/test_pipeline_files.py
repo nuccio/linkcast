@@ -143,3 +143,21 @@ def test_bigquery_schema_has_the_tracking_columns():
         "time", "environment", "execution", "link_id", "step", "event",
         "attempt", "input", "output", "error_kind", "error",
     ]
+
+
+def test_workflow_expressions_have_no_single_quoted_literals():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    for expression in re.findall(r"\$\{(.*?)\}(?=['\"]|$)", text, flags=re.MULTILINE):
+        assert "'" not in expression, expression
+    assert "fields['" not in text
+    assert 'fields["updated"]' in text
+
+
+def test_error_handler_reads_the_status_first_and_guards_the_body_type():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    handler = text[text.index("- classify:") : text.index("- after_call:")]
+    assert handler.index('not("code" in e)') < handler.index("e.code in [429, 500, 502, 503, 504]")
+    assert 'get_type(e.body) == "map"' in handler
+    assert handler.count('get_type(e.body) == "map"') == 2
+    assert 'map.get(e, ["body"' not in text
+    assert '"HTTP " + string(e.code)' in handler
