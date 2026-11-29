@@ -341,3 +341,11 @@ def test_test_episode_is_a_short_small_mp3():
     assert len(data) < 200 * 1024
     assert data[0] == 0xFF and data[1] & 0xE0 == 0xE0  # MPEG frame sync
     assert 8 <= len(data) / (32000 / 8) <= 12  # about 10 seconds at 32 kbps
+
+
+def test_runbooks_brace_variables_before_a_colon():
+    """In zsh, "$NAME:x" reads :x as a history modifier, so the runbooks brace it."""
+    pattern = re.compile(r"\$[A-Za-z_][A-Za-z0-9_]*:")
+    for path in (REPO_ROOT / "infra" / "pipeline.md", RUNBOOK):
+        for number, line in enumerate(text(path).splitlines(), start=1):
+            assert not pattern.search(line), f"{path.name}:{number}: {line}"
