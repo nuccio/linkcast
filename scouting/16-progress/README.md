@@ -10,7 +10,7 @@ Question: do Cloud Translation and Text-to-Speech Long Audio Synthesis report a 
   - `google/cloud/translate/v3/translation_service.proto`
   - `google/cloud/texttospeech/v1/cloud_tts_lrs.proto` (same message in `v1beta1`)
 - Read the REST reference of `translateText`, `batchTranslateText`, `batchTranslateDocument`, `synthesizeLongAudio` and the Long Audio Synthesis guide on docs.cloud.google.com. The reference pages of the two metadata messages returned 404, so the field lists below come from the protos.
-- No API was called. A real call has a cost and needs credentials and the GCP project, which sessions do not use.
+- The first reading called no API. A later run with the restricted scouting key is below.
 
 ## Cloud Translation (v3)
 
@@ -39,6 +39,34 @@ Question: do Cloud Translation and Text-to-Speech Long Audio Synthesis report a 
 - The guide marks the feature as Preview (pre-GA terms).
 - Neither the proto nor the guide says how often `progress_percentage` is updated. The guide's examples show only 0 and 100. Whether it moves through intermediate values, and in what steps, is not documented.
 
+## Run with the scouting API key (2026-11-29)
+
+`probe.py` (standard library only) uses the restricted key described under "API key for scouting" in `scouting/README.md`. It translates an original English sample of 4,098 characters into Italian, then asks Long Audio Synthesis to write the Italian text, with the voice `it-IT-Neural2-A`, to `scouting/16-progress/` in the bucket (outside the `test/` prefix the feed serves, and not an MP3).
+
+| Step | Result |
+| --- | --- |
+| `voices.list` for `it-IT` | Works with the key; Italian voices include Neural2 (A, E, F) and Chirp3 HD |
+| Translation v2 | Works with the key: 4,098 characters in, 4,564 out, 0.5 s |
+| `synthesizeLongAudio` | HTTP 403 `PERMISSION_DENIED`: an "anonymous caller" lacks `storage.objects.get` on the output object |
+
+So Long Audio Synthesis needs an identity: the service accesses the output object as the caller, and a caller with only an API key is anonymous. Same project or not, the key alone cannot write to the bucket. Opening the bucket to anonymous writes is not an option.
+
+`probe.py --gcloud-login` runs the synthesis and the polling with the maintainer's gcloud login instead (translation still uses the key). Only the maintainer runs that mode:
+
+```bash
+cd ~/Dev/LinkCast && source setup.sh && gcloud auth login && gcloud config set project "$PROJECT_ID"
+```
+
+```bash
+git fetch origin scouting/16-progress && git show FETCH_HEAD:scouting/16-progress/probe.py | python3 -I - --gcloud-login
+```
+
+```bash
+gcloud auth revoke --all
+```
+
+The output, with the elapsed time and every new `progress_percentage`, answers the granularity question. It prints no key, token, project id or bucket name. Expected cost of one run, from list prices not checked here: well under one dollar.
+
 ## Answer
 
 - **Text-to-Speech Long Audio Synthesis reports a percentage** (`progress_percentage`), not only running and done. Its granularity is undocumented and has to be observed in a real run.
@@ -52,6 +80,7 @@ Question: do Cloud Translation and Text-to-Speech Long Audio Synthesis report a 
 
 ## Open
 
-- [ ] Observe `progress_percentage` during a real Long Audio Synthesis of an article of typical length: values seen, how often they change, total duration. This is a maintainer run on the GCP project, with its cost.
-- [ ] Check that Long Audio Synthesis is available for the chosen Italian voice and location (not covered here).
+- [ ] Observe `progress_percentage` during a real Long Audio Synthesis of an article of typical length: values seen, how often they change, total duration. This is the maintainer run of `probe.py --gcloud-login` above.
+- [ ] Check that Long Audio Synthesis accepts the chosen Italian voice and `MP3` as encoding (`--voice`, `--encoding MP3`), in the same run.
+- [ ] The feed service needs an identity for Long Audio (its service account with write access to the bucket): an IAM change, for a normal issue.
 - [ ] Turn the UI decision into a normal issue once the run above is done.
