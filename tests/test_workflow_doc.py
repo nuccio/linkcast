@@ -267,3 +267,26 @@ def test_security_md_row_names_the_separate_login():
     assert "No lasting Google Cloud login" in text
     assert "`CLOUDSDK_CONFIG`" in text
     assert "`gcp-deploy.sh` and `pipeline-deploy.sh`" in text
+
+
+def test_both_files_state_the_ci_only_fix_case():
+    for path in (WORKFLOW_DOC, CLAUDE_MD):
+        text = path.read_text(encoding="utf-8")
+        for required in (
+            "needs only the required CI checks",
+            "behaviour",
+            "PR description",
+            "when in doubt, the reviewer runs",
+            "the worker of a CI-only fix, which runs on Opus",
+        ):
+            assert required in text, f"{path.name} does not mention {required!r}"
+    assert "never by the author of the fix" in CLAUDE_MD.read_text(encoding="utf-8")
+    text = WORKFLOW_DOC.read_text(encoding="utf-8")
+    check = text.split("- **One check per PR.**", 1)[1].split("\n- ", 1)[0]
+    assert "**Exception: CI only.**" in check
+    assert (
+        "the agents' rules (`CLAUDE.md`, `SECURITY.md`, `CONTRIBUTING.md`, "
+        "`docs/maintainer-agent-workflow.md`, `.claude/`, `.github/`)"
+    ) in check
+    assert "`Check: CI only (behaviour-neutral fix of reviewed work: syntax)`" in check
+    assert "or the PR is a CI-only fix under [Checks](#checks)" in text
