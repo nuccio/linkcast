@@ -3,9 +3,9 @@
 The rules of the agent sessions live in ``docs/maintainer-agent-workflow.md``
 and are summarised in ``CLAUDE.md``. These checks keep the internal links of
 the document working, keep it short, and keep the default path, the cost
-estimate and stop, the scouting rule, the Opus rule and the issues-as-the-
-complete-input rule in it and in ``CLAUDE.md``, with the threat model in
-``SECURITY.md``.
+estimate and stop, the scouting rule, the Opus rule, the issues-as-the-
+complete-input rule and the lite path in it and in ``CLAUDE.md``, with the
+threat model in ``SECURITY.md``.
 """
 
 import json
@@ -267,3 +267,48 @@ def test_security_md_row_names_the_separate_login():
     assert "No lasting Google Cloud login" in text
     assert "`CLOUDSDK_CONFIG`" in text
     assert "`gcp-deploy.sh` and `pipeline-deploy.sh`" in text
+
+
+def test_workflow_doc_has_the_lite_path():
+    text = WORKFLOW_DOC.read_text(encoding="utf-8")
+    lite = text.split("- **Lite path (trial).**", 1)[1].split("\n- **", 1)[0]
+    for required in (
+        "`lite` label, added by the repository owner",
+        "skips the coordinator",
+        "worker preset (Sonnet)",
+        "Superpowers",
+        "replaces the `approved` label",
+        "a fresh subagent that did not write the change",
+        "the review and the security check",
+        "one PR to `main`",
+        "never merges into `main` locally",
+        "hard stops",
+        "never takes the lite path",
+        "never in `.claude/settings.json`",
+        "sessions never install, enable or update plugins",
+    ):
+        assert required in lite, f"the lite path does not mention {required!r}"
+
+
+def test_only_restricted_has_a_bypass_for_pull_requests():
+    text = WORKFLOW_DOC.read_text(encoding="utf-8")
+    rulesets = section(text, "Rulesets")
+    for required in (
+        "The **Bypass list** is empty, except in `Restricted`",
+        "**Repository admin** role in **For pull requests only** mode",
+        "cannot push to `main` without a PR",
+    ):
+        assert required in rulesets, f"the Rulesets section does not mention {required!r}"
+    assert "empty for all three" not in rulesets
+
+
+def test_claude_md_summarises_the_lite_path():
+    text = CLAUDE_MD.read_text(encoding="utf-8")
+    for required in (
+        "Lite path (trial)",
+        "`lite` label",
+        "Superpowers",
+        "changes to the agents' rules never take it",
+        "pull requests only",
+    ):
+        assert required in text, f"CLAUDE.md does not mention {required!r}"
