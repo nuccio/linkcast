@@ -53,6 +53,7 @@ DEPLOY_WORKFLOW=0
 DEPLOY_ENTRY=0
 # Cloud Build is needed to build the step images and by the deploy from source.
 NEED_BUILD_API=0
+PROJECT_NUMBER=""
 CHECK_FAILED=0
 
 say() { printf '%s\n' "$*"; }
@@ -75,7 +76,7 @@ cleanup() {
   STEP="cleanup"
   local after
   PROGRESS_N=$((PROGRESS_TOTAL - 1))
-  progress "Cleaning up: disabling the API, deleting the Cloud Build buckets, checking the APIs (usually under 1 minute)..."
+  progress "Cleaning up: disabling the API, deleting the Cloud Build buckets (sources, regional sources, logs) and the run-sources bucket, checking the APIs (usually under 1 minute)..."
   if (( BUILD_ENABLED_BY_RUN )); then
     if ! gcloud services disable cloudbuild.googleapis.com \
       --project "$PROJECT_ID" >/dev/null 2>&1; then
@@ -93,6 +94,20 @@ cleanup() {
   if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1; then
     gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1 \
       || { say "cleanup: could not delete the regional Cloud Build bucket"; CLEANUP_FAILED=1; }
+  fi
+  # The regional logs bucket is named with the project number; it exists after a build.
+  if [[ -n $PROJECT_NUMBER ]]; then
+    if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" >/dev/null 2>&1; then
+      gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" >/dev/null 2>&1 \
+        || { say "cleanup: could not delete the Cloud Build logs bucket"; CLEANUP_FAILED=1; }
+    fi
+  fi
+  # The deploy of the entry function from source uploads its source here; the deployed function does not need it.
+  if (( DEPLOY_ENTRY )); then
+    if gcloud storage ls --project "$PROJECT_ID" "gs://run-sources-${PROJECT_ID}-${REGION}" >/dev/null 2>&1; then
+      gcloud storage rm --recursive --project "$PROJECT_ID" "gs://run-sources-${PROJECT_ID}-${REGION}" >/dev/null 2>&1 \
+        || { say "cleanup: could not delete the run-sources bucket"; CLEANUP_FAILED=1; }
+    fi
   fi
   if after=$(gcloud services list --enabled --project "$PROJECT_ID" \
     --format='value(config.name)' 2>/dev/null | sort); then
@@ -188,6 +203,9 @@ parse_parts() {
   if (( count > 0 || DEPLOY_ENTRY )); then
     NEED_BUILD_API=1
     PROGRESS_TOTAL=$((PROGRESS_TOTAL + 3))
+  fi
+  if (( count > 0 )); then
+    PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1)) # reading the project number
   fi
 }
 
@@ -308,6 +326,13 @@ step_build() {
     progress "Enabling the Cloud Build API (usually under 1 minute)..."
     gcloud services enable cloudbuild.googleapis.com --project "$PROJECT_ID" >/dev/null 2>&1 \
       || die "could not enable the Cloud Build API"
+    progress_done
+  fi
+  if [[ -n $SEL_STEPS ]]; then
+    progress "Reading the project number (a few seconds)..."
+    PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)' 2>/dev/null) \
+      || die "could not read the project number"
+    [[ $PROJECT_NUMBER =~ ^[0-9]+$ ]] || die "the project number has an invalid form"
     progress_done
   fi
   COMMIT=$(git rev-parse --short=12 HEAD)

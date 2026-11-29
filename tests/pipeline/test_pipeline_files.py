@@ -101,7 +101,12 @@ def test_deploy_script_has_no_real_identifier(monkeypatch):
     monkeypatch.setattr(
         runbook,
         "BUCKET_FORMS",
-        runbook.BUCKET_FORMS | {"${PROJECT_ID}_${REGION}_cloudbuild"},
+        runbook.BUCKET_FORMS
+        | {
+            "${PROJECT_ID}_${REGION}_cloudbuild",
+            "${PROJECT_NUMBER}-${REGION}-cloudbuild-logs",
+            "run-sources-${PROJECT_ID}-${REGION}",
+        },
     )
     assert runbook.identifier_problems(SCRIPT.read_text(encoding="utf-8")) == []
 
@@ -267,3 +272,19 @@ def test_cloud_build_is_enabled_only_when_something_is_built():
     # The workflow and the entry function are deployed only when selected.
     assert "if (( DEPLOY_WORKFLOW )); then" in code
     assert "if (( DEPLOY_ENTRY )); then" in code
+
+
+def test_cleanup_deletes_the_logs_bucket_and_the_run_sources_bucket():
+    code = script_code()
+    cleanup = code[code.index("cleanup() {") : code.index("on_exit() {")]
+    number = code.index("gcloud projects describe")
+    assert "value(projectNumber)" in code[number : number + 200]
+    assert "PROJECT_NUMBER =~ ^[0-9]+$" in code
+    assert "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" in cleanup
+    assert "gs://run-sources-${PROJECT_ID}-${REGION}" in cleanup
+    assert "if (( DEPLOY_ENTRY )); then" in cleanup
+    assert "if [[ -n $PROJECT_NUMBER ]]; then" in cleanup
+    # A failed deletion is reported and never stops the cleanup.
+    for message in ("the Cloud Build logs bucket", "the run-sources bucket"):
+        assert f'say "cleanup: could not delete {message}"; CLEANUP_FAILED=1' in cleanup
+    assert "run-sources" in cleanup.split("progress ", 1)[1].split("\n", 1)[0]
