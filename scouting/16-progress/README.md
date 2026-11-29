@@ -67,20 +67,35 @@ gcloud auth revoke --all
 
 The output, with the elapsed time and every new `progress_percentage`, answers the granularity question. It prints no key, token, project id or bucket name. Expected cost of one run, from list prices not checked here: well under one dollar.
 
+## Maintainer run (2026-11-29)
+
+`probe.py --gcloud-login --voice it-IT-Chirp3-HD-Sadachbia`, LINEAR16, polled every 2 s:
+
+| Elapsed | `progress_percentage` |
+| --- | --- |
+| 2.0 s | 0 |
+| 40.9 s | 33.33 |
+| 48.0 s | 100 |
+
+- The 4,564 Italian characters were synthesized in 48 s, and Long Audio Synthesis accepts the Chirp3 HD voice chosen in #11.
+- The percentage moves in coarse steps: one intermediate value (a third) in 48 s. The step of a third suggests that the text is processed in a few pieces and the percentage counts finished pieces; a longer article probably gives more steps, but this was one run of one length.
+- `MP3` as encoding was not tried yet.
+
 ## Answer
 
-- **Text-to-Speech Long Audio Synthesis reports a percentage** (`progress_percentage`), not only running and done. Its granularity is undocumented and has to be observed in a real run.
+- **Text-to-Speech Long Audio Synthesis reports a percentage** (`progress_percentage`), not only running and done, but in coarse steps: 0, 33.33, 100 for a text of 4,564 characters synthesized in 48 s.
 - **Cloud Translation reports a countable progress only in the batch methods** (characters or pages done out of the total). The synchronous `translateText`, which suits one article, reports nothing: the call is in progress until it returns.
 
 ## Recommendation for the UI
 
 - Show the **stage** always (for example extracting, translating, synthesizing, done, failed). This works whatever the APIs report.
 - **Translation: stage only.** Use `translateText`; it is short, and a batch job only to get a percentage costs two Cloud Storage objects and a regional location per article. If an article is split into several `translateText` calls, the service can show "part k of n" from its own count.
-- **Synthesis: stage plus percentage**, from `progress_percentage`, only if a real run shows intermediate values. If it jumps from 0 to 100, show the stage only, as PA14 says.
+- **Synthesis: stage plus percentage**, from `progress_percentage`, shown as it is (it moves in a few large steps), with the elapsed time next to it, so the episode does not look stalled between steps. A synthesis of a typical article takes under a minute.
 
 ## Open
 
-- [ ] Observe `progress_percentage` during a real Long Audio Synthesis of an article of typical length: values seen, how often they change, total duration. This is the maintainer run of `probe.py --gcloud-login` above.
-- [ ] Check that Long Audio Synthesis accepts the chosen Italian voice and `MP3` as encoding (`--voice`, `--encoding MP3`), in the same run.
+- [x] Observe `progress_percentage` during a real Long Audio Synthesis: done in the maintainer run above.
+- [x] Long Audio Synthesis accepts `it-IT-Chirp3-HD-Sadachbia`.
+- [ ] Try `--encoding MP3`, and a longer text (`--repeat 15`) to see whether the steps get finer.
 - [ ] The feed service needs an identity for Long Audio (its service account with write access to the bucket): an IAM change, for a normal issue.
-- [ ] Turn the UI decision into a normal issue once the run above is done.
+- [ ] Turn the UI decision into a normal issue.
