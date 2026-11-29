@@ -40,8 +40,9 @@ main:
               stage: {stringValue: register}
               created: {timestampValue: '${time.format(sys.now())}'}
               updated: {timestampValue: '${time.format(sys.now())}'}
-    # The checks of #4 (duplicates) and #14 (daily limit) are a stand-in in the
-    # skeleton: a URL that contains mock_reject is rejected.
+    # The duplicate check of #4 is a stand-in in the skeleton: a URL that
+    # contains mock_reject is rejected. The daily limit (#14) is checked by the
+    # entry function, before the execution starts.
     - check_link:
         switch:
           - condition: '${text.match_regex(args.url, "mock_reject")}'

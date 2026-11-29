@@ -106,11 +106,13 @@ def test_deploy_script_has_no_real_identifier(monkeypatch):
     assert runbook.identifier_problems(SCRIPT.read_text(encoding="utf-8")) == []
 
 
-def test_config_files_have_the_skeleton_variables_and_no_identifiers():
+def test_config_files_have_the_pipeline_variables_and_no_identifiers():
     names = [
         "ENVIRONMENT", "MOCK_STEPS", "STEP_MAX_RETRIES", "STEP_TIMEOUT_SECONDS",
         "STEP_RETRY_WAIT_SECONDS", "STEP_MAX_INSTANCES", "STEP_CONCURRENCY",
+        "DAILY_EPISODE_LIMIT",
     ]
+    limits = {"dev": "50", "prod": "20"}  # decided by the maintainer on #14
     for env in ("dev", "prod"):
         text = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
         values = dict(re.findall(r"^([A-Z_]+)=(\S*)$", text, flags=re.MULTILINE))
@@ -118,6 +120,7 @@ def test_config_files_have_the_skeleton_variables_and_no_identifiers():
         assert values["ENVIRONMENT"] == env
         assert values["STEP_MAX_INSTANCES"] == values["STEP_CONCURRENCY"] == "1"
         assert values["STEP_RETRY_WAIT_SECONDS"] == "5"
+        assert values["DAILY_EPISODE_LIMIT"] == limits[env]
         assert runbook.identifier_problems(text) == []
     prod = (REPO_ROOT / "config" / "prod.env").read_text(encoding="utf-8")
     assert "agreed with the maintainer" in prod
@@ -231,3 +234,26 @@ def test_no_connector_argument_name_has_a_dot():
                 break
             assert not re.match(r"\s*[A-Za-z_]\w*\.[\w.]*:", following), following
     assert calls >= 4
+
+
+def test_entry_is_deployed_one_request_at_a_time_with_the_daily_limit():
+    deploy = command(script_code(), 'gcloud run deploy "linkcast-entry-')
+    assert "--max-instances=1" in deploy
+    assert "--concurrency=1" in deploy
+    assert "ENVIRONMENT=${ENVIRONMENT}" in deploy
+    assert "DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}" in deploy
+
+
+def test_deploy_script_requires_a_positive_daily_limit():
+    code = script_code()
+    read_config = code[code.index("read_config() {") : code.index("step_account() {")]
+    assert "DAILY_EPISODE_LIMIT" in read_config.split("BASH_REMATCH")[0]
+    assert "DAILY_EPISODE_LIMIT" in read_config[read_config.index("for required in") :]
+    assert "^[1-9][0-9]*$" in read_config
+
+
+def test_runbook_grants_the_entry_its_counter_and_checks_the_limit():
+    body = RUNBOOK.read_text(encoding="utf-8")
+    grants = [block for block in runbook.bash_blocks(body) if "linkcast-entry@" in block]
+    assert any('--role="roles/datastore.user"' in block for block in grants)
+    assert "429" in body and "daily_limits" in body

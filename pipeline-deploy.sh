@@ -38,6 +38,7 @@ STEP_TIMEOUT_SECONDS=""
 STEP_RETRY_WAIT_SECONDS=""
 STEP_MAX_INSTANCES=""
 STEP_CONCURRENCY=""
+DAILY_EPISODE_LIMIT=""
 STEP_URL_EXTRACTION=""
 STEP_URL_TRANSLATION=""
 STEP_URL_AUDIO=""
@@ -211,7 +212,7 @@ read_config() {
   [[ -f $file ]] || die "$file not found"
   while IFS= read -r line || [[ -n $line ]]; do
     [[ -z $line || $line == \#* ]] && continue
-    if [[ $line =~ ^(ENVIRONMENT|MOCK_STEPS|STEP_MAX_RETRIES|STEP_TIMEOUT_SECONDS|STEP_RETRY_WAIT_SECONDS|STEP_MAX_INSTANCES|STEP_CONCURRENCY)=([A-Za-z0-9,_-]*)$ ]]; then
+    if [[ $line =~ ^(ENVIRONMENT|MOCK_STEPS|STEP_MAX_RETRIES|STEP_TIMEOUT_SECONDS|STEP_RETRY_WAIT_SECONDS|STEP_MAX_INSTANCES|STEP_CONCURRENCY|DAILY_EPISODE_LIMIT)=([A-Za-z0-9,_-]*)$ ]]; then
       name=${BASH_REMATCH[1]}
       value=${BASH_REMATCH[2]}
       printf -v "$name" '%s' "$value"
@@ -221,9 +222,10 @@ read_config() {
   done <"$file"
   [[ $ENVIRONMENT == "$1" ]] || die "ENVIRONMENT in $file is not $1"
   local required
-  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY; do
+  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT; do
     [[ -n ${!required} ]] || die "$required is missing in $file"
   done
+  [[ $DAILY_EPISODE_LIMIT =~ ^[1-9][0-9]*$ ]] || die "DAILY_EPISODE_LIMIT in $file is not a positive integer"
 }
 
 step_account() {
@@ -327,13 +329,15 @@ step_deploy() {
   progress "Deploying the entry function linkcast-entry-${ENVIRONMENT} from source (usually 2-4 minutes)..."
   say "log: $LOGDIR/deploy-entry.log"
   # The entry is a Cloud Run function deployed from source: no image of ours.
+  # One request at a time, on one instance, so the daily counter of #14 serves
+  # a flood of calls, rejected ones included, one after the other.
   gcloud run deploy "linkcast-entry-${ENVIRONMENT}" \
     --source "$SRC/src/linkcast/pipeline/entry" --function entry --base-image python313 \
     --region="$REGION" --project "$PROJECT_ID" \
     --service-account="linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" \
     --no-allow-unauthenticated \
-    --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT}" \
-    --min-instances=0 --max-instances=1 \
+    --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT},ENVIRONMENT=${ENVIRONMENT},DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}" \
+    --min-instances=0 --max-instances=1 --concurrency=1 \
     </dev/null >"$LOGDIR/deploy-entry.log" 2>&1 || die "the deploy of the entry function failed"
   progress_done
 }
