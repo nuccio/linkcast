@@ -55,6 +55,9 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/workflows.invoker"
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/datastore.user"
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/datastore.user"
 gcloud storage buckets add-iam-policy-binding "gs://$PIPELINE_BUCKET" \
@@ -65,7 +68,7 @@ gcloud storage buckets add-iam-policy-binding "gs://$PIPELINE_BUCKET" \
   --role="roles/storage.objectUser"
 ```
 
-Expected: the updated policies list each binding.
+Expected: the updated policies list each binding. The entry needs `roles/datastore.user` for the daily counter of #14 (`daily_limits/<environment>-<YYYY-MM-DD>` in Firestore). If the pipeline was set up before #14, run that one grant once, before the next deploy.
 
 The `bq` CLI cannot set dataset permissions in this project (it fails with "This feature requires allowlisting"), so grant the role on the dataset `linkcast` in the Google Cloud console:
 
@@ -141,6 +144,21 @@ Checks of the skeleton:
   gcloud run services describe linkcast-step-extraction-dev --region="$REGION" --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale",spec.template.spec.containerConcurrency)'
   ```
 
+- [ ] The daily limit: the entry accepts `DAILY_EPISODE_LIMIT` links per calendar day in Rome (`50` in `config/dev.env`), counting the ones already sent today, and answers `429` with `{"error":"daily limit of 50 links reached"}` to the next, with no new execution. Send links until the first `429`:
+
+  ```bash
+  for n in $(seq 1 51); do curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $(gcloud auth print-identity-token)" -H "Content-Type: application/json" -d '{"url":"https://example.com/limit","brief":"Limit test"}' "$ENTRY_URL/links"; done
+  ```
+
+  Expected: `202` lines, then `429` from the fifty-first link of the day on. In the console, the Firestore document `daily_limits/dev-<today>` has `count` `50`. The counter restarts the next day; it is never reset by hand.
+- [ ] The entry runs one request at a time on one instance:
+
+  ```bash
+  gcloud run services describe linkcast-entry-dev --region="$REGION" --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale",spec.template.spec.containerConcurrency)'
+  ```
+
+  Expected: `1` and `1`.
+- [ ] The budget with alerts of step 1 of [setup.md](setup.md#step-1-budget-with-alerts) exists (V4): it is the second safety net behind the daily limit.
 - [ ] Three links sent at once all end as `processed`. Some step rows may show a transient `failed` (`429`, step busy) followed by a `done`.
 - [ ] A link with `?mock_fail=audio:transient` has, for `audio`, a `started` and a `failed` (transient) row for attempt 1, then `started` and `done` for attempt 2. The run ends as `processed`.
 

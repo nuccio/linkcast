@@ -9,7 +9,7 @@ The project is at the start: the backlog is in the [issues](https://github.com/n
 - **The feed service** (`src/linkcast/`): a small Flask application for Cloud Run. It answers only three addresses: `/feed/<token>/feed.xml`, `/feed/<token>/episodes/<name>.mp3` and `/feed/<token>/<name>.png` (a `.png` file of the bucket, such as the cover), and only when the address carries the right feed token. Any other address, a wrong token, a missing token, and a `.png` file that is missing from the bucket or bigger than 2 MiB all get the same 404. The feed lists the MP3 files under a prefix of a private Cloud Storage bucket, points to the cover with `<itunes:image>` and marks the show as not to be indexed. Episodes are read from the bucket through the service, with byte ranges, and the `.png` files are read whole (up to 2 MiB), so the bucket is never public.
 - **The runbook** ([infra/setup.md](infra/setup.md)): the steps the maintainer runs by hand to create the resources in the GCP project, deploy the service and test the feed in Castamatic. It uses shell variables set from the example file `infra/env.example.sh`, and ends with a teardown section. Sessions never run it.
 - **The deploy script** (`gcp-deploy.sh`): after a merge to `main`, it rebuilds the image of the latest `main` with Cloud Build, redeploys the service with one instance at most and runs the checks of the runbook. The maintainer runs it by hand from their own terminal on the Mac, logged in with `gcloud`; the script never logs in or out. Sessions never run it. See "Updating the service" in [infra/setup.md](infra/setup.md#updating-the-service).
-- **The pipeline** (`src/linkcast/pipeline/`, [design](docs/core-workflow.md)): the walking skeleton of the core workflow of #111. The entry function `linkcast-entry` (`POST /links` with a URL and a brief) starts one execution of the workflow `linkcast-episode`, which registers the link and calls five step services (`extraction`, `translation`, `audio`, `mp3`, `feed`), each a mock for now, and records the run in Firestore, BigQuery and the pipeline bucket. The feed service does not use it yet. The maintainer sets it up with [infra/pipeline.md](infra/pipeline.md) and deploys it with `pipeline-deploy.sh dev|prod [workflow] [entry] [step:<name>]...` (no part deploys everything; parts deploy only those), by hand from their own terminal on the Mac, logged in with `gcloud`. Sessions never run it.
+- **The pipeline** (`src/linkcast/pipeline/`, [design](docs/core-workflow.md)): the walking skeleton of the core workflow of #111. The entry function `linkcast-entry` (`POST /links` with a URL and a brief) checks the daily limit and starts one execution of the workflow `linkcast-episode`, which registers the link and calls five step services (`extraction`, `translation`, `audio`, `mp3`, `feed`), each a mock for now, and records the run in Firestore, BigQuery and the pipeline bucket. The feed service does not use it yet. The maintainer sets it up with [infra/pipeline.md](infra/pipeline.md) and deploys it with `pipeline-deploy.sh dev|prod [workflow] [entry] [step:<name>]...` (no part deploys everything; parts deploy only those), by hand from their own terminal on the Mac, logged in with `gcloud`. Sessions never run it.
 - **A short test episode** (`infra/test-episode.mp3`) used by the runbook.
 - **The cover art** ([assets/cover-art/](assets/cover-art/README.md)): the SVG source and the PNG renders of the podcast cover. The feed publishes the PNG render uploaded to the bucket (see `COVER_FILE`).
 
@@ -33,16 +33,17 @@ The pipeline reads the variables of `config/dev.env` or `config/prod.env` (the s
 
 | Variable | Meaning |
 |---|---|
-| `ENVIRONMENT` | `dev` or `prod`: the root folder in the pipeline bucket and the suffix of the deployed services. |
+| `ENVIRONMENT` | `dev` or `prod`: the root folder in the pipeline bucket, the suffix of the deployed services and the prefix of the daily counter. |
 | `MOCK_STEPS` | The steps that run as mocks, separated by commas. A step not listed answers `501` until its real function exists. |
 | `STEP_MAX_RETRIES` | Retries of a transient error of a step, set in the workflow. |
 | `STEP_TIMEOUT_SECONDS` | The wait for one call of a step, set in the workflow. |
 | `STEP_RETRY_WAIT_SECONDS` | The wait before a retry, set in the workflow. |
 | `STEP_MAX_INSTANCES`, `STEP_CONCURRENCY` | Deploy settings of each step service (`--max-instances`, `--concurrency`). |
+| `DAILY_EPISODE_LIMIT` | Links accepted per calendar day in Europe/Rome by the entry function (`50` in dev, `20` in prod). Over it, `POST /links` answers `429` (`daily limit of <N> links reached`) and starts no execution. The counter is the Firestore document `daily_limits/<environment>-<YYYY-MM-DD>`. The entry refuses to start without it and `ENVIRONMENT`. |
 | `PIPELINE_BUCKET` | Name of the private pipeline bucket (in the local `setup.sh`, not in `config/`). |
 | `WORKFLOW` | Set on the entry function: the full name of the workflow to start. |
 
-The values of `config/prod.env` are the development ones until the operation values are agreed with the maintainer.
+The values of `config/prod.env`, except the daily limit, are the development ones until the operation values are agreed with the maintainer.
 
 ## Tests
 
