@@ -280,6 +280,7 @@ def test_both_files_state_the_ci_only_fix_case():
             "the worker of a CI-only fix, which runs on Opus",
         ):
             assert required in text, f"{path.name} does not mention {required!r}"
+    assert "never by the author of the fix" in CLAUDE_MD.read_text(encoding="utf-8")
     text = WORKFLOW_DOC.read_text(encoding="utf-8")
     check = text.split("- **One check per PR.**", 1)[1].split("\n- ", 1)[0]
     assert "**Exception: CI only.**" in check
