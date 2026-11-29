@@ -96,7 +96,7 @@ cleanup() {
       || { say "cleanup: could not delete the regional Cloud Build bucket"; CLEANUP_FAILED=1; }
   fi
   # The regional logs bucket is named with the project number; it exists after a build.
-  if [[ -n $PROJECT_NUMBER ]]; then
+  if [[ $PROJECT_NUMBER =~ ^[0-9]+$ ]]; then
     if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" >/dev/null 2>&1; then
       gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" >/dev/null 2>&1 \
         || { say "cleanup: could not delete the Cloud Build logs bucket"; CLEANUP_FAILED=1; }
@@ -225,7 +225,13 @@ step_confirm() {
   fi
   say "It then runs the checks."
   if (( NEED_BUILD_API )); then
-    say "It then disables Cloud Build and deletes its bucket."
+    say "It then disables Cloud Build and deletes its buckets."
+  fi
+  if [[ -n $SEL_STEPS ]]; then
+    say "It also deletes the Cloud Build logs bucket of the project."
+  fi
+  if (( DEPLOY_ENTRY )); then
+    say "It also deletes the run-sources bucket of the entry function."
   fi
   say "It never logs in or out of gcloud."
   local answer=""
@@ -330,9 +336,11 @@ step_build() {
   fi
   if [[ -n $SEL_STEPS ]]; then
     progress "Reading the project number (a few seconds)..."
-    PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)' 2>/dev/null) \
+    local number
+    number=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)' 2>/dev/null) \
       || die "could not read the project number"
-    [[ $PROJECT_NUMBER =~ ^[0-9]+$ ]] || die "the project number has an invalid form"
+    [[ $number =~ ^[0-9]+$ ]] || die "the project number has an invalid form"
+    PROJECT_NUMBER=$number
     progress_done
   fi
   COMMIT=$(git rev-parse --short=12 HEAD)

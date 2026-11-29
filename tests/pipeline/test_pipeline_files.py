@@ -279,11 +279,17 @@ def test_cleanup_deletes_the_logs_bucket_and_the_run_sources_bucket():
     cleanup = code[code.index("cleanup() {") : code.index("on_exit() {")]
     number = code.index("gcloud projects describe")
     assert "value(projectNumber)" in code[number : number + 200]
-    assert "PROJECT_NUMBER =~ ^[0-9]+$" in code
+    # The value is validated in a local variable before it reaches PROJECT_NUMBER.
+    assert code.index("number =~ ^[0-9]+$") < code.index("PROJECT_NUMBER=$number")
+    assert "PROJECT_NUMBER=$(" not in code
     assert "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" in cleanup
     assert "gs://run-sources-${PROJECT_ID}-${REGION}" in cleanup
     assert "if (( DEPLOY_ENTRY )); then" in cleanup
-    assert "if [[ -n $PROJECT_NUMBER ]]; then" in cleanup
+    guard = cleanup.index("if [[ $PROJECT_NUMBER =~ ^[0-9]+$ ]]; then")
+    assert guard < cleanup.index("gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs")
+    assert "PROJECT_NUMBER:?" not in code
+    confirm = code[code.index("step_confirm() {") : code.index("step_checkout() {")]
+    assert "logs bucket" in confirm and "run-sources bucket" in confirm
     # A failed deletion is reported and never stops the cleanup.
     for message in ("the Cloud Build logs bucket", "the run-sources bucket"):
         assert f'say "cleanup: could not delete {message}"; CLEANUP_FAILED=1' in cleanup
