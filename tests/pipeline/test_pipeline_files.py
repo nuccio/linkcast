@@ -160,7 +160,7 @@ def test_error_handler_reads_the_status_first_and_guards_the_body_type():
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "if(" not in text
     handler = text[text.index("- classify:") : text.index("- after_call:")]
-    branches = handler.split("                  - condition: ")[1:]
+    branches = re.split(r"^ {18}- condition: ", handler, flags=re.MULTILINE)[1:]
     assert len(branches) == 3
     assert branches[0].startswith("'${not(\"code\" in e)}'")
     assert "e.body" not in branches[0]
@@ -170,7 +170,7 @@ def test_error_handler_reads_the_status_first_and_guards_the_body_type():
         before_switch, nested = branch.split("switch:", 1)
         assert "e.body" not in before_switch
         assert nested.lstrip().startswith("- condition: '${get_type(e.body) == \"map\"}'")
-        assert nested.count("e.body") == 3  # the condition and two reads in one expression
+        assert nested.count("e.body") == 2  # the condition and the read
         assert 'map.get(e.body, "error")' in nested
     assert branches[1].index("kind: transient") < branches[1].index("switch:")
     assert branches[2].index("kind: permanent") < branches[2].index("switch:")
