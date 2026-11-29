@@ -240,3 +240,30 @@ def test_list_concat_appends_a_value_not_a_list_literal():
     assert calls
     for arguments in calls:
         assert "[" not in arguments, arguments
+
+
+def test_usage_lists_the_parts_and_bad_parts_are_refused_before_any_gcloud_call():
+    code = script_code()
+    usage = re.search(r'^USAGE="(.*)"$', code, flags=re.MULTILINE)
+    assert usage
+    for part in ["workflow", "entry"] + [f"step:{step}" for step in STEPS]:
+        assert part in usage.group(1), part
+    parse = code.index("parse_parts()")
+    body = code[parse : code.index("\n}\n", parse)]
+    assert body.count('die "$USAGE"') >= 3
+    # The parts are checked in step_terminal, before the pull and before any gcloud call.
+    terminal = code[code.index("step_terminal() {") : code.index("step_confirm() {")]
+    assert 'parse_parts "$@"' in terminal
+    assert "gcloud" not in terminal.split('parse_parts "$@"')[0].replace("gcloud; do", "")
+    main = code[code.index("main() {") :]
+    assert main.index("step_terminal") < main.index("step_checkout")
+
+
+def test_cloud_build_is_enabled_only_when_something_is_built():
+    code = script_code()
+    start = code.index("if (( NEED_BUILD_API )); then")
+    assert code.index("gcloud services enable cloudbuild.googleapis.com") > start
+    assert "NEED_BUILD_API=1" in code
+    # The workflow and the entry function are deployed only when selected.
+    assert "if (( DEPLOY_WORKFLOW )); then" in code
+    assert "if (( DEPLOY_ENTRY )); then" in code

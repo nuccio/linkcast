@@ -93,6 +93,8 @@ On the Mac, in your own terminal, logged in with `gcloud`, from the checkout wit
 ./pipeline-deploy.sh dev
 ```
 
+To deploy only some parts, name them after the environment: `workflow`, `entry` or `step:<name>` (one of `extraction`, `translation`, `audio`, `mp3`, `feed`), for example `./pipeline-deploy.sh dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when a step image is built or the entry function is deployed (its deploy from source uses it). The rest of this section describes a run with no part, which deploys everything.
+
 The script takes the latest `main`, asks you to type `deploy`, builds the five step images with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then disables Cloud Build again. The deploy of the function from source creates an Artifact Registry repository `cloud-run-source-deploy` and a bucket of Google's for the uploaded source; they are managed by Google. If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
 
 ## Pipeline 6: Let the workflow call the steps
