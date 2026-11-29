@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Updates the running LinkCast feed service: builds the image of the latest main
 # with Cloud Build, deploys it, runs the checks of step 11 of infra/setup.md and
-# cleans up. Run only by the maintainer, in a terminal, between a login and a
-# revocation typed by hand; see "Updating the service" in infra/setup.md.
+# cleans up. Run only by the maintainer, from their own terminal; see "Updating
+# the service" in infra/setup.md.
 #
 # The script never logs in or out. It prints step names, statuses, exit codes,
 # API names, the image tag (the commit) and the revision name, and nothing else.
@@ -23,7 +23,6 @@ WORK=""
 LOGDIR=""
 SRC=""
 CHANGING=0
-REMIND=0
 BUILD_ENABLED_BY_RUN=0
 APIS_BEFORE=""
 CLEANUP_FAILED=0
@@ -101,9 +100,6 @@ on_exit() {
     else
       printf 'Logs kept in %s (they may hold the project id and the service address: read them, then delete the folder)\n' "$WORK" >&2
     fi
-  fi
-  if (( REMIND )); then
-    say "Now run: gcloud auth revoke --all"
   fi
   exit "$rc"
 }
@@ -187,7 +183,6 @@ read_setup() {
 
 step_account() {
   STEP="account"
-  REMIND=1
   local active adc
   active=$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
   [[ -n $active ]] || die "no active gcloud account: log in by hand first"

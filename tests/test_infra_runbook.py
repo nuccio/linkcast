@@ -38,7 +38,7 @@ PLACEHOLDERS = {
     "<FEED_TOKEN>",
 }
 
-VARIABLES = {"PROJECT_ID", "REGION", "BUCKET_NAME", "SA", "IMAGE"}
+VARIABLES = {"PROJECT_ID", "REGION", "BUCKET_NAME", "SA", "IMAGE", "PIPELINE_BUCKET"}
 READ_VALUES = {"FEED_TOKEN", "SERVICE_URL", "HOME"}
 
 # The forms of the shell variables that stand for an identifier, with or
@@ -49,6 +49,10 @@ BUCKET_FORMS = {
     "$BUCKET_NAME",
     "${BUCKET_NAME}",
     "${BUCKET_NAME:?}",
+    "<PIPELINE_BUCKET>",
+    "$PIPELINE_BUCKET",
+    "${PIPELINE_BUCKET}",
+    "${PIPELINE_BUCKET:?}",
     "${PROJECT_ID}_cloudbuild",
     "${PROJECT_ID:?}_cloudbuild",
     "${PROJECT_ID:?}_${REGION:?}_cloudbuild",
@@ -137,15 +141,8 @@ def test_updating_the_service_section():
         body.index("## Updating the service") : body.index("## Regenerating the token")
     ]
     assert "./gcp-deploy.sh" in section
-    assert (
-        "gcloud auth login\n./gcp-deploy.sh\ngcloud auth revoke --all\n" in section
-    )
-    assert "no session is working" in section
+    assert "gcloud auth revoke" not in section
     assert "`confirm`" in section
-    assert "before** `gcloud auth revoke --all`" in section
-    assert section.index("gcloud services disable cloudbuild.googleapis.com") < section.index(
-        "Only then run `gcloud auth revoke --all`"
-    )
     cover = body[body.index("## Changing the cover") : body.index("## Teardown")]
     assert "./gcp-deploy.sh" in cover
     assert "(#updating-the-service)" in cover
@@ -211,13 +208,14 @@ def test_runbook_holds_the_pieces_of_the_first_run():
     assert "printf '%s\\n'" in body
 
 
-def test_env_example_has_the_five_variables_and_placeholders_only():
+def test_env_example_has_the_six_variables_and_placeholders_only():
     body = text(ENV_EXAMPLE)
     assert identifier_problems(body) == []
     exports = dict(re.findall(r'^export (\w+)="([^"]*)"$', body, flags=re.MULTILINE))
     assert set(exports) == VARIABLES
     assert exports["PROJECT_ID"] == "<PROJECT_ID>"
     assert exports["BUCKET_NAME"] == "<BUCKET_NAME>"
+    assert exports["PIPELINE_BUCKET"] == "<PIPELINE_BUCKET>"
     assert "${PROJECT_ID}" in exports["SA"]
     assert "${PROJECT_ID}" in exports["IMAGE"] and "${REGION}" in exports["IMAGE"]
     assert "FEED_TOKEN" not in re.sub(r"#.*", "", body)

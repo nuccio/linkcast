@@ -12,6 +12,9 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest",
+    # The entry function of the pipeline; its own requirements.txt is deployed.
+    "functions-framework",
+    "google-cloud-workflows",
 ]
 
 [tool.uv]

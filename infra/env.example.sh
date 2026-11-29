@@ -10,3 +10,5 @@ export REGION="europe-west1"
 export BUCKET_NAME="<BUCKET_NAME>"
 export SA="linkcast-run@${PROJECT_ID}.iam.gserviceaccount.com"
 export IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1"
+# The pipeline of issue #111 (see infra/pipeline.md): the bucket of its files.
+export PIPELINE_BUCKET="<PIPELINE_BUCKET>"

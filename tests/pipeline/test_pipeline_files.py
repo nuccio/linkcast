@@ -1,0 +1,193 @@
+"""Checks on the text of the workflow, the deploy script and the runbook of the pipeline.
+
+They read files and run only ``bash -n``: a session never runs the deploy script.
+"""
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+PIPELINE = REPO_ROOT / "src" / "linkcast" / "pipeline"
+WORKFLOW = PIPELINE / "workflow.yaml"
+SCRIPT = REPO_ROOT / "pipeline-deploy.sh"
+RUNBOOK = REPO_ROOT / "infra" / "pipeline.md"
+STEPS = ["extraction", "translation", "audio", "mp3", "feed"]
+
+sys.path.insert(0, str(REPO_ROOT / "tests"))
+import test_infra_runbook as runbook  # noqa: E402
+
+
+def script_code() -> str:
+    lines = SCRIPT.read_text(encoding="utf-8").splitlines()
+    return "\n".join(line for line in lines if not line.lstrip().startswith("#"))
+
+
+def command(text: str, start: str) -> str:
+    """The shell command that begins with ``start``, with its continuation lines joined."""
+    match = re.search(rf"^\s*{re.escape(start)}.*?(?<!\\)$", text, flags=re.MULTILINE | re.DOTALL)
+    assert match, start
+    return re.sub(r"\\\n\s*", " ", match.group(0))
+
+
+def test_workflow_lists_the_five_steps_in_order():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    lists = re.findall(r"step_list: \[([^\]]*)\]", text)
+    assert len(lists) == 1
+    assert [name.strip() for name in lists[0].split(",")] == STEPS
+    for name in STEPS:
+        assert f"STEP_URL_{name.upper()}" in script_code()
+
+
+def test_workflow_is_the_only_writer_of_the_run():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    for needle in (
+        "documents.createDocument",
+        "documents.patch",
+        "tabledata.insertAll",
+        "objects.insert",
+        "mock_reject",
+        "STEP_RETRY_WAIT_SECONDS",
+    ):
+        assert needle in text, needle
+    for step in STEPS:
+        source = (PIPELINE / f"{step}.py").read_text(encoding="utf-8")
+        assert "firestore" not in source and "bigquery" not in source
+
+
+def test_deploy_script_parses_and_is_executable():
+    assert SCRIPT.stat().st_mode & 0o111
+    result = subprocess.run(["bash", "-n", str(SCRIPT)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert script_code().rstrip().endswith('main "$@"')
+
+
+def test_entry_is_deployed_from_source_as_a_function_with_no_image():
+    deploy = command(script_code(), 'gcloud run deploy "linkcast-entry-')
+    assert "--source" in deploy and "--function" in deploy
+    assert "--image" not in deploy
+    assert not (PIPELINE / "entry" / "Dockerfile").exists()
+    assert not list((PIPELINE / "entry").glob("*ockerfile*"))
+    assert (PIPELINE / "entry" / "requirements.txt").exists()
+
+
+def test_each_step_has_its_own_dockerfile_and_is_deployed_with_the_limits():
+    folder = PIPELINE / "dockerfiles"
+    assert sorted(p.name for p in folder.iterdir()) == sorted(f"{s}.Dockerfile" for s in STEPS)
+    for step in STEPS:
+        text = (folder / f"{step}.Dockerfile").read_text(encoding="utf-8")
+        assert f"linkcast.pipeline.{step}:create_app()" in text
+    deploy = command(script_code(), 'gcloud run deploy "linkcast-step-')
+    assert '--max-instances="$STEP_MAX_INSTANCES"' in deploy
+    assert '--concurrency="$STEP_CONCURRENCY"' in deploy
+    assert "--image=" in deploy and "--no-allow-unauthenticated" in deploy
+    assert "--allow-unauthenticated" not in SCRIPT.read_text(encoding="utf-8")
+
+
+def test_deploy_script_never_logs_in_and_asks_for_confirmation():
+    text = SCRIPT.read_text(encoding="utf-8")
+    assert "revoke" not in text
+    assert "gcloud auth login" not in text and "gcloud config" not in text
+    assert 'read -r answer </dev/tty' in text and '"deploy"' in text
+    code = script_code()
+    assert code.index("step_terminal \"$@\"") < code.index("step_checkout \"$@\"")
+    assert code.index("step_confirm") < code.index("read_setup\n")
+    assert not re.search(r"\b(source|eval)\b[^\n]*(setup\.sh|\.env)", code)
+
+
+def test_deploy_script_has_no_real_identifier(monkeypatch):
+    # The Cloud Build bucket names are derived names of the same kind.
+    monkeypatch.setattr(
+        runbook,
+        "BUCKET_FORMS",
+        runbook.BUCKET_FORMS | {"${PROJECT_ID}_${REGION}_cloudbuild"},
+    )
+    assert runbook.identifier_problems(SCRIPT.read_text(encoding="utf-8")) == []
+
+
+def test_config_files_have_the_skeleton_variables_and_no_identifiers():
+    names = [
+        "ENVIRONMENT", "MOCK_STEPS", "STEP_MAX_RETRIES", "STEP_TIMEOUT_SECONDS",
+        "STEP_RETRY_WAIT_SECONDS", "STEP_MAX_INSTANCES", "STEP_CONCURRENCY",
+    ]
+    for env in ("dev", "prod"):
+        text = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
+        values = dict(re.findall(r"^([A-Z_]+)=(\S*)$", text, flags=re.MULTILINE))
+        assert list(values) == names
+        assert values["ENVIRONMENT"] == env
+        assert values["STEP_MAX_INSTANCES"] == values["STEP_CONCURRENCY"] == "1"
+        assert values["STEP_RETRY_WAIT_SECONDS"] == "5"
+        assert runbook.identifier_problems(text) == []
+    prod = (REPO_ROOT / "config" / "prod.env").read_text(encoding="utf-8")
+    assert "agreed with the maintainer" in prod
+
+
+def test_runbook_has_no_identifiers_and_known_variables_only():
+    body = RUNBOOK.read_text(encoding="utf-8")
+    assert runbook.identifier_problems(body) == []
+    allowed = runbook.VARIABLES | runbook.READ_VALUES | {"ENTRY_URL", "EXECUTION", "step"}
+    for block in runbook.bash_blocks(body):
+        assert not re.search(r"<[A-Z_]+>", block), block
+        used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", block))
+        assert used <= allowed, used - allowed
+    for needle in ("pipeline-deploy.sh dev", "mock_reject",
+                   "mock_fail=translation:permanent", "mock_fail=audio:transient"):
+        assert needle in body
+
+
+def test_bigquery_schema_has_the_tracking_columns():
+    import json
+
+    schema = json.loads((PIPELINE / "step_runs.schema.json").read_text(encoding="utf-8"))
+    assert [c["name"] for c in schema] == [
+        "time", "environment", "execution", "link_id", "step", "event",
+        "attempt", "input", "output", "error_kind", "error",
+    ]
+
+
+def test_workflow_expressions_have_no_single_quoted_literals():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    for expression in re.findall(r"\$\{(.*?)\}(?=['\"]|$)", text, flags=re.MULTILINE):
+        assert "'" not in expression, expression
+    assert "fields['" not in text
+    assert 'fields["updated"]' in text
+
+
+def test_error_handler_reads_the_status_first_and_guards_the_body_type():
+    # A structural check on the text (no YAML library is a dependency): each HTTP
+    # branch of the classify switch first sets the reason from the status alone,
+    # and reads e.body only inside a nested switch on get_type(e.body) == "map".
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "if(" not in text
+    handler = text[text.index("- classify:") : text.index("- after_call:")]
+    branches = re.split(r"^ {18}- condition: ", handler, flags=re.MULTILINE)[1:]
+    assert len(branches) == 3
+    assert branches[0].startswith("'${not(\"code\" in e)}'")
+    assert "e.body" not in branches[0]
+    for branch in branches[1:]:
+        first_assign = branch.index("assign:")
+        assert 'reason: \'${"HTTP " + string(e.code)}\'' in branch[first_assign:].split("switch:")[0]
+        before_switch, nested = branch.split("switch:", 1)
+        assert "e.body" not in before_switch
+        assert nested.lstrip().startswith("- condition: '${get_type(e.body) == \"map\"}'")
+        assert nested.count("e.body") == 2  # the condition and the read
+        assert 'map.get(e.body, "error")' in nested
+    assert branches[1].index("kind: transient") < branches[1].index("switch:")
+    assert branches[2].index("kind: permanent") < branches[2].index("switch:")
+
+
+def test_no_switch_branch_has_assign_beside_condition():
+    # The documented form is a steps block; a bare assign next to a condition is
+    # not confirmed. Lines of a condition entry: the dash line and the keys beside it.
+    lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
+    for number, line in enumerate(lines):
+        match = re.match(r"^( *)- condition: ", line)
+        if not match:
+            continue
+        key_indent = " " * (len(match.group(1)) + 2)
+        for following in lines[number + 1 :]:
+            if not following.startswith(key_indent) or following.startswith(key_indent + "- "):
+                break
+            assert not following.startswith(key_indent + "assign:"), number + 1
+    assert "response: {body: {}}" in "\n".join(lines)

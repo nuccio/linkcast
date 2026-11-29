@@ -31,3 +31,7 @@ Cloud Translation and Text-to-Speech are not enabled by #1. The runbook ends wit
 ## Status
 
 The resources exist only once the maintainer has run the runbook; this page does not record whether that has happened. Identifiers (project id, bucket name, service address, token) are never written here.
+
+## The pipeline (#111)
+
+The walking skeleton of the core workflow adds a bucket, a BigQuery dataset, three service accounts, a Workflows workflow, a Cloud Run function and five Cloud Run services. The design is in [`docs/core-workflow.md`](core-workflow.md) and the steps the maintainer runs by hand are in [`infra/pipeline.md`](../infra/pipeline.md).
