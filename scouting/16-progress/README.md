@@ -88,14 +88,16 @@ The output, with the elapsed time and every new `progress_percentage`, answers t
 
 ## Recommendation for the UI
 
+The maintainer confirmed on 2026-11-29 that the UI shows progress by stage only, never the detail inside a stage.
+
 - Show the **stage** always (for example extracting, translating, synthesizing, done, failed). This works whatever the APIs report.
 - **Translation: stage only.** Use `translateText`; it is short, and a batch job only to get a percentage costs two Cloud Storage objects and a regional location per article. If an article is split into several `translateText` calls, the service can show "part k of n" from its own count.
-- **Synthesis: stage plus percentage**, from `progress_percentage`, shown as it is (it moves in a few large steps), with the elapsed time next to it, so the episode does not look stalled between steps. A synthesis of a typical article takes under a minute.
+- **Synthesis: stage only.** The service polls the operation to know when the stage ends (`done`), and does not show `progress_percentage`. A synthesis of a typical article takes under a minute.
 
 ## Open
 
 - [x] Observe `progress_percentage` during a real Long Audio Synthesis: done in the maintainer run above.
 - [x] Long Audio Synthesis accepts `it-IT-Chirp3-HD-Sadachbia`.
-- [ ] Try `--encoding MP3`, and a longer text (`--repeat 15`) to see whether the steps get finer.
+- [ ] Try `--encoding MP3`, to see whether the conversion from WAV can be avoided.
 - [ ] The feed service needs an identity for Long Audio (its service account with write access to the bucket): an IAM change, for a normal issue.
 - [ ] Turn the UI decision into a normal issue.
