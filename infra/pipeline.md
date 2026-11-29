@@ -63,12 +63,27 @@ gcloud storage buckets add-iam-policy-binding "gs://$PIPELINE_BUCKET" \
 gcloud storage buckets add-iam-policy-binding "gs://$PIPELINE_BUCKET" \
   --member="serviceAccount:linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/storage.objectUser"
-bq add-iam-policy-binding \
-  --member="serviceAccount:linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/bigquery.dataEditor" "${PROJECT_ID}:linkcast"
 ```
 
-Expected: the updated policies list each binding. The role `roles/run.invoker` of the workflow account on each step service is granted in "Pipeline 6", after the first deploy creates the services.
+Expected: the updated policies list each binding.
+
+The `bq` CLI cannot set dataset permissions in this project (it fails with "This feature requires allowlisting"), so grant the role on the dataset `linkcast` in the Google Cloud console:
+
+1. Open BigQuery, then Explorer, expand the project and select the dataset `linkcast`.
+2. Click Sharing, then Permissions, then Add principal.
+3. Principal: `linkcast-workflow@<PROJECT_ID>.iam.gserviceaccount.com`.
+4. Role: BigQuery Data Editor.
+5. Click Save.
+
+Check:
+
+```bash
+bq show --format=prettyjson "${PROJECT_ID}:linkcast"
+```
+
+Expected: an entry in `access` for `linkcast-workflow@...` with role `WRITER` (or `roles/bigquery.dataEditor`).
+
+The role `roles/run.invoker` of the workflow account on each step service is granted in "Pipeline 6", after the first deploy creates the services.
 
 ## Pipeline 5: Deploy the environment
 
