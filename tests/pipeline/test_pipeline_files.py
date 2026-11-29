@@ -191,3 +191,10 @@ def test_no_switch_branch_has_assign_beside_condition():
                 break
             assert not following.startswith(key_indent + "assign:"), number + 1
     assert "response: {body: {}}" in "\n".join(lines)
+
+
+def test_no_expression_holds_a_map_literal():
+    """Workflows expressions accept list literals but not map literals."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    for expression in re.findall(r"\$\{.*?\}(?=['\"]|$)", text, flags=re.MULTILINE):
+        assert "{" not in expression[2:], expression
