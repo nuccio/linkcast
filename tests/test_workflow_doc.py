@@ -4,8 +4,8 @@ The rules of the agent sessions live in ``docs/maintainer-agent-workflow.md``
 and are summarised in ``CLAUDE.md``. These checks keep the internal links of
 the document working, keep it short, and keep the default path, the cost
 estimate and stop, the scouting rule, the Opus rule and the issues-as-the-
-complete-input rule in it and in ``CLAUDE.md``, with the threat model in
-``SECURITY.md``.
+complete-input rule and the lite path in it and in ``CLAUDE.md``, with the
+threat model in ``SECURITY.md``.
 """
 
 import json
@@ -267,6 +267,66 @@ def test_security_md_row_names_the_separate_login():
     assert "No lasting Google Cloud login" in text
     assert "`CLOUDSDK_CONFIG`" in text
     assert "`gcp-deploy.sh` and `pipeline-deploy.sh`" in text
+
+
+def test_workflow_doc_has_the_lite_path():
+    text = WORKFLOW_DOC.read_text(encoding="utf-8")
+    lite = text.split("- **Lite path.**", 1)[1].split("\n- **", 1)[0]
+    for required in (
+        "`lite` label, added by the repository owner",
+        "skips the coordinator",
+        "every other issue keeps the paths above",
+        "checks at the start that it runs on Sonnet",
+        "Superpowers",
+        "the plan names the files and the [protected areas]",
+        "by the repository owner's account",
+        "replaces the `approved` label",
+        "a fresh subagent that did not write the change",
+        "the one exception to the rule that the coordinator starts the reviewer",
+        "one PR to `main`",
+        "the owner approves and merges it as any PR to `main`",
+        "this document wins",
+        "never deletes a branch",
+        "lists every permission prompt seen",
+        "hard stops",
+        "only after the maintainer's go-ahead",
+        "never changes the agents' rules",
+        "`Layout` and `Commands`",
+        "never touching a sentence that states a rule",
+        "its review runs on Sonnet",
+        "a later change to the plan needs a new go-ahead",
+        "every hard stop met",
+        "auto-update off, after reading its hooks",
+        "never in `.claude/settings.json`",
+        "Sessions never install, enable or update plugins",
+    ):
+        assert required in lite, f"the lite path does not mention {required!r}"
+    for gone in ("never merged into `main`", "a worktree of `trial/123-lite`", "PR to `trial/123-lite`"):
+        assert gone not in lite, f"leftover trial wording: {gone!r}"
+
+
+def test_rulesets_keep_an_empty_bypass_list():
+    text = WORKFLOW_DOC.read_text(encoding="utf-8")
+    assert "the **Bypass list** is empty for all three" in section(text, "Rulesets")
+
+
+def test_claude_md_summarises_the_lite_path():
+    text = CLAUDE_MD.read_text(encoding="utf-8")
+    for required in (
+        "Lite path: an issue with the `lite` label",
+        "Superpowers",
+        "the one PR goes to `main`, merged by the owner",
+        "a lite session never changes the agents' rules",
+    ):
+        assert required in text, f"CLAUDE.md does not mention {required!r}"
+    assert "trial/123-lite" not in text
+
+
+def test_models_rule_names_the_lite_claude_md_exception():
+    text = WORKFLOW_DOC.read_text(encoding="utf-8")
+    models = text.split("- **Models.**", 1)[1].split("\n\n", 1)[0]
+    assert "A lite PR whose only change to `CLAUDE.md` is in its `Layout` and `Commands` sections" in models
+    assert "is reviewed on Sonnet" in models
 
 
 def test_both_files_state_the_ci_only_fix_case():
