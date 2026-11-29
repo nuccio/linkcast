@@ -131,11 +131,11 @@ def extract_readability(html: str) -> str:
 
 
 def chromium_rss_mb() -> float:
+    """RSS of the Chromium processes started by this run (descendants of this process)."""
     total = 0
-    for proc in psutil.process_iter(["name", "cmdline"]):
+    for proc in psutil.Process().children(recursive=True):
         try:
-            cmdline = " ".join(proc.info["cmdline"] or [])
-            if "chrom" in (proc.info["name"] or "").lower() or "ms-playwright" in cmdline:
+            if "ms-playwright" in " ".join(proc.cmdline()):
                 total += proc.memory_info().rss
         except (psutil.NoSuchProcess, psutil.AccessDenied):
             continue
