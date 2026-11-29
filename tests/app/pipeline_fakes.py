@@ -7,6 +7,9 @@ class FakeBlob:
     def __init__(self, bucket, name):
         self.bucket, self.name = bucket, name
 
+    def exists(self):
+        return self.name in self.bucket.objects
+
     def download_as_text(self):
         return self.bucket.objects[self.name]
 

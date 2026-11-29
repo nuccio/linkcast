@@ -61,9 +61,11 @@ main:
             - check_step:
                 switch:
                   - condition: '${outcome.ok}'
-                    assign:
-                      - input: '${outcome.output}'
-                    next: continue
+                    steps:
+                      - pass_output:
+                          assign:
+                            - input: '${outcome.output}'
+                          next: continue
             - step_failed:
                 assign:
                   - failed_step: '${step_name}'
@@ -99,6 +101,7 @@ run_step:
           - max_attempts: '${int(sys.get_env("STEP_MAX_RETRIES")) + 1}'
           - wait: '${int(sys.get_env("STEP_RETRY_WAIT_SECONDS"))}'
           - attempt: 0
+          - response: {body: {}}
     - next_attempt:
         assign:
           - attempt: '${attempt + 1}'
@@ -131,9 +134,11 @@ run_step:
             - classify:
                 switch:
                   - condition: '${not("code" in e)}'
-                    assign:
-                      - kind: transient
-                      - reason: "no answer from the step"
+                    steps:
+                      - set_no_answer:
+                          assign:
+                            - kind: transient
+                            - reason: "no answer from the step"
                   - condition: '${e.code in [429, 500, 502, 503, 504]}'
                     steps:
                       - set_transient:
@@ -143,8 +148,10 @@ run_step:
                       - read_transient_body:
                           switch:
                             - condition: '${get_type(e.body) == "map"}'
-                              assign:
-                                - reason: '${default(map.get(e.body, "error"), "HTTP " + string(e.code))}'
+                              steps:
+                                - body_reason_transient:
+                                    assign:
+                                      - reason: '${default(map.get(e.body, "error"), "HTTP " + string(e.code))}'
                   - condition: true
                     steps:
                       - set_permanent:
@@ -154,8 +161,10 @@ run_step:
                       - read_permanent_body:
                           switch:
                             - condition: '${get_type(e.body) == "map"}'
-                              assign:
-                                - reason: '${default(map.get(e.body, "error"), "HTTP " + string(e.code))}'
+                              steps:
+                                - body_reason_permanent:
+                                    assign:
+                                      - reason: '${default(map.get(e.body, "error"), "HTTP " + string(e.code))}'
     - after_call:
         switch:
           - condition: '${kind == ""}'
@@ -230,8 +239,10 @@ finish:
     - rejected_kind:
         switch:
           - condition: '${status == "rejected"}'
-            assign:
-              - kind: rejected
+            steps:
+              - set_rejected_kind:
+                  assign:
+                    - kind: rejected
     - save_error:
         call: patch_link
         args:

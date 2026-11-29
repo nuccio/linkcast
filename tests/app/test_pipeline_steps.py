@@ -109,3 +109,9 @@ def test_the_environment_is_the_root_folder(env, monkeypatch):
     response = call(client("extraction", bucket), f"prod/request/{LINK_ID}.txt")
     assert response.get_json()["output"] == f"prod/extraction/{LINK_ID}.txt"
     assert call(client("extraction", bucket), REQUEST).status_code == 422
+
+
+def test_a_missing_input_file_is_a_permanent_error(env):
+    response = call(client("translation", FakeBucket()), REQUEST)
+    assert response.status_code == 422
+    assert response.get_json() == {"error": "the input file does not exist"}

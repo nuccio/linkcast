@@ -174,3 +174,19 @@ def test_error_handler_reads_the_status_first_and_guards_the_body_type():
         assert 'map.get(e.body, "error")' in nested
     assert branches[1].index("kind: transient") < branches[1].index("switch:")
     assert branches[2].index("kind: permanent") < branches[2].index("switch:")
+
+
+def test_no_switch_branch_has_assign_beside_condition():
+    # The documented form is a steps block; a bare assign next to a condition is
+    # not confirmed. Lines of a condition entry: the dash line and the keys beside it.
+    lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
+    for number, line in enumerate(lines):
+        match = re.match(r"^( *)- condition: ", line)
+        if not match:
+            continue
+        key_indent = " " * (len(match.group(1)) + 2)
+        for following in lines[number + 1 :]:
+            if not following.startswith(key_indent) or following.startswith(key_indent + "- "):
+                break
+            assert not following.startswith(key_indent + "assign:"), number + 1
+    assert "response: {body: {}}" in "\n".join(lines)

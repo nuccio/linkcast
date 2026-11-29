@@ -71,7 +71,10 @@ def create_app(step: str, bucket=None) -> Flask:
             return jsonify(error="malformed request"), 422
         if step not in mocks:
             return jsonify(error=f"the real {step} step does not exist yet"), 501
-        text = bucket.blob(source).download_as_text()
+        blob = bucket.blob(source)
+        if not blob.exists():
+            return jsonify(error="the input file does not exist"), 422
+        text = blob.download_as_text()
         result, error = mock_step(step, link_id, attempt, text)
         if error:
             return jsonify(error=error[1]), error[0]
