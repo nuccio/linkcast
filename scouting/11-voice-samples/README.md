@@ -15,5 +15,6 @@ python3 -I samples.py
 ## Open
 
 - [ ] The maintainer listens and records the chosen voice in a comment on #11.
-- [ ] Episodes use Long Audio Synthesis, which may not support every voice: the chosen voice is tried with `scouting/16-progress/probe.py --gcloud-login --voice <name>`.
+- [x] Episodes use Long Audio Synthesis: the maintainer's run of 2026-11-29 (`scouting/16-progress/probe.py --gcloud-login --voice it-IT-Chirp3-HD-Sadachbia`) shows that it accepts the chosen voice.
+- [ ] Choice (2026-11-29): male Chirp3 HD voices, favourite `it-IT-Chirp3-HD-Sadachbia`, possibly a different voice per episode; the rotation rule is open, see the comment on #11.
 - [ ] #11 asks for samples from real articles translated by #8; these come from an original text instead.
