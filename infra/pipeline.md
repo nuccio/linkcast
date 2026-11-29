@@ -32,8 +32,8 @@ Expected: a `Creating` line with your bucket name. The bucket is private. Its fi
 ## Pipeline 3: BigQuery dataset and table
 
 ```bash
-bq --location="$REGION" mk --dataset "$PROJECT_ID:linkcast"
-bq mk --table "$PROJECT_ID:linkcast.step_runs" src/linkcast/pipeline/step_runs.schema.json
+bq --location="$REGION" mk --dataset "${PROJECT_ID}:linkcast"
+bq mk --table "${PROJECT_ID}:linkcast.step_runs" src/linkcast/pipeline/step_runs.schema.json
 ```
 
 Expected: `Dataset ... successfully created` and `Table ... successfully created`.
@@ -65,7 +65,7 @@ gcloud storage buckets add-iam-policy-binding "gs://$PIPELINE_BUCKET" \
   --role="roles/storage.objectUser"
 bq add-iam-policy-binding \
   --member="serviceAccount:linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/bigquery.dataEditor" "$PROJECT_ID:linkcast"
+  --role="roles/bigquery.dataEditor" "${PROJECT_ID}:linkcast"
 ```
 
 Expected: the updated policies list each binding. The role `roles/run.invoker` of the workflow account on each step service is granted in "Pipeline 6", after the first deploy creates the services.
@@ -137,7 +137,7 @@ for step in extraction translation audio mp3 feed; do
 done
 gcloud run services delete linkcast-entry-dev --region="$REGION" --quiet
 gcloud workflows delete linkcast-episode-dev --location="$REGION" --quiet
-bq rm -r -f --dataset "$PROJECT_ID:linkcast"
+bq rm -r -f --dataset "${PROJECT_ID}:linkcast"
 gcloud storage rm --recursive "gs://${PIPELINE_BUCKET:?}"
 gcloud iam service-accounts delete "linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
 gcloud iam service-accounts delete "linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
