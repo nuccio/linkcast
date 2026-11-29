@@ -1,7 +1,8 @@
-"""The entry function: 202 with the execution id, 400, the daily limit (429) and 503."""
+"""The entry function: 401 without the token, 202 with the execution id, 400, the daily limit (429) and 503."""
 
 import importlib
 import json
+import logging
 from datetime import datetime, timezone
 
 import pytest
@@ -11,6 +12,8 @@ from linkcast.pipeline.entry import main as entry_main
 WORKFLOW = "projects/p/locations/l/workflows/linkcast-episode-dev"
 GOOD = {"url": "https://example.com/article?a=1", "brief": "Read this"}
 NOON = datetime(2026, 11, 29, 11, 0, tzinfo=timezone.utc)
+SECRET = "test-secret-value"
+BEARER = f"Bearer {SECRET}"
 
 
 @pytest.fixture
@@ -40,8 +43,19 @@ def counters(monkeypatch):
     return counts
 
 
-def post(body, path="/links", method="POST", environment="dev", limit=50, now=NOON):
-    return entry_main.handle(method, path, body, WORKFLOW, environment, limit, now)
+def post(
+    body,
+    path="/links",
+    method="POST",
+    environment="dev",
+    limit=50,
+    now=NOON,
+    authorization=BEARER,
+    secret=SECRET,
+):
+    return entry_main.handle(
+        method, path, body, WORKFLOW, environment, limit, now, authorization, secret
+    )
 
 
 def test_well_formed_request_starts_one_execution(started, counters):
@@ -241,7 +255,9 @@ def test_the_function_reads_its_settings_from_the_environment(started, counters,
     from flask import Flask
 
     app = Flask("t")
-    with app.test_request_context("/links", method="POST", json=GOOD):
+    monkeypatch.setattr(entry_main, "API_SECRET", SECRET)
+    headers = {"Authorization": BEARER}
+    with app.test_request_context("/links", method="POST", json=GOOD, headers=headers):
         from flask import request
 
         result = entry_main.entry(request)
@@ -292,3 +308,104 @@ def test_count_link_runs_take_slot_in_a_transaction_on_the_counter(monkeypatch):
         "wrapped": entry_main.take_slot,
     }
     assert transaction.writes[0][1]["count"] == 4
+
+
+UNAUTHORIZED = ({"error": "unauthorized"}, 401)
+
+
+@pytest.mark.parametrize(
+    "authorization",
+    [
+        None,
+        "",
+        "Bearer",
+        "Bearer ",
+        f"Basic {SECRET}",
+        SECRET,
+        "Bearer wrong-secret",
+        f"Bearer {SECRET}x",
+        f"Bearer  {SECRET}",
+        f"bearer {SECRET}",
+        "Bearer \u2603-\u00fc",
+    ],
+)
+def test_a_missing_or_wrong_token_is_401_and_starts_nothing(started, counters, authorization):
+    assert post(GOOD, authorization=authorization) == UNAUTHORIZED
+    assert started == [] and counters == {}
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"body": None},
+        {"body": {}},
+        {"body": GOOD, "path": "/other"},
+        {"body": GOOD, "method": "GET"},
+    ],
+)
+def test_the_token_is_checked_before_the_request(started, counters, kwargs):
+    assert post(authorization=None, **kwargs) == UNAUTHORIZED
+    assert started == [] and counters == {}
+
+
+def test_the_right_token_with_a_malformed_body_is_400_and_not_counted(started, counters):
+    assert post({}, authorization=BEARER)[1] == 400
+    assert counters == {}
+
+
+def test_the_right_token_is_not_enough_over_the_limit(started, counters):
+    for _ in range(50):
+        post(GOOD)
+    assert post(GOOD)[1] == 429
+
+
+def test_the_token_is_compared_in_constant_time(monkeypatch, started, counters):
+    seen = []
+    real = entry_main.hmac.compare_digest
+
+    def spy(a, b):
+        seen.append((a, b))
+        return real(a, b)
+
+    monkeypatch.setattr(entry_main.hmac, "compare_digest", spy)
+    assert post(GOOD)[1] == 202
+    assert seen == [(BEARER.encode(), BEARER.encode())]
+
+
+def test_the_token_never_reaches_a_log_or_an_answer(started, counters, caplog):
+    caplog.set_level(logging.DEBUG)
+    answer, status = post(GOOD, authorization="Bearer wrong-secret")
+    assert status == 401
+    assert "wrong-secret" not in json.dumps(answer) + caplog.text
+    assert SECRET not in json.dumps(answer) + caplog.text
+
+
+def test_the_secret_is_read_from_api_secret():
+    assert entry_main.api_secret({"API_SECRET": SECRET}) == SECRET
+
+
+@pytest.mark.parametrize("environ", [{}, {"API_SECRET": ""}, {"API_SECRET": "   \n"}])
+def test_the_secret_is_required(environ):
+    with pytest.raises(RuntimeError) as error:
+        entry_main.api_secret(environ)
+    assert "API_SECRET" in str(error.value)
+
+
+def test_the_function_refuses_to_start_without_the_secret(monkeypatch):
+    monkeypatch.delenv("API_SECRET")
+    try:
+        with pytest.raises(RuntimeError):
+            importlib.reload(entry_main)
+    finally:
+        monkeypatch.undo()
+        importlib.reload(entry_main)
+
+
+def test_a_call_without_the_header_through_the_function_is_401(started, counters, monkeypatch):
+    monkeypatch.setenv("WORKFLOW", WORKFLOW)
+    monkeypatch.setattr(entry_main, "API_SECRET", SECRET)
+    from flask import Flask, request
+
+    with Flask("t").test_request_context("/links", method="POST", json=GOOD):
+        assert entry_main.entry(request) == UNAUTHORIZED
+    assert started == [] and counters == {}

@@ -19,6 +19,7 @@ COVER = PNG_SIGNATURE + b"cover-bytes"
 # The entry function reads these at import and refuses to start without them.
 os.environ.setdefault("ENVIRONMENT", "dev")
 os.environ.setdefault("DAILY_EPISODE_LIMIT", "50")
+os.environ.setdefault("API_SECRET", "test-secret-value")
 
 if importlib.util.find_spec("flask") is None:
     collect_ignore_glob = ["test_*.py"]
