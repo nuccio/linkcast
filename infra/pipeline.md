@@ -55,6 +55,9 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/workflows.invoker"
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/datastore.user"
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --member="serviceAccount:linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/datastore.user"
 gcloud storage buckets add-iam-policy-binding "gs://$PIPELINE_BUCKET" \
@@ -65,7 +68,7 @@ gcloud storage buckets add-iam-policy-binding "gs://$PIPELINE_BUCKET" \
   --role="roles/storage.objectUser"
 ```
 
-Expected: the updated policies list each binding.
+Expected: the updated policies list each binding. The entry needs `roles/datastore.user` for the daily counter of #14 (`daily_limits/<environment>-<YYYY-MM-DD>` in Firestore). If the pipeline was set up before #14, run that one grant once, before the next deploy.
 
 The `bq` CLI cannot set dataset permissions in this project (it fails with "This feature requires allowlisting"), so grant the role on the dataset `linkcast` in the Google Cloud console:
 
@@ -93,7 +96,9 @@ On the Mac, in your own terminal, logged in with `gcloud`, from the checkout wit
 ./pipeline-deploy.sh dev
 ```
 
-The script takes the latest `main`, asks you to type `deploy`, builds the five step images with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then disables Cloud Build again. The deploy of the function from source creates an Artifact Registry repository `cloud-run-source-deploy` and a bucket of Google's for the uploaded source; they are managed by Google. If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
+To deploy only some parts, name them after the environment: `workflow`, `entry` or `step:<name>` (one of `extraction`, `translation`, `audio`, `mp3`, `feed`), for example `./pipeline-deploy.sh dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when a step image is built or the entry function is deployed (its deploy from source uses it). The rest of this section describes a run with no part, which deploys everything.
+
+The script takes the latest `main`, asks you to type `deploy`, builds the five step images with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then disables Cloud Build again and deletes the buckets that Google creates along the way: the Cloud Build source buckets and the regional logs bucket (named with the project number) after a run that built an image, and the bucket `run-sources-<project id>-<region>` of the function's uploaded source after a run that deployed the function. The deploy of the function from source also creates an Artifact Registry repository `cloud-run-source-deploy`, which the script leaves in place (the teardown removes it). If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
 
 ## Pipeline 6: Let the workflow call the steps
 
@@ -139,6 +144,21 @@ Checks of the skeleton:
   gcloud run services describe linkcast-step-extraction-dev --region="$REGION" --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale",spec.template.spec.containerConcurrency)'
   ```
 
+- [ ] The daily limit: the entry accepts `DAILY_EPISODE_LIMIT` links per calendar day in Rome (`50` in `config/dev.env`), counting the ones already sent today, and answers `429` with `{"error":"daily limit of 50 links reached"}` to the next, with no new execution. Send links until the first `429`:
+
+  ```bash
+  for n in $(seq 1 51); do curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $(gcloud auth print-identity-token)" -H "Content-Type: application/json" -d '{"url":"https://example.com/limit","brief":"Limit test"}' "$ENTRY_URL/links"; done
+  ```
+
+  Expected: `202` lines, then `429` from the fifty-first link of the day on. In the console, the Firestore document `daily_limits/dev-<today>` has `count` `50`. The counter restarts the next day; it is never reset by hand.
+- [ ] The entry runs one request at a time on one instance:
+
+  ```bash
+  gcloud run services describe linkcast-entry-dev --region="$REGION" --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale",spec.template.spec.containerConcurrency)'
+  ```
+
+  Expected: `1` and `1`.
+- [ ] The budget with alerts of step 1 of [setup.md](setup.md#step-1-budget-with-alerts) exists (V4): it is the second safety net behind the daily limit.
 - [ ] Three links sent at once all end as `processed`. Some step rows may show a transient `failed` (`429`, step busy) followed by a `done`.
 - [ ] A link with `?mock_fail=audio:transient` has, for `audio`, a `started` and a `failed` (transient) row for attempt 1, then `started` and `done` for attempt 2. The run ends as `processed`.
 
@@ -154,6 +174,7 @@ gcloud run services delete linkcast-entry-dev --region="$REGION" --quiet
 gcloud workflows delete linkcast-episode-dev --location="$REGION" --quiet
 bq rm -r -f --dataset "${PROJECT_ID}:linkcast"
 gcloud storage rm --recursive "gs://${PIPELINE_BUCKET:?}"
+gcloud artifacts repositories delete cloud-run-source-deploy --location="$REGION" --quiet
 gcloud iam service-accounts delete "linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
 gcloud iam service-accounts delete "linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
 gcloud iam service-accounts delete "linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" --quiet

@@ -1,2 +1,5 @@
 functions-framework
 google-cloud-workflows
+google-cloud-firestore
+# The day of the daily limit is computed in Europe/Rome.
+tzdata

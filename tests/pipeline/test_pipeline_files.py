@@ -101,16 +101,23 @@ def test_deploy_script_has_no_real_identifier(monkeypatch):
     monkeypatch.setattr(
         runbook,
         "BUCKET_FORMS",
-        runbook.BUCKET_FORMS | {"${PROJECT_ID}_${REGION}_cloudbuild"},
+        runbook.BUCKET_FORMS
+        | {
+            "${PROJECT_ID}_${REGION}_cloudbuild",
+            "${PROJECT_NUMBER}-${REGION}-cloudbuild-logs",
+            "run-sources-${PROJECT_ID}-${REGION}",
+        },
     )
     assert runbook.identifier_problems(SCRIPT.read_text(encoding="utf-8")) == []
 
 
-def test_config_files_have_the_skeleton_variables_and_no_identifiers():
+def test_config_files_have_the_pipeline_variables_and_no_identifiers():
     names = [
         "ENVIRONMENT", "MOCK_STEPS", "STEP_MAX_RETRIES", "STEP_TIMEOUT_SECONDS",
         "STEP_RETRY_WAIT_SECONDS", "STEP_MAX_INSTANCES", "STEP_CONCURRENCY",
+        "DAILY_EPISODE_LIMIT",
     ]
+    limits = {"dev": "50", "prod": "20"}  # decided by the maintainer on #14
     for env in ("dev", "prod"):
         text = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
         values = dict(re.findall(r"^([A-Z_]+)=(\S*)$", text, flags=re.MULTILINE))
@@ -118,6 +125,7 @@ def test_config_files_have_the_skeleton_variables_and_no_identifiers():
         assert values["ENVIRONMENT"] == env
         assert values["STEP_MAX_INSTANCES"] == values["STEP_CONCURRENCY"] == "1"
         assert values["STEP_RETRY_WAIT_SECONDS"] == "5"
+        assert values["DAILY_EPISODE_LIMIT"] == limits[env]
         assert runbook.identifier_problems(text) == []
     prod = (REPO_ROOT / "config" / "prod.env").read_text(encoding="utf-8")
     assert "agreed with the maintainer" in prod
@@ -231,3 +239,84 @@ def test_no_connector_argument_name_has_a_dot():
                 break
             assert not re.match(r"\s*[A-Za-z_]\w*\.[\w.]*:", following), following
     assert calls >= 4
+
+
+def test_list_concat_appends_a_value_not_a_list_literal():
+    """Workflows list.concat(list, value) appends one value: a list literal nests."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    calls = re.findall(r"list\.concat\(([^()]*)\)", text)
+    assert calls
+    for arguments in calls:
+        assert "[" not in arguments, arguments
+
+
+def test_usage_lists_the_parts_and_bad_parts_are_refused_before_any_gcloud_call():
+    code = script_code()
+    usage = re.search(r'^USAGE="(.*)"$', code, flags=re.MULTILINE)
+    assert usage
+    for part in ["workflow", "entry"] + [f"step:{step}" for step in STEPS]:
+        assert part in usage.group(1), part
+    parse = code.index("parse_parts()")
+    body = code[parse : code.index("\n}\n", parse)]
+    assert body.count('die "$USAGE"') >= 3
+    # The parts are checked in step_terminal, before the pull and before any gcloud call.
+    terminal = code[code.index("step_terminal() {") : code.index("step_confirm() {")]
+    assert 'parse_parts "$@"' in terminal
+    assert "gcloud" not in terminal.split('parse_parts "$@"')[0].replace("gcloud; do", "")
+    main = code[code.index("main() {") :]
+    assert main.index("step_terminal") < main.index("step_checkout")
+
+
+def test_cloud_build_is_enabled_only_when_something_is_built():
+    code = script_code()
+    start = code.index("if (( NEED_BUILD_API )); then")
+    assert code.index("gcloud services enable cloudbuild.googleapis.com") > start
+    assert "NEED_BUILD_API=1" in code
+    # The workflow and the entry function are deployed only when selected.
+    assert "if (( DEPLOY_WORKFLOW )); then" in code
+    assert "if (( DEPLOY_ENTRY )); then" in code
+
+
+def test_cleanup_deletes_the_logs_bucket_and_the_run_sources_bucket():
+    code = script_code()
+    cleanup = code[code.index("cleanup() {") : code.index("on_exit() {")]
+    number = code.index("gcloud projects describe")
+    assert "value(projectNumber)" in code[number : number + 200]
+    # The value is validated in a local variable before it reaches PROJECT_NUMBER.
+    assert code.index("number =~ ^[0-9]+$") < code.index("PROJECT_NUMBER=$number")
+    assert "PROJECT_NUMBER=$(" not in code
+    assert "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" in cleanup
+    assert "gs://run-sources-${PROJECT_ID}-${REGION}" in cleanup
+    assert "if (( DEPLOY_ENTRY )); then" in cleanup
+    guard = cleanup.index("if [[ $PROJECT_NUMBER =~ ^[0-9]+$ ]]; then")
+    assert guard < cleanup.index("gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs")
+    assert "PROJECT_NUMBER:?" not in code
+    confirm = code[code.index("step_confirm() {") : code.index("step_checkout() {")]
+    assert "logs bucket" in confirm and "run-sources bucket" in confirm
+    # A failed deletion is reported and never stops the cleanup.
+    for message in ("the Cloud Build logs bucket", "the run-sources bucket"):
+        assert f'say "cleanup: could not delete {message}"; CLEANUP_FAILED=1' in cleanup
+    assert "run-sources" in cleanup.split("progress ", 1)[1].split("\n", 1)[0]
+
+
+def test_entry_is_deployed_one_request_at_a_time_with_the_daily_limit():
+    deploy = command(script_code(), 'gcloud run deploy "linkcast-entry-')
+    assert "--max-instances=1" in deploy
+    assert "--concurrency=1" in deploy
+    assert "ENVIRONMENT=${ENVIRONMENT}" in deploy
+    assert "DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}" in deploy
+
+
+def test_deploy_script_requires_a_positive_daily_limit():
+    code = script_code()
+    read_config = code[code.index("read_config() {") : code.index("step_account() {")]
+    assert "DAILY_EPISODE_LIMIT" in read_config.split("BASH_REMATCH")[0]
+    assert "DAILY_EPISODE_LIMIT" in read_config[read_config.index("for required in") :]
+    assert "^[1-9][0-9]*$" in read_config
+
+
+def test_runbook_grants_the_entry_its_counter_and_checks_the_limit():
+    body = RUNBOOK.read_text(encoding="utf-8")
+    grants = [block for block in runbook.bash_blocks(body) if "linkcast-entry@" in block]
+    assert any('--role="roles/datastore.user"' in block for block in grants)
+    assert "429" in body and "daily_limits" in body

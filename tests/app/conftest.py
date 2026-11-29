@@ -6,6 +6,7 @@ are not collected.
 """
 
 import importlib.util
+import os
 from datetime import datetime, timezone
 
 import pytest
@@ -14,6 +15,10 @@ from helpers import AUDIO, TOKEN  # noqa: F401
 
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 COVER = PNG_SIGNATURE + b"cover-bytes"
+
+# The entry function reads these at import and refuses to start without them.
+os.environ.setdefault("ENVIRONMENT", "dev")
+os.environ.setdefault("DAILY_EPISODE_LIMIT", "50")
 
 if importlib.util.find_spec("flask") is None:
     collect_ignore_glob = ["test_*.py"]
