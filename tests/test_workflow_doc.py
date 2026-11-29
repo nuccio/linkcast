@@ -269,7 +269,6 @@ def test_security_md_row_names_the_separate_login():
     assert "`gcp-deploy.sh` and `pipeline-deploy.sh`" in text
 
 
-
 def test_workflow_doc_has_the_lite_path():
     text = WORKFLOW_DOC.read_text(encoding="utf-8")
     lite = text.split("- **Lite path.**", 1)[1].split("\n- **", 1)[0]
@@ -293,6 +292,10 @@ def test_workflow_doc_has_the_lite_path():
         "only after the maintainer's go-ahead",
         "never changes the agents' rules",
         "`Layout` and `Commands`",
+        "never touching a sentence that states a rule",
+        "its review runs on Sonnet",
+        "a later change to the plan needs a new go-ahead",
+        "every hard stop met",
         "auto-update off, after reading its hooks",
         "never in `.claude/settings.json`",
         "Sessions never install, enable or update plugins",
@@ -317,3 +320,10 @@ def test_claude_md_summarises_the_lite_path():
     ):
         assert required in text, f"CLAUDE.md does not mention {required!r}"
     assert "trial/123-lite" not in text
+
+
+def test_models_rule_names_the_lite_claude_md_exception():
+    text = WORKFLOW_DOC.read_text(encoding="utf-8")
+    models = text.split("- **Models.**", 1)[1].split("\n\n", 1)[0]
+    assert "A lite PR whose only change to `CLAUDE.md` is in its `Layout` and `Commands` sections" in models
+    assert "is reviewed on Sonnet" in models
