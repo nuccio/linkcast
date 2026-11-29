@@ -288,7 +288,7 @@ patch_link:
         call: googleapis.firestore.v1.projects.databases.documents.patch
         args:
           name: '${"projects/" + project + "/databases/(default)/documents/links/" + link_id}'
-          updateMask.fieldPaths: '${mask}'
+          updateMask: {fieldPaths: '${mask}'}
           body:
             fields: '${fields}'
 

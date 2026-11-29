@@ -215,3 +215,19 @@ def test_every_long_gcloud_call_is_preceded_by_a_progress_line():
             ), line
     assert found >= 5
     assert "Total time:" in script_code()
+
+
+def test_no_connector_argument_name_has_a_dot():
+    """A dotted argument such as updateMask.fieldPaths is rejected: pass it nested."""
+    lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
+    calls = 0
+    for number, line in enumerate(lines):
+        if "call: googleapis." not in line:
+            continue
+        calls += 1
+        indent = len(line) - len(line.lstrip())
+        for following in lines[number + 1 :]:
+            if following.strip() and len(following) - len(following.lstrip()) < indent:
+                break
+            assert not re.match(r"\s*[A-Za-z_]\w*\.[\w.]*:", following), following
+    assert calls >= 4
