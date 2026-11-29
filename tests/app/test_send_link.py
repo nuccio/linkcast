@@ -17,7 +17,7 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "send-link.sh"
 SECRET = "s3cr3t-value-for-tests-0123456789"
-BRIEF = 'A "quoted" brief\nwith a newline, a \\ backslash and an accent: è'
+BRIEF = 'A "quoted" brief\nwith a newline, a \\ backslash and an umlaut: \u00fc'
 
 
 class FakeEntry:

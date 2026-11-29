@@ -21,6 +21,10 @@ fail() {
   exit "${2:-2}"
 }
 
+for tool in curl jq; do
+  command -v "$tool" >/dev/null 2>&1 || fail "$tool is required but not installed"
+done
+
 [ "$#" -eq 2 ] || fail "usage: send-link.sh <url> <brief>"
 url=$1
 brief=$2
