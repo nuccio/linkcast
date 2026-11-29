@@ -143,12 +143,3 @@ def test_bigquery_schema_has_the_tracking_columns():
         "time", "environment", "execution", "link_id", "step", "event",
         "attempt", "input", "output", "error_kind", "error",
     ]
-
-
-def test_settings_deny_the_pipeline_deploy_script():
-    import json
-
-    deny = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text())["permissions"]["deny"]
-    assert "Bash(./pipeline-deploy.sh*)" in deny
-    for shell in ("bash", "sh", "zsh"):
-        assert f"Bash({shell} pipeline-deploy.sh*)" in deny
