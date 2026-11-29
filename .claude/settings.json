@@ -33,6 +33,7 @@
       "Bash(git push --delete*)",
       "Bash(git push -d*)",
       "Read(~/.config/gcloud/**)",
+      "Read(~/.config/linkcast/**)",
       "Read(~/.config/firebase/**)",
       "Read(**/*service-account*.json)",
       "Read(**/application_default_credentials.json)",
