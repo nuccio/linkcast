@@ -39,10 +39,24 @@ CHECK_FAILED=0
 say() { printf '%s\n' "$*"; }
 die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
 
+# Progress lines: a counter, the local time and what is about to run; the
+# command output that goes to a log file never reaches the terminal.
+PROGRESS_N=0
+PROGRESS_TOTAL=8
+PROGRESS_START=0
+progress() {
+  PROGRESS_N=$((PROGRESS_N + 1))
+  PROGRESS_START=$SECONDS
+  printf '[%d/%d %s] %s\n' "$PROGRESS_N" "$PROGRESS_TOTAL" "$(date '+%H:%M:%S')" "$*"
+}
+progress_done() { say "done in $((SECONDS - PROGRESS_START))s"; }
+
 cleanup() {
   # Runs once, from the trap, after the first change to the project.
   STEP="cleanup"
   local after
+  PROGRESS_N=$((PROGRESS_TOTAL - 1))
+  progress "Cleaning up: disabling the API, deleting the Cloud Build buckets, checking the APIs (usually under 1 minute)..."
   if (( BUILD_ENABLED_BY_RUN )); then
     if ! gcloud services disable cloudbuild.googleapis.com \
       --project "$PROJECT_ID" >/dev/null 2>&1; then
@@ -74,6 +88,7 @@ cleanup() {
     say "cleanup: could not list the enabled APIs"
     CLEANUP_FAILED=1
   fi
+  progress_done
   if [[ -n $SRC && -d $SRC ]]; then
     rm -rf "${SRC:?}"
   fi
@@ -93,6 +108,9 @@ on_exit() {
       rc=1
       printf 'FAILED at step: cleanup; finish it by hand with the steps of "Updating the service" in infra/setup.md\n' >&2
     fi
+  fi
+  if (( rc == 0 )); then
+    say "Total time: ${SECONDS}s"
   fi
   if [[ -n $WORK && -d $WORK ]]; then
     if (( rc == 0 )); then
@@ -196,17 +214,23 @@ step_account() {
 
 step_build() {
   STEP="build"
+  progress "Listing the enabled APIs (a few seconds)..."
   APIS_BEFORE=$(gcloud services list --enabled --project "$PROJECT_ID" \
     --format='value(config.name)' 2>/dev/null | sort)
+  progress_done
   if ! grep -qx 'cloudbuild.googleapis.com' <<<"$APIS_BEFORE"; then
     BUILD_ENABLED_BY_RUN=1
   fi
   CHANGING=1
+  progress "Enabling the Cloud Build API (usually under 1 minute)..."
   gcloud services enable cloudbuild.googleapis.com --project "$PROJECT_ID" >/dev/null 2>&1 \
     || die "could not enable the Cloud Build API"
+  progress_done
   COMMIT=$(git rev-parse --short=12 HEAD)
   ( umask 022; git archive HEAD | tar -x -C "$SRC" )
   local attempts=0
+  progress "Building image linkcast:${COMMIT} (usually 1-2 minutes)..."
+  say "log: $LOGDIR/build.log"
   while true; do
     if gcloud builds submit "$SRC" --tag "${IMAGE_REPO}:${COMMIT}" \
       --region "$REGION" --project "$PROJECT_ID" >"$LOGDIR/build.log" 2>&1; then
@@ -220,10 +244,13 @@ step_build() {
       die "the build failed"
     fi
   done
+  progress_done
 }
 
 step_deploy() {
   STEP="deploy"
+  progress "Deploying the service linkcast (usually 1-2 minutes)..."
+  say "log: $LOGDIR/deploy.log"
   gcloud run deploy linkcast \
     --image="${IMAGE_REPO}:${COMMIT}" \
     --region="$REGION" --project "$PROJECT_ID" \
@@ -233,11 +260,14 @@ step_deploy() {
     --min-instances=0 --max-instances=1 \
     --memory=512Mi --cpu=1 --cpu-throttling \
     </dev/null >"$LOGDIR/deploy.log" 2>&1 || die "the deploy failed"
+  progress_done
   local max
+  progress "Reading the live maximum of instances (a few seconds)..."
   max=$(gcloud run services describe linkcast --region "$REGION" --project "$PROJECT_ID" \
     --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale")' 2>/dev/null) \
     || die "could not read the live maximum of instances"
   [[ $max == "1" ]] || die "the live maximum of instances is not 1"
+  progress_done
 }
 
 check_status() {
@@ -256,6 +286,7 @@ check_status() {
 step_checks() {
   STEP="checks"
   local cover env_text
+  progress "Running the checks (about 30 seconds)..."
   SERVICE_URL=$(gcloud run services describe linkcast --region "$REGION" --project "$PROJECT_ID" \
     --format='value(status.url)' 2>/dev/null) || die "could not read the service address"
   FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token --project "$PROJECT_ID" 2>/dev/null) \
@@ -297,14 +328,17 @@ step_checks() {
     say "check FAILED: Cloud Trace is on"
     CHECK_FAILED=1
   fi
+  progress_done
   (( CHECK_FAILED == 0 )) || die "a check failed"
 }
 
 step_result() {
   STEP="result"
   local revision
+  progress "Reading the deployed revision (a few seconds)..."
   revision=$(gcloud run services describe linkcast --region "$REGION" --project "$PROJECT_ID" \
     --format='value(status.latestReadyRevisionName)' 2>/dev/null) || revision="unknown"
+  progress_done
   say "Deployed revision: $revision"
   say "Image tag: $COMMIT"
 }
