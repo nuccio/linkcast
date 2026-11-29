@@ -191,3 +191,20 @@ def test_no_switch_branch_has_assign_beside_condition():
                 break
             assert not following.startswith(key_indent + "assign:"), number + 1
     assert "response: {body: {}}" in "\n".join(lines)
+
+
+def test_every_long_gcloud_call_is_preceded_by_a_progress_line():
+    long_command = re.compile(
+        r"\bgcloud (builds submit|run deploy|workflows deploy|services (enable|disable))\b"
+    )
+    lines = script_code().splitlines()
+    found = 0
+    for number, line in enumerate(lines):
+        if long_command.search(line):
+            found += 1
+            assert any(
+                previous.lstrip().startswith("progress ")
+                for previous in lines[max(0, number - 6) : number]
+            ), line
+    assert found >= 5
+    assert "Total time:" in script_code()

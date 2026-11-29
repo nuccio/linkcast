@@ -362,3 +362,22 @@ def test_setup_deny_entries_match_setup_sh_and_not_the_runbook(pattern):
     assert not matches_deny_pattern(pattern, "infra/env.example.sh")
     assert matches_deny_pattern(pattern, "setup.sh")
     assert matches_deny_pattern(pattern, "infra/setup.sh")
+
+
+LONG_COMMAND = re.compile(
+    r"\bgcloud (builds submit|run deploy|workflows deploy|services (enable|disable))\b"
+)
+
+
+def test_every_long_gcloud_call_is_preceded_by_a_progress_line():
+    lines = code_lines()
+    found = 0
+    for number, line in enumerate(lines):
+        if LONG_COMMAND.search(line):
+            found += 1
+            assert any(
+                previous.lstrip().startswith("progress ")
+                for previous in lines[max(0, number - 6) : number]
+            ), line
+    assert found >= 4
+    assert "Total time:" in code()
