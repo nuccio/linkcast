@@ -141,15 +141,8 @@ def test_updating_the_service_section():
         body.index("## Updating the service") : body.index("## Regenerating the token")
     ]
     assert "./gcp-deploy.sh" in section
-    assert (
-        "gcloud auth login\n./gcp-deploy.sh\ngcloud auth revoke --all\n" in section
-    )
-    assert "no session is working" in section
+    assert "gcloud auth revoke" not in section
     assert "`confirm`" in section
-    assert "before** `gcloud auth revoke --all`" in section
-    assert section.index("gcloud services disable cloudbuild.googleapis.com") < section.index(
-        "Only then run `gcloud auth revoke --all`"
-    )
     cover = body[body.index("## Changing the cover") : body.index("## Teardown")]
     assert "./gcp-deploy.sh" in cover
     assert "(#updating-the-service)" in cover

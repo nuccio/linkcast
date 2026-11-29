@@ -2,8 +2,7 @@
 # Deploys one environment of the pipeline (dev or prod): builds the five step
 # images with Cloud Build, deploys the five step services, the workflow and the
 # entry function, runs the checks and cleans up. Run only by the maintainer, in a
-# terminal, between a login and a revocation typed by hand; see "Pipeline" in
-# infra/pipeline.md. Usage: ./pipeline-deploy.sh dev|prod
+# terminal; see "Pipeline" in infra/pipeline.md. Usage: ./pipeline-deploy.sh dev|prod
 #
 # The script never logs in or out. It prints step names, statuses, exit codes,
 # API names, the image tag (the commit) and the revision names, and nothing else.
@@ -24,7 +23,6 @@ WORK=""
 LOGDIR=""
 SRC=""
 CHANGING=0
-REMIND=0
 BUILD_ENABLED_BY_RUN=0
 APIS_BEFORE=""
 CLEANUP_FAILED=0
@@ -112,9 +110,6 @@ on_exit() {
     else
       printf 'Logs kept in %s (they may hold the project id and the service addresses: read them, then delete the folder)\n' "$WORK" >&2
     fi
-  fi
-  if (( REMIND )); then
-    say "Now run: gcloud auth revoke --all"
   fi
   exit "$rc"
 }
@@ -215,7 +210,6 @@ read_config() {
 
 step_account() {
   STEP="account"
-  REMIND=1
   local active adc
   active=$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
   [[ -n $active ]] || die "no active gcloud account: log in by hand first"

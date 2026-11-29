@@ -87,6 +87,7 @@ def test_each_step_has_its_own_dockerfile_and_is_deployed_with_the_limits():
 
 def test_deploy_script_never_logs_in_and_asks_for_confirmation():
     text = SCRIPT.read_text(encoding="utf-8")
+    assert "revoke" not in text
     assert "gcloud auth login" not in text and "gcloud config" not in text
     assert 'read -r answer </dev/tty' in text and '"deploy"' in text
     code = script_code()
@@ -130,7 +131,7 @@ def test_runbook_has_no_identifiers_and_known_variables_only():
         assert not re.search(r"<[A-Z_]+>", block), block
         used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", block))
         assert used <= allowed, used - allowed
-    for needle in ("pipeline-deploy.sh dev", "gcloud auth revoke --all", "mock_reject",
+    for needle in ("pipeline-deploy.sh dev", "mock_reject",
                    "mock_fail=translation:permanent", "mock_fail=audio:transient"):
         assert needle in body
 

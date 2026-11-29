@@ -43,4 +43,4 @@ The project defends against a Claude session doing something the maintainer did 
 | Dependabot with a 7-day cooldown | outdated dependencies, grouped in few pull requests |
 | Actions pinned to commit SHAs | the workflows that test the code |
 | Branch rules on `main` (see `docs/maintainer-agent-workflow.md`) | unreviewed or unsigned changes |
-| No lasting Google Cloud login on the maintainer's macOS user: the owner logs in by hand only for a deploy with `gcp-deploy.sh` and revokes right after (see `docs/maintainer-agent-workflow.md`) | deploys, resources and spending started by an agent |
+| No lasting Google Cloud login in the default configuration of the maintainer's macOS user: the owner's login lives in a separate directory set with `CLOUDSDK_CONFIG` only where `AGENT_ROLE` is empty, and is used for `gcp-deploy.sh` and `pipeline-deploy.sh` from their own terminal (see `docs/maintainer-agent-workflow.md`) | deploys, resources and spending started by an agent |

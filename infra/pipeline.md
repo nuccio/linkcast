@@ -72,15 +72,13 @@ Expected: the updated policies list each binding. The role `roles/run.invoker` o
 
 ## Pipeline 5: Deploy the environment
 
-On the Mac, in Terminal.app, from the checkout with `setup.sh` (it must hold `PIPELINE_BUCKET`). Type the first and the last command by hand; the script never logs in or out:
+On the Mac, in your own terminal, logged in with `gcloud`, from the checkout with `setup.sh` (it must hold `PIPELINE_BUCKET`). The script never logs in or out:
 
 ```bash
-gcloud auth login
 ./pipeline-deploy.sh dev
-gcloud auth revoke --all
 ```
 
-Run the last one also when the script fails or stops. The script takes the latest `main`, asks you to type `deploy`, builds the five step images with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then disables Cloud Build again. The deploy of the function from source creates an Artifact Registry repository `cloud-run-source-deploy` and a bucket of Google's for the uploaded source; they are managed by Google. If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
+The script takes the latest `main`, asks you to type `deploy`, builds the five step images with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then disables Cloud Build again. The deploy of the function from source creates an Artifact Registry repository `cloud-run-source-deploy` and a bucket of Google's for the uploaded source; they are managed by Google. If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
 
 ## Pipeline 6: Let the workflow call the steps
 

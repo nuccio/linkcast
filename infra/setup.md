@@ -399,31 +399,27 @@ PA16 outcome
 
 ## Updating the service
 
-After a merge to `main`, `gcp-deploy.sh` rebuilds the image with Cloud Build, redeploys the service and runs the checks of step 11, in one command. You run it yourself, in Terminal.app on the Mac, from the checkout. No session ever runs it. Deploy when no session is working: between the login and its revocation, the login sits in the usual gcloud configuration, where any process of your macOS user can use it.
+After a merge to `main`, `gcp-deploy.sh` rebuilds the image with Cloud Build, redeploys the service and runs the checks of step 11, in one command. You run it yourself, in Terminal.app on the Mac, from the checkout. No session ever runs it. Your `gcloud` login is the one of your own terminal, kept in a separate configuration directory (set-up item 6 of [the workflow document](../docs/maintainer-agent-workflow.md)).
 
-The three commands are one sequence. Type the first and the last by hand, the script never logs in or out:
+Run it from your own terminal, logged in with `gcloud` there. The script never logs in or out:
 
 ```bash
-gcloud auth login
 ./gcp-deploy.sh
-gcloud auth revoke --all
 ```
-
-Run the last one also when the script fails or stops.
 
 What it needs:
 
 - The Google Cloud CLI (`gcloud`), `git` and `curl` installed on the Mac. Installing the CLI is not a login.
 - `setup.sh` in the checkout root, with the same values as in Cloud Shell (the script reads it as data and never runs it).
 - A clean checkout: the script brings it to the latest `main` and refuses to run with local changes.
-- An active gcloud account, which is the login you just made, and no application default credentials.
+- An active gcloud account in your own terminal, and no application default credentials.
 
-What it does and prints: the steps run in this order: `terminal` (refuses to run in a session or without a terminal), `checkout` (clean tree, then the pull of `main`), `confirm`, `variables`, `account`, `build`, `deploy`, `checks`, `result` and `cleanup`. The `confirm` step comes after the pull: it prints what the run will do and asks you to type `deploy`; anything else ends the run with nothing changed. The script does not print a line for each step: it prints `check ok` or `check FAILED` for each check of step 11, and on a failure `FAILED at step: <name>`. The image is tagged with the commit. The service is deployed with a maximum of one instance, and the checks of step 11 must pass. At the end it prints the revision name and the image tag, and as its last line `Now run: gcloud auth revoke --all`. The feed token, the service address and the project id are never printed. The cleanup disables the Cloud Build API again only if this run enabled it (it leaves it as it was otherwise), deletes its bucket and compares the enabled APIs with the list taken before the build.
+What it does and prints: the steps run in this order: `terminal` (refuses to run in a session or without a terminal), `checkout` (clean tree, then the pull of `main`), `confirm`, `variables`, `account`, `build`, `deploy`, `checks`, `result` and `cleanup`. The `confirm` step comes after the pull: it prints what the run will do and asks you to type `deploy`; anything else ends the run with nothing changed. The script does not print a line for each step: it prints `check ok` or `check FAILED` for each check of step 11, and on a failure `FAILED at step: <name>`. The image is tagged with the commit. The service is deployed with a maximum of one instance, and the checks of step 11 must pass. At the end it prints the revision name and the image tag. The feed token, the service address and the project id are never printed. The cleanup disables the Cloud Build API again only if this run enabled it (it leaves it as it was otherwise), deletes its bucket and compares the enabled APIs with the list taken before the build.
 
 If it fails:
 
-- It names the step that failed. After the `account` step, on every failure it keeps a log folder outside the repository and prints its path (the last lines before the reminder). Read the log, then delete the folder: it can contain the project id and the service address.
-- If the `cleanup` step failed, finish it by hand on the Mac, in the same terminal and **before** `gcloud auth revoke --all`, because the commands need the login. The commands of step 9 do not fit the Mac as written (they assume Cloud Shell), so use these. Load the variables, then disable Cloud Build and delete its bucket. The disable is needed only if the script enabled the API (it was not enabled before the run). Of the two `gcloud storage rm` commands one prints an error, because only one of the two bucket name forms exists; that is fine:
+- It names the step that failed. After the `account` step, on every failure it keeps a log folder outside the repository and prints its path (the last lines). Read the log, then delete the folder: it can contain the project id and the service address.
+- If the `cleanup` step failed, finish it by hand on the Mac, in the same terminal, because the commands need the login. The commands of step 9 do not fit the Mac as written (they assume Cloud Shell), so use these. Load the variables, then disable Cloud Build and delete its bucket. The disable is needed only if the script enabled the API (it was not enabled before the run). Of the two `gcloud storage rm` commands one prints an error, because only one of the two bucket name forms exists; that is fine:
 
   ```bash
   source setup.sh
@@ -434,9 +430,8 @@ If it fails:
   gcloud services list --enabled --project "$PROJECT_ID" --format='value(config.name)' | sort
   ```
 
-  The `grep` should print nothing. The script printed the names of the APIs that differ from before the run: compare the last list with them, and disable any API that was enabled together with Cloud Build the same way as the first command. Cloud Trace must stay off in any case. Only then run `gcloud auth revoke --all`.
+  The `grep` should print nothing. The script printed the names of the APIs that differ from before the run: compare the last list with them, and disable any API that was enabled together with Cloud Build the same way as the first command. Cloud Trace must stay off in any case.
 - A `PERMISSION_DENIED` that persists after the retries is not fixed by granting roles: stop and open an issue.
-- Do not skip `gcloud auth revoke --all`.
 
 ## Regenerating the token
 

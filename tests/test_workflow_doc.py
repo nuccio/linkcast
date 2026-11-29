@@ -234,39 +234,36 @@ def test_sessions_never_run_the_deploy_script_in_both_files():
         assert DEPLOY_RULE in text, f"{path.name} does not state the deploy rule"
 
 
-def test_owners_setup_allows_only_a_manual_login_around_the_deploy():
+def test_owners_setup_keeps_the_gcloud_login_in_a_separate_directory():
     text = WORKFLOW_DOC.read_text(encoding="utf-8")
-    step = next(
-        line for line in text.splitlines()
-        if line.startswith("6. **No lasting Google Cloud login")
-    )
+    step = text.split("6. **No lasting Google Cloud login", 1)[1].split("\n7.", 1)[0]
+    step = step.split("\n\nWhat the owner keeps", 1)[0]
     for required in (
-        "No lasting Google Cloud login",
-        "`gcloud auth login` by hand",
-        "`gcloud auth revoke --all` by hand",
-        "also when the run fails",
-        "never logs in or out",
+        "`CLOUDSDK_CONFIG`",
+        '[ -z "$AGENT_ROLE" ] && export CLOUDSDK_CONFIG=',
+        "`pipeline-deploy.sh`",
+        "never log in or out",
         "Application default credentials are never created",
-        "when no session is working",
     ):
         assert required in step, f"point 6 does not mention {required!r}"
+    assert "gcloud auth revoke --all" not in step
 
 
-def test_check_after_setup_notes_the_login_during_a_deploy():
+def test_check_after_setup_keeps_the_google_cloud_line():
     text = WORKFLOW_DOC.read_text(encoding="utf-8")
     notes = section(text, "Check after setup")
     assert "gcloud auth list --format='value(account)'" in notes
-    assert "before `gcloud auth revoke --all`" in notes
-    assert "prints `FAIL`: revoke, then run the block again" in notes
+    assert "gcloud auth revoke --all" not in notes
 
 
 def test_deploy_script_paths_are_protected_paths():
     text = WORKFLOW_DOC.read_text(encoding="utf-8")
     paths = text.split("## Protected paths", 1)[1].split("Second group", 1)[0]
-    assert "`gcp-deploy.sh`, `tests/test_gcp_deploy.py`" in paths
+    assert "`gcp-deploy.sh`, `tests/test_gcp_deploy.py`, `pipeline-deploy.sh`" in paths
 
 
-def test_security_md_row_names_the_manual_login():
+def test_security_md_row_names_the_separate_login():
     text = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
     assert "No lasting Google Cloud login" in text
-    assert "`gcp-deploy.sh`" in text
+    assert "`CLOUDSDK_CONFIG`" in text
+    assert "`gcp-deploy.sh` and `pipeline-deploy.sh`" in text

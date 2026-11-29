@@ -144,16 +144,10 @@ def test_active_account_is_checked_before_the_first_change():
     assert "gcloud auth list" in code()
 
 
-def test_reminder_is_the_last_thing_printed():
-    reminder = 'say "Now run: gcloud auth revoke --all"'
-    text = code()
-    assert reminder in text
-    # It is printed by the exit trap, after the cleanup and the log message.
-    on_exit = text[text.index("on_exit() {") : text.index("step_terminal() {")]
-    assert on_exit.index("cleanup") < on_exit.index(reminder)
-    assert on_exit.index("Logs kept in") < on_exit.index(reminder)
-    assert on_exit.rstrip().endswith('exit "$rc"\n}'.rstrip())
-    assert on_exit.index(reminder) < on_exit.index('exit "$rc"')
+def test_there_is_no_revoke_reminder():
+    assert "revoke" not in script_text()
+    assert "REMIND" not in script_text()
+    assert "Logs kept in" in code()
 
 
 def test_trap_cleanup_disables_cloud_build_and_deletes_its_bucket():
