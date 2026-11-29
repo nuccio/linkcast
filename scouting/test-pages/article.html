@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Loading</title>
+  <link rel="stylesheet" href="article.css">
+</head>
+<body>
+  <nav><a href="index.html">All test pages</a></nav>
+  <main>
+    <article id="article"><p>Loading…</p></article>
+  </main>
+  <script src="article.js"></script>
+  <script>
+    const params = new URLSearchParams(location.search);
+    LinkCastTestPage.render(params.get("id"), Number(params.get("delay") || 0));
+  </script>
+</body>
+</html>
