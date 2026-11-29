@@ -9,17 +9,19 @@ Pipeline:
    polling until the word count is stable or RENDER_TIMEOUT_S has passed.
 5. If the text is still shorter than MIN_WORDS, the extraction fails: no episode.
 
-Run: uv run python extract.py URL [URL ...]
+Run: uv run python extract.py [--out texts.md] URL [URL ...]
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import sys
 import time
 import urllib.robotparser
 from dataclasses import dataclass, asdict
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
@@ -47,7 +49,7 @@ class Result:
     fetch_s: float
     render_s: float | None
     browser_peak_rss_mb: float | None
-    text_preview: str
+    text: str  # full extracted text; printed as a 160-character preview
 
 
 def words(text: str | None) -> int:
@@ -134,7 +136,7 @@ def process(url: str, client: httpx.Client) -> Result:
     base = dict(url=url, words_rendered=None, render_s=None, browser_peak_rss_mb=None)
     if not robots_allows(url, client):
         return Result(**base, method="refused", reason="robots.txt", words_static=0,
-                      words_readability_static=0, fetch_s=0.0, text_preview="")
+                      words_readability_static=0, fetch_s=0.0, text="")
     start = time.monotonic()
     response = client.get(url)
     fetch_s = time.monotonic() - start
@@ -145,28 +147,48 @@ def process(url: str, client: httpx.Client) -> Result:
                  words_readability_static=words(extract_readability(html)),
                  fetch_s=round(fetch_s, 2))
     if declares_paywall(html):
-        return Result(**base, method="refused", reason="paywall declared", text_preview="")
+        return Result(**base, method="refused", reason="paywall declared", text="")
     if words(text) >= MIN_WORDS:
         return Result(**base, method="static", reason=f">= {MIN_WORDS} words",
-                      text_preview=text[:160])
+                      text=text)
     rendered_html, render_s, peak = render(url)
     rendered = extract(rendered_html, url)
     base |= dict(words_rendered=words(rendered), render_s=round(render_s, 2),
                  browser_peak_rss_mb=round(peak, 1))
     if declares_paywall(rendered_html):
-        return Result(**base, method="refused", reason="paywall declared", text_preview="")
+        return Result(**base, method="refused", reason="paywall declared", text="")
     if words(rendered) >= MIN_WORDS:
         return Result(**base, method="rendered", reason=f"static < {MIN_WORDS} words",
-                      text_preview=rendered[:160])
+                      text=rendered)
     return Result(**base, method="failed", reason=f"< {MIN_WORDS} words after rendering",
-                  text_preview=(rendered or "")[:160])
+                  text=(rendered or ""))
 
 
-def main(urls: list[str]) -> None:
+def write_markdown(result: Result, out: Path) -> None:
+    """Append one page's result and full text to a Markdown file."""
+    rendered = "" if result.words_rendered is None else f", rendered {result.words_rendered}"
+    with out.open("a", encoding="utf-8") as f:
+        f.write(f"## {result.url}\n\n")
+        f.write(f"- Method: {result.method} ({result.reason})\n")
+        f.write(f"- Words: static {result.words_static}{rendered}\n\n")
+        f.write("```text\n" + (result.text or "(no text)") + "\n```\n\n")
+
+
+def main(argv: list[str]) -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("urls", nargs="+")
+    parser.add_argument("--out", type=Path, help="Markdown file for the full extracted texts")
+    args = parser.parse_args(argv)
+    if args.out:
+        args.out.write_text("# Extracted texts\n\n", encoding="utf-8")
     headers = {"User-Agent": USER_AGENT}
     with httpx.Client(headers=headers, timeout=FETCH_TIMEOUT_S, follow_redirects=True) as client:
-        for url in urls:
-            print(json.dumps(asdict(process(url, client)), ensure_ascii=False))
+        for url in args.urls:
+            result = process(url, client)
+            summary = asdict(result) | {"text": result.text[:160]}
+            print(json.dumps(summary, ensure_ascii=False))
+            if args.out:
+                write_markdown(result, args.out)
             time.sleep(1)  # one page at a time, with a pause (V2)
 
 

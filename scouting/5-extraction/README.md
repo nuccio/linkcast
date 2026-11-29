@@ -34,6 +34,7 @@ Requests go one page at a time, with a pause between pages and an identifying us
 
 - On the static HTML, Readability matched Trafilatura on Wikipedia (5566 vs 5608 words) but kept only 72 of 212 words on the quotes page. Trafilatura is the choice for both cases.
 - The Python process peaked at about 140 MB, so one render needs about 450 MB in total. The RSS of the Chromium processes counts shared memory twice, so 311 MB is an upper estimate for macOS. Linux has not been measured.
+- `--out texts.md` saves the full extracted texts. On Wikipedia, Trafilatura with `favor_recall=True` keeps the reference list, the further reading and the note markers such as `[1][2]`, about 100 lines that a voice should not read. The implementation has to drop them, for example with `favor_recall=False` or by cutting at the references heading.
 - The stable-word-count wait handled the delayed page; `networkidle` alone would not, because the content arrives through a timer.
 
 ## Recommendation
