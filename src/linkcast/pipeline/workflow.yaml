@@ -135,13 +135,27 @@ run_step:
                       - kind: transient
                       - reason: "no answer from the step"
                   - condition: '${e.code in [429, 500, 502, 503, 504]}'
-                    assign:
-                      - kind: transient
-                      - reason: '${if(get_type(e.body) == "map" and ("error" in e.body), e.body.error, "HTTP " + string(e.code))}'
+                    steps:
+                      - set_transient:
+                          assign:
+                            - kind: transient
+                            - reason: '${"HTTP " + string(e.code)}'
+                      - read_transient_body:
+                          switch:
+                            - condition: '${get_type(e.body) == "map"}'
+                              assign:
+                                - reason: '${default(map.get(e.body, "error"), "HTTP " + string(e.code))}'
                   - condition: true
-                    assign:
-                      - kind: permanent
-                      - reason: '${if(get_type(e.body) == "map" and ("error" in e.body), e.body.error, "HTTP " + string(e.code))}'
+                    steps:
+                      - set_permanent:
+                          assign:
+                            - kind: permanent
+                            - reason: '${"HTTP " + string(e.code)}'
+                      - read_permanent_body:
+                          switch:
+                            - condition: '${get_type(e.body) == "map"}'
+                              assign:
+                                - reason: '${default(map.get(e.body, "error"), "HTTP " + string(e.code))}'
     - after_call:
         switch:
           - condition: '${kind == ""}'
@@ -210,6 +224,14 @@ finish:
         switch:
           - condition: '${error_step == ""}'
             next: outcome_file
+    - error_kind:
+        assign:
+          - kind: permanent
+    - rejected_kind:
+        switch:
+          - condition: '${status == "rejected"}'
+            assign:
+              - kind: rejected
     - save_error:
         call: patch_link
         args:
@@ -217,7 +239,7 @@ finish:
           link_id: '${link_id}'
           mask: [error]
           fields:
-            error: {mapValue: {fields: {step: {stringValue: '${error_step}'}, kind: {stringValue: '${if(status == "rejected", "rejected", "permanent")}'}, reason: {stringValue: '${reason}'}}}}
+            error: {mapValue: {fields: {step: {stringValue: '${error_step}'}, kind: {stringValue: '${kind}'}, reason: {stringValue: '${reason}'}}}}
     - outcome_file:
         call: put_file
         args: {bucket: '${bucket}', name: '${environment + "/outcome/" + link_id + ".txt"}', text: '${text}'}
