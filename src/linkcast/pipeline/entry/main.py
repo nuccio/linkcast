@@ -1,17 +1,23 @@
-"""``linkcast-entry``: a Cloud Run function that checks the daily limit and starts the workflow.
+"""``linkcast-entry``: a Cloud Run function that checks the token, counts the link and starts the workflow.
 
-``POST /links`` with ``{"url", "brief"}`` counts the link against the daily
-limit and starts one execution of the workflow, answering ``202`` with the
-execution id. The checks run in this order: the request (``400``, not counted),
+``POST /links`` with ``{"url", "brief"}`` and ``Authorization: Bearer <token>``
+counts the link against the daily limit and starts one execution of the
+workflow, answering ``202`` with the execution id. The function is public
+(Cloud Run does no check): the checks run in this order: the token (``401``,
+the same answer for a missing and a wrong one, before anything else), the
+request (``400``, not counted),
 the daily counter (``429`` over the limit, no execution), then the start of the
 execution (``503`` when it could not be started; the link stays counted). The
 counter is the Firestore document ``daily_limits/<environment>-<YYYY-MM-DD>``,
 one per environment and calendar day in Europe/Rome, incremented in a
-transaction only while it is below ``DAILY_EPISODE_LIMIT``. ``401``/``403``
-come from Cloud Run's IAM check, before this code. The function refuses to
-start without ``ENVIRONMENT`` and ``DAILY_EPISODE_LIMIT``.
+transaction only while it is below ``DAILY_EPISODE_LIMIT``. The token is the
+secret ``linkcast-api-secret-<environment>``, which Cloud Run gives to the
+function as ``API_SECRET``; it only allows adding links, as the function has no
+other route. The function refuses to start without ``ENVIRONMENT``,
+``DAILY_EPISODE_LIMIT`` and ``API_SECRET``. The token is never logged.
 """
 
+import hmac
 import json
 import logging
 import os
@@ -38,7 +44,22 @@ def settings(environ) -> tuple[str, int]:
     return environment, int(limit)
 
 
+def api_secret(environ) -> str:
+    """The API token; raises RuntimeError when it is missing or blank."""
+    secret = environ.get("API_SECRET", "")
+    if not secret.strip():
+        raise RuntimeError("API_SECRET must be set")
+    return secret
+
+
 ENVIRONMENT, DAILY_EPISODE_LIMIT = settings(os.environ)
+API_SECRET = api_secret(os.environ)
+
+
+def authorized(authorization: str | None, secret: str) -> bool:
+    """True when the header is exactly ``Bearer <secret>``, compared in constant time."""
+    expected = f"Bearer {secret}"
+    return hmac.compare_digest((authorization or "").encode(), expected.encode())
 
 
 def counter_id(environment: str, now: datetime) -> str:
@@ -86,7 +107,11 @@ def handle(
     environment: str,
     limit: int,
     now: datetime,
+    authorization: str | None,
+    secret: str,
 ) -> tuple[dict, int]:
+    if not authorized(authorization, secret):
+        return {"error": "unauthorized"}, 401
     if method != "POST" or path != "/links":
         return {"error": "POST /links is the only route"}, 400
     if not isinstance(body, dict):
@@ -123,4 +148,6 @@ def entry(request):
         ENVIRONMENT,
         DAILY_EPISODE_LIMIT,
         datetime.now(timezone.utc),
+        request.headers.get("Authorization"),
+        API_SECRET,
     )

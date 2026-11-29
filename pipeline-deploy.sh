@@ -440,11 +440,15 @@ step_deploy() {
     # The entry is a Cloud Run function deployed from source: no image of ours.
     # One request at a time, on one instance, so the daily counter of #14 serves
     # a flood of calls, rejected ones included, one after the other.
+    # It is public: the function itself checks the API token of its environment,
+    # which Cloud Run reads from Secret Manager as API_SECRET (#3). Only the
+    # secret of this environment is given to it.
     gcloud run deploy "linkcast-entry-${ENVIRONMENT}" \
       --source "$SRC/src/linkcast/pipeline/entry" --function entry --base-image python313 \
       --region="$REGION" --project "$PROJECT_ID" \
       --service-account="linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" \
-      --no-allow-unauthenticated \
+      --allow-unauthenticated \
+      --set-secrets="API_SECRET=linkcast-api-secret-${ENVIRONMENT}:latest" \
       --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT},ENVIRONMENT=${ENVIRONMENT},DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}" \
       --min-instances=0 --max-instances=1 --concurrency=1 \
       </dev/null >"$LOGDIR/deploy-entry.log" 2>&1 || die "the deploy of the entry function failed"

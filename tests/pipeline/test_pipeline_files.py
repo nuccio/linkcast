@@ -82,7 +82,11 @@ def test_each_step_has_its_own_dockerfile_and_is_deployed_with_the_limits():
     assert '--max-instances="$STEP_MAX_INSTANCES"' in deploy
     assert '--concurrency="$STEP_CONCURRENCY"' in deploy
     assert "--image=" in deploy and "--no-allow-unauthenticated" in deploy
-    assert "--allow-unauthenticated" not in SCRIPT.read_text(encoding="utf-8")
+    assert "--allow-unauthenticated" not in deploy.replace("--no-allow-unauthenticated", "")
+    # The entry is the only public service of the pipeline (#3).
+    entry = command(script_code(), 'gcloud run deploy "linkcast-entry-')
+    assert "--no-allow-unauthenticated" not in entry
+    assert script_code().count("--allow-unauthenticated") == 1
 
 
 def test_deploy_script_never_logs_in_and_asks_for_confirmation():
@@ -134,7 +138,7 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
 def test_runbook_has_no_identifiers_and_known_variables_only():
     body = RUNBOOK.read_text(encoding="utf-8")
     assert runbook.identifier_problems(body) == []
-    allowed = runbook.VARIABLES | runbook.READ_VALUES | {"ENTRY_URL", "EXECUTION", "step"}
+    allowed = runbook.VARIABLES | runbook.READ_VALUES | {"ENTRY_URL", "EXECUTION", "API_SECRET", "OLD_SECRET", "step"}
     for block in runbook.bash_blocks(body):
         assert not re.search(r"<[A-Z_]+>", block), block
         used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", block))
@@ -307,6 +311,17 @@ def test_entry_is_deployed_one_request_at_a_time_with_the_daily_limit():
     assert "DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}" in deploy
 
 
+def test_entry_is_public_and_reads_only_the_api_secret_of_its_environment():
+    deploy = command(script_code(), 'gcloud run deploy "linkcast-entry-')
+    assert "--allow-unauthenticated" in deploy
+    assert '--set-secrets="API_SECRET=linkcast-api-secret-${ENVIRONMENT}:latest"' in deploy
+    assert deploy.count("--set-secrets") == 1
+    # The secret is never a plain variable, in the script or in the config files.
+    assert "API_SECRET=" not in deploy.replace('--set-secrets="API_SECRET=', "")
+    for name in ("dev", "prod"):
+        assert "API_SECRET" not in (REPO_ROOT / "config" / f"{name}.env").read_text(encoding="utf-8")
+
+
 def test_deploy_script_requires_a_positive_daily_limit():
     code = script_code()
     read_config = code[code.index("read_config() {") : code.index("step_account() {")]
@@ -320,3 +335,23 @@ def test_runbook_grants_the_entry_its_counter_and_checks_the_limit():
     grants = [block for block in runbook.bash_blocks(body) if "linkcast-entry@" in block]
     assert any('--role="roles/datastore.user"' in block for block in grants)
     assert "429" in body and "daily_limits" in body
+
+
+def test_runbook_creates_grants_checks_and_revokes_the_api_secret():
+    body = RUNBOOK.read_text(encoding="utf-8")
+    blocks = "\n".join(runbook.bash_blocks(body))
+    order = [
+        "gcloud secrets create linkcast-api-secret-dev",
+        '--role="roles/secretmanager.secretAccessor"',
+        '--member="allUsers" --role="roles/run.invoker"',
+        "gcloud secrets versions access latest --secret=linkcast-api-secret-dev",
+        "gcloud secrets versions disable",
+        "./pipeline-deploy.sh dev entry",
+    ]
+    positions = [blocks.index(needle) for needle in order]
+    assert positions == sorted(positions)
+    # The accessor role is granted on the secret, not on the project, and the secret is not printed.
+    grant = blocks[blocks.index("gcloud secrets add-iam-policy-binding") :].split("```")[0]
+    assert "projects add-iam-policy-binding" not in grant.split("secretAccessor")[0]
+    assert "echo $API_SECRET" not in blocks and 'echo "$API_SECRET' not in blocks
+    assert "401" in body and "identity-token" not in body
