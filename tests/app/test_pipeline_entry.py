@@ -248,3 +248,47 @@ def test_the_function_reads_its_settings_from_the_environment(started, counters,
     assert result == ({"execution": "exec-123"}, 202)
     assert started[0][0] == WORKFLOW
     assert list(counters) == [entry_main.counter_id("dev", datetime.now(timezone.utc))]
+
+
+def test_count_link_runs_take_slot_in_a_transaction_on_the_counter(monkeypatch):
+    # google-cloud-firestore is deployed with the function but is not a test
+    # dependency: a fake module stands in for it, to check the wiring.
+    import sys
+    import types
+
+    ref = FakeRef({"count": 3})
+    transaction = FakeTransaction()
+    seen = {}
+
+    class FakeCollection:
+        def document(self, name):
+            seen["document"] = name
+            return ref
+
+    class FakeClient:
+        def collection(self, name):
+            seen["collection"] = name
+            return FakeCollection()
+
+        def transaction(self):
+            return transaction
+
+    def transactional(function):
+        seen["wrapped"] = function
+        return function
+
+    fake = types.ModuleType("google.cloud.firestore")
+    fake.Client = FakeClient
+    fake.transactional = transactional
+    monkeypatch.setitem(sys.modules, "google.cloud.firestore", fake)
+    import google.cloud
+
+    monkeypatch.setattr(google.cloud, "firestore", fake, raising=False)
+
+    assert entry_main.count_link("dev-2026-11-29", 50) is True
+    assert seen == {
+        "collection": "daily_limits",
+        "document": "dev-2026-11-29",
+        "wrapped": entry_main.take_slot,
+    }
+    assert transaction.writes[0][1]["count"] == 4
