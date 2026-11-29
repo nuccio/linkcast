@@ -24,17 +24,18 @@
 <rect x="230" y="70" width="260" height="110" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2"/>
 <use href="#i-run" x="242" y="82" width="36" height="36"/>
 <text x="288" y="98" font-size="13" font-weight="bold" fill="#202124" text-anchor="start">Cloud Run: linkcast-entry</text>
-<text x="288" y="116" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">registers the link: id, request</text>
-<text x="288" y="132" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">file, Firestore document;</text>
-<text x="288" y="148" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">starts the workflow; calls no step</text>
+<text x="288" y="116" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">only starts the workflow with the</text>
+<text x="288" y="132" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">URL and the brief; answers at once;</text>
+<text x="288" y="148" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">writes nothing, calls no step</text>
 <rect x="556" y="56" width="328" height="138" rx="8" fill="#e8f0fe" stroke="#1a73e8" stroke-width="2"/>
 <rect x="560" y="60" width="320" height="130" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2"/>
 <use href="#i-wf" x="572" y="72" width="36" height="36"/>
 <text x="618" y="88" font-size="13" font-weight="bold" fill="#202124" text-anchor="start">Workflows: linkcast-episode</text>
-<text x="618" y="106" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">the orchestrator: calls each step</text>
-<text x="618" y="122" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">in order, passes input and parameters,</text>
-<text x="618" y="138" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">retries, errors, end of the run;</text>
-<text x="618" y="154" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">writes status, stage, tracking rows</text>
+<text x="618" y="106" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">the orchestrator: registers the link,</text>
+<text x="618" y="122" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">checks it, calls each step in order,</text>
+<text x="618" y="138" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">retries, errors, outcome of the run;</text>
+<text x="618" y="154" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">the only writer of status, stage,</text>
+<text x="618" y="170" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">tracking rows, request and outcome</text>
 <rect x="940" y="70" width="260" height="75" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2"/>
 <use href="#i-fs" x="952" y="82" width="36" height="36"/>
 <text x="998" y="98" font-size="13" font-weight="bold" fill="#202124" text-anchor="start">Firestore: links</text>
@@ -47,16 +48,14 @@
 <text x="208" y="115" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1</text>
 <polyline points="490,110 556,110" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
 <text x="523" y="100" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">2 start</text>
-<text x="523" y="114" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">(link id)</text>
-<polyline points="360,70 360,52 1070,52 1070,66" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
-<text x="760" y="46" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">entry: new document</text>
+<text x="523" y="114" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">(URL, brief)</text>
 <polyline points="884,108 936,108" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
-<text x="910" y="98" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">4</text>
+<text x="910" y="98" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">5</text>
 <polyline points="884,175 936,197" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
-<text x="910" y="176" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">5</text>
+<text x="910" y="176" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">6</text>
 <polyline points="720,194 720,250" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
 <line x1="475" y1="250" x2="1115" y2="250" stroke="#1a73e8" stroke-width="1.6"/>
-<text x="470" y="240" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">3 POST: input, parameters, attempt</text>
+<text x="640" y="240" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">4 POST: input, parameters, attempt</text>
 <text x="1000" y="268" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">answer: output or error</text>
 <polyline points="475,250 475,296" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
 <rect x="400" y="300" width="150" height="90" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2"/>
@@ -98,22 +97,23 @@
 <text x="1080" y="355" font-size="10.5" font-weight="normal" fill="#5f6368" text-anchor="start">step 5</text>
 <text x="1080" y="369" font-size="10.5" font-weight="normal" fill="#5f6368" text-anchor="start">real in #13</text>
 <text x="1115" y="384" font-size="1" font-weight="normal" fill="#202124" text-anchor="middle"></text>
-<rect x="600" y="420" width="110" height="62" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2" stroke-dasharray="6 4"/>
-<use href="#i-tr" x="608" y="430" width="26" height="26"/>
-<text x="640" y="444" font-size="12" font-weight="bold" fill="#202124" text-anchor="start">Translation</text>
-<text x="640" y="461" font-size="10.5" font-weight="normal" fill="#5f6368" text-anchor="start">from #8</text>
-<rect x="760" y="420" width="110" height="62" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2" stroke-dasharray="6 4"/>
-<use href="#i-tts" x="768" y="430" width="26" height="26"/>
-<text x="800" y="444" font-size="12" font-weight="bold" fill="#202124" text-anchor="start">Text-to-</text>
-<text x="800" y="461" font-size="10.5" font-weight="normal" fill="#5f6368" text-anchor="start">Speech, #12</text>
-<polyline points="670,390 670,416" fill="none" stroke="#80868b" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#ag)"/>
-<polyline points="830,390 830,416" fill="none" stroke="#80868b" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#ag)"/>
+<rect x="588" y="420" width="130" height="62" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2" stroke-dasharray="6 4"/>
+<use href="#i-tr" x="596" y="430" width="26" height="26"/>
+<text x="628" y="444" font-size="12" font-weight="bold" fill="#202124" text-anchor="start">Translation</text>
+<text x="628" y="461" font-size="10.5" font-weight="normal" fill="#5f6368" text-anchor="start">used from #8</text>
+<rect x="748" y="420" width="130" height="62" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2" stroke-dasharray="6 4"/>
+<use href="#i-tts" x="756" y="430" width="26" height="26"/>
+<text x="788" y="444" font-size="12" font-weight="bold" fill="#202124" text-anchor="start">Text-to-Speech</text>
+<text x="788" y="461" font-size="10.5" font-weight="normal" fill="#5f6368" text-anchor="start">used from #12</text>
+<polyline points="660,390 660,416" fill="none" stroke="#80868b" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#ag)"/>
+<polyline points="820,390 820,416" fill="none" stroke="#80868b" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#ag)"/>
 <rect x="230" y="510" width="970" height="130" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2"/>
 <use href="#i-gcs" x="242" y="590" width="30" height="30"/>
 <text x="282" y="611" font-size="13" font-weight="bold" fill="#202124" text-anchor="start">Cloud Storage: pipeline bucket (new), one folder per step</text>
 <rect x="240" y="522" width="140" height="55" rx="4" fill="#e8f0fe" stroke="#aecbfa"/>
-<text x="310.0" y="545" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">dev/request/</text>
-<text x="310.0" y="563" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">&lt;id&gt;.txt</text>
+<text x="310.0" y="539" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">dev/request/</text>
+<text x="310.0" y="554" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">dev/outcome/</text>
+<text x="310.0" y="570" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">&lt;id&gt;.txt</text>
 <rect x="400" y="522" width="150" height="55" rx="4" fill="#e8f0fe" stroke="#aecbfa"/>
 <text x="475.0" y="545" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">dev/extraction/</text>
 <text x="475.0" y="563" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">&lt;id&gt;.txt</text>
@@ -129,13 +129,13 @@
 <rect x="1040" y="522" width="150" height="55" rx="4" fill="#e8f0fe" stroke="#aecbfa"/>
 <text x="1115.0" y="545" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">dev/feed/</text>
 <text x="1115.0" y="563" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">&lt;id&gt;.txt</text>
-<polyline points="310,180 310,518" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
-<text x="310" y="470" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">entry: request file</text>
-<polyline points="430,390 430,518" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
-<polyline points="590,390 590,518" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
-<polyline points="750,390 750,518" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
-<polyline points="910,390 910,518" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
-<polyline points="1070,390 1070,518" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<polyline points="600,194 600,222 310,222 310,518" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<text x="400" y="216" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">3 registration and outcome</text>
+<polyline points="415,390 415,518" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<polyline points="575,390 575,518" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<polyline points="735,390 735,518" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<polyline points="895,390 895,518" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<polyline points="1055,390 1055,518" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
 <text x="430" y="500" font-size="1" font-weight="normal" fill="#202124" text-anchor="middle"></text>
 <text x="558" y="470" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="end" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">each step reads the previous</text>
 <text x="558" y="484" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="end" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">file, writes its own folder</text>
@@ -151,6 +151,6 @@
 <text x="105" y="744" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">reads the feed</text>
 <polyline points="190,730 200,730 200,780 1060,780 1060,766" fill="none" stroke="#80868b" stroke-width="1.6" marker-end="url(#ag)"/>
 <text x="620" y="774" font-size="11" font-weight="normal" fill="#80868b" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">HTTPS, feed token</text>
-<text x="20" y="830" font-size="11" font-weight="normal" fill="#202124" text-anchor="start">1 the caller registers a link  2 the entry starts the workflow  3 Workflows calls each step in order  4 Workflows writes status and stage  5 Workflows writes the tracking rows</text>
+<text x="20" y="830" font-size="11" font-weight="normal" fill="#202124" text-anchor="start">1 the caller sends a link  2 the entry starts the workflow  3 Workflows registers the link and, at the end, writes the outcome  4 Workflows calls each step in order  5 status and stage  6 tracking rows</text>
 <text x="20" y="860" font-size="10" font-weight="normal" fill="#5f6368" text-anchor="start">Icons: official Google Cloud product icons, https://cloud.google.com/icons (core icons for Cloud Run, Cloud Storage and BigQuery; legacy icons for Workflows, Firestore, Cloud Translation, Text-to-Speech).</text>
 </svg>
