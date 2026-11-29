@@ -25,7 +25,7 @@ Every responsibility has one owner.
 
 | Part | What it is |
 |---|---|
-| `linkcast-entry-<env>` | Cloud Run function deployed from source (`src/linkcast/pipeline/entry/`, no Dockerfile, no image of ours), private, one instance and one request at a time (`--max-instances=1`, `--concurrency=1`). `POST /links` with `url` and `brief` checks the request, counts the link against the daily limit, starts one execution and answers `202` with the execution id. Errors: `400` (not JSON, no `http`/`https` URL, no brief; not counted), `429` over the daily limit (`daily limit of <N> links reached`, no execution), `503` (counter not read, or execution not started; a link counted stays counted); `401`/`403` come from Cloud Run IAM. It writes only its daily counter and calls no step. |
+| `linkcast-entry-<env>` | Cloud Run function deployed from source (`src/linkcast/pipeline/entry/`, no Dockerfile, no image of ours), public (`--allow-unauthenticated`): the function itself checks the API token, `Authorization: Bearer <token>`, which Cloud Run gives it from Secret Manager as `API_SECRET` (secret `linkcast-api-secret-<env>`, D19, #3). One instance and one request at a time (`--max-instances=1`, `--concurrency=1`). `POST /links` with `url` and `brief` checks the token, then the request, counts the link against the daily limit, starts one execution and answers `202` with the execution id. Errors: `401` (token missing or wrong, the same answer for both; checked before anything else, so nothing is counted and nothing starts), `400` (not JSON, no `http`/`https` URL, no brief; not counted), `429` over the daily limit (`daily limit of <N> links reached`, no execution), `503` (counter not read, or execution not started; a link counted stays counted). It has no route that reads, lists or deletes anything, so the token only allows adding links. It writes only its daily counter and calls no step. |
 | `linkcast-episode-<env>` | The workflow, `src/linkcast/pipeline/workflow.yaml`. Registers the link, calls the five steps in order, retries, decides the outcome, and writes Firestore, BigQuery and the `request/` and `outcome/` files through Workflows connectors. |
 | `linkcast-step-<step>-<env>` | Five private Cloud Run services, one image each (`src/linkcast/pipeline/dockerfiles/`): `extraction`, `translation`, `audio`, `mp3`, `feed`. |
 | Pipeline bucket | Private. Objects are `<environment>/<folder>/<link id>.txt`; one folder per step, plus `request/` and `outcome/`. |
@@ -47,7 +47,7 @@ The mock adds one line (`<step> <link id> <UTC time> mock`) to the text it reads
 
 ## Configuration
 
-`config/dev.env` and `config/prod.env` hold `ENVIRONMENT`, `MOCK_STEPS`, `STEP_MAX_RETRIES`, `STEP_TIMEOUT_SECONDS`, `STEP_RETRY_WAIT_SECONDS`, `STEP_MAX_INSTANCES`, `STEP_CONCURRENCY` and `DAILY_EPISODE_LIMIT` (`50` in dev, `20` in prod, D19); no identifiers and no secrets. The services refuse to start without `ENVIRONMENT`, `MOCK_STEPS` and `PIPELINE_BUCKET`; the entry refuses to start without `ENVIRONMENT` and `DAILY_EPISODE_LIMIT`. `pipeline-deploy.sh` reads the file as data and passes the values to the services, the workflow and the entry, and uses the instance and concurrency limits as deploy settings of each step service (`--max-instances`, `--concurrency`). The values of `prod.env`, except the daily limit, are the development ones until the operation values are agreed with the maintainer.
+`config/dev.env` and `config/prod.env` hold `ENVIRONMENT`, `MOCK_STEPS`, `STEP_MAX_RETRIES`, `STEP_TIMEOUT_SECONDS`, `STEP_RETRY_WAIT_SECONDS`, `STEP_MAX_INSTANCES`, `STEP_CONCURRENCY` and `DAILY_EPISODE_LIMIT` (`50` in dev, `20` in prod, D19); no identifiers and no secrets. The services refuse to start without `ENVIRONMENT`, `MOCK_STEPS` and `PIPELINE_BUCKET`; the entry refuses to start without `ENVIRONMENT`, `DAILY_EPISODE_LIMIT` and `API_SECRET` (the secret is never in these files). `pipeline-deploy.sh` reads the file as data and passes the values to the services, the workflow and the entry, and uses the instance and concurrency limits as deploy settings of each step service (`--max-instances`, `--concurrency`). The values of `prod.env`, except the daily limit, are the development ones until the operation values are agreed with the maintainer.
 
 Development and operation are two deployments (`-dev`, `-prod`) that share the bucket, Firestore and BigQuery, kept apart by the root folder `dev/` or `prod/` and the `environment` field.
 
@@ -61,6 +61,8 @@ Each link is its own execution, started only within the daily limit. A step serv
 |---|---|---|
 | `linkcast-entry` | `roles/workflows.invoker` | the project |
 | `linkcast-entry` | `roles/datastore.user` | the project (the daily counter) |
+| `linkcast-entry` | `roles/secretmanager.secretAccessor` | the secret `linkcast-api-secret-<env>` of its environment only |
+| `allUsers` | `roles/run.invoker` | `linkcast-entry-<env>` only (the entry is public; the token is the check) |
 | `linkcast-workflow` | `roles/run.invoker` | each step service |
 | `linkcast-workflow` | `roles/datastore.user` | the project |
 | `linkcast-workflow` | `roles/bigquery.dataEditor` | the dataset `linkcast` |

@@ -2,7 +2,7 @@
 
 This runbook creates what the walking skeleton of the core workflow needs in the GCP project, deploys the `dev` environment and checks it. The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from Cloud Shell and, for the deploy, from Terminal.app on the Mac. Sessions never run any of it.
 
-It uses the variables of [setup.md](setup.md) and one more, `PIPELINE_BUCKET`: a globally unique bucket name you choose, added to your local `setup.sh` (see `infra/env.example.sh`). Two values are read from GCP into the shell and never written in a file: `ENTRY_URL` and `EXECUTION`. Nothing real is written in this repository. In a new Cloud Shell session:
+It uses the variables of [setup.md](setup.md) and one more, `PIPELINE_BUCKET`: a globally unique bucket name you choose, added to your local `setup.sh` (see `infra/env.example.sh`). Three values are read from GCP into the shell and never written in a file: `ENTRY_URL`, `API_SECRET` and `EXECUTION`. Nothing real is written in this repository. In a new Cloud Shell session:
 
 ```bash
 cd linkcast && source setup.sh
@@ -88,6 +88,20 @@ Expected: an entry in `access` for `linkcast-workflow@...` with role `WRITER` (o
 
 The role `roles/run.invoker` of the workflow account on each step service is granted in "Pipeline 6", after the first deploy creates the services.
 
+### The API secret (#3)
+
+The entry is public and checks a token itself (D19). One secret per environment, `linkcast-api-secret-dev` and `linkcast-api-secret-prod`, in Secret Manager. Generate it in Cloud Shell without printing it, and do this before the deploy, which reads it:
+
+```bash
+gcloud services enable secretmanager.googleapis.com
+openssl rand -base64 32 | tr -d '\n' | gcloud secrets create linkcast-api-secret-dev --data-file=- --replication-policy=automatic
+gcloud secrets add-iam-policy-binding linkcast-api-secret-dev \
+  --member="serviceAccount:linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/secretmanager.secretAccessor"
+```
+
+For `prod`, the same with `prod` in the names. Expected: `Created version [1] of the secret` and the updated policy of the secret. The role is granted on the secret, never on the project, so the entry of an environment reads only its own secret. The secret only lets a caller add links: the entry has no route that reads, lists or deletes anything. Its value is never written in the repository and never printed; the script of #131 reads it into a local file.
+
 ## Pipeline 5: Deploy the environment
 
 On the Mac, in your own terminal, logged in with `gcloud`, from the checkout with `setup.sh` (it must hold `PIPELINE_BUCKET`). The script never logs in or out:
@@ -115,14 +129,26 @@ done
 
 Expected: the updated policy of each service. Nobody else can call the steps.
 
+The entry is the one public service. `pipeline-deploy.sh` deploys it with `--allow-unauthenticated`; check that the invoker `allUsers` is on it, and add it if an organisation policy stopped the deploy from doing so:
+
+```bash
+gcloud run services add-iam-policy-binding linkcast-entry-dev \
+  --region="$REGION" --member="allUsers" --role="roles/run.invoker"
+```
+
+Expected: the updated policy with `allUsers` as `roles/run.invoker`. Without the token the function answers `401`, so a public address alone starts nothing.
+
 ## Pipeline 7: Checks from Cloud Shell
 
 Read the address of the entry and send a link:
 
 ```bash
 ENTRY_URL=$(gcloud run services describe linkcast-entry-dev --region="$REGION" --format='value(status.url)')
-curl -s -X POST -H "Authorization: Bearer $(gcloud auth print-identity-token)" -H "Content-Type: application/json" -d '{"url":"https://example.com/skeleton","brief":"Skeleton test"}' "$ENTRY_URL/links"
+API_SECRET=$(gcloud secrets versions access latest --secret=linkcast-api-secret-dev)
+curl -s -X POST -H "Authorization: Bearer $API_SECRET" -H "Content-Type: application/json" -d '{"url":"https://example.com/skeleton","brief":"Skeleton test"}' "$ENTRY_URL/links"
 ```
+
+The secret stays in the shell variable: do not echo it, and close the Cloud Shell session when you have finished.
 
 Expected: `{"execution":"<execution id>"}` with status `202`. Set `EXECUTION` to that id, then:
 
@@ -147,7 +173,7 @@ Checks of the skeleton:
 - [ ] The daily limit: the entry accepts `DAILY_EPISODE_LIMIT` links per calendar day in Rome (`50` in `config/dev.env`), counting the ones already sent today, and answers `429` with `{"error":"daily limit of 50 links reached"}` to the next, with no new execution. Send links until the first `429`:
 
   ```bash
-  for n in $(seq 1 51); do curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $(gcloud auth print-identity-token)" -H "Content-Type: application/json" -d '{"url":"https://example.com/limit","brief":"Limit test"}' "$ENTRY_URL/links"; done
+  for n in $(seq 1 51); do curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $API_SECRET" -H "Content-Type: application/json" -d '{"url":"https://example.com/limit","brief":"Limit test"}' "$ENTRY_URL/links"; done
   ```
 
   Expected: `202` lines, then `429` from the fifty-first link of the day on. In the console, the Firestore document `daily_limits/dev-<today>` has `count` `50`. The counter restarts the next day; it is never reset by hand.
@@ -158,6 +184,27 @@ Checks of the skeleton:
   ```
 
   Expected: `1` and `1`.
+- [ ] The token is required. A call with no `Authorization` header, and one with a wrong value, answer `401` with `{"error":"unauthorized"}`, start no execution and are not counted against the daily limit:
+
+  ```bash
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Content-Type: application/json" -d '{"url":"https://example.com/token","brief":"No token"}' "$ENTRY_URL/links"
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer wrong" -H "Content-Type: application/json" -d '{"url":"https://example.com/token","brief":"Wrong token"}' "$ENTRY_URL/links"
+  ```
+
+  Expected: `401` twice. The `daily_limits/dev-<today>` counter does not change.
+- [ ] Revocation. Add a new version of the secret, disable the old one, redeploy the entry, and check that the old value is rejected and the new one accepted:
+
+  ```bash
+  OLD_SECRET=$API_SECRET
+  openssl rand -base64 32 | tr -d '\n' | gcloud secrets versions add linkcast-api-secret-dev --data-file=-
+  gcloud secrets versions disable 1 --secret=linkcast-api-secret-dev
+  ./pipeline-deploy.sh dev entry
+  API_SECRET=$(gcloud secrets versions access latest --secret=linkcast-api-secret-dev)
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $OLD_SECRET" -H "Content-Type: application/json" -d '{"url":"https://example.com/token","brief":"Old token"}' "$ENTRY_URL/links"
+  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $API_SECRET" -H "Content-Type: application/json" -d '{"url":"https://example.com/token","brief":"New token"}' "$ENTRY_URL/links"
+  ```
+
+  Expected: `401`, then `202`. Run the deploy from Terminal.app on the Mac, not from Cloud Shell; `1` is the number of the version you disable. The entry reads the secret at start, so a redeploy is what makes it take the new version.
 - [ ] The budget with alerts of step 1 of [setup.md](setup.md#step-1-budget-with-alerts) exists (V4): it is the second safety net behind the daily limit.
 - [ ] Three links sent at once all end as `processed`. Some step rows may show a transient `failed` (`429`, step busy) followed by a `done`.
 - [ ] A link with `?mock_fail=audio:transient` has, for `audio`, a `started` and a `failed` (transient) row for attempt 1, then `started` and `done` for attempt 2. The run ends as `processed`.
@@ -175,6 +222,7 @@ gcloud workflows delete linkcast-episode-dev --location="$REGION" --quiet
 bq rm -r -f --dataset "${PROJECT_ID}:linkcast"
 gcloud storage rm --recursive "gs://${PIPELINE_BUCKET:?}"
 gcloud artifacts repositories delete cloud-run-source-deploy --location="$REGION" --quiet
+gcloud secrets delete linkcast-api-secret-dev --quiet
 gcloud iam service-accounts delete "linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
 gcloud iam service-accounts delete "linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
 gcloud iam service-accounts delete "linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
