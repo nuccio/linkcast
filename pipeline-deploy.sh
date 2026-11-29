@@ -49,10 +49,24 @@ CHECK_FAILED=0
 say() { printf '%s\n' "$*"; }
 die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
 
+# Progress lines: a counter, the local time and what is about to run; the
+# command output that goes to a log file never reaches the terminal.
+PROGRESS_N=0
+PROGRESS_TOTAL=16
+PROGRESS_START=0
+progress() {
+  PROGRESS_N=$((PROGRESS_N + 1))
+  PROGRESS_START=$SECONDS
+  printf '[%d/%d %s] %s\n' "$PROGRESS_N" "$PROGRESS_TOTAL" "$(date '+%H:%M:%S')" "$*"
+}
+progress_done() { say "done in $((SECONDS - PROGRESS_START))s"; }
+
 cleanup() {
   # Runs once, from the trap, after the first change to the project.
   STEP="cleanup"
   local after
+  PROGRESS_N=$((PROGRESS_TOTAL - 1))
+  progress "Cleaning up: disabling the API, deleting the Cloud Build buckets, checking the APIs (usually under 1 minute)..."
   if (( BUILD_ENABLED_BY_RUN )); then
     if ! gcloud services disable cloudbuild.googleapis.com \
       --project "$PROJECT_ID" >/dev/null 2>&1; then
@@ -84,6 +98,7 @@ cleanup() {
     say "cleanup: could not list the enabled APIs"
     CLEANUP_FAILED=1
   fi
+  progress_done
   if [[ -n $SRC && -d $SRC ]]; then
     rm -rf "${SRC:?}"
   fi
@@ -103,6 +118,9 @@ on_exit() {
       rc=1
       printf 'FAILED at step: cleanup; finish it by hand with the steps of "Pipeline" in infra/pipeline.md\n' >&2
     fi
+  fi
+  if (( rc == 0 )); then
+    say "Total time: ${SECONDS}s"
   fi
   if [[ -n $WORK && -d $WORK ]]; then
     if (( rc == 0 )); then
@@ -223,19 +241,25 @@ step_account() {
 
 step_build() {
   STEP="build"
+  progress "Listing the enabled APIs (a few seconds)..."
   APIS_BEFORE=$(gcloud services list --enabled --project "$PROJECT_ID" \
     --format='value(config.name)' 2>/dev/null | sort)
+  progress_done
   if ! grep -qx 'cloudbuild.googleapis.com' <<<"$APIS_BEFORE"; then
     BUILD_ENABLED_BY_RUN=1
   fi
   CHANGING=1
+  progress "Enabling the Cloud Build API (usually under 1 minute)..."
   gcloud services enable cloudbuild.googleapis.com --project "$PROJECT_ID" >/dev/null 2>&1 \
     || die "could not enable the Cloud Build API"
+  progress_done
   COMMIT=$(git rev-parse --short=12 HEAD)
   ( umask 022; git archive HEAD | tar -x -C "$SRC" )
   local step attempts
   for step in $STEPS; do
     attempts=0
+    progress "Building image linkcast-step-${step}:${COMMIT} (usually 1-2 minutes)..."
+    say "log: $LOGDIR/build-${step}.log"
     while true; do
       if gcloud builds submit "$SRC" --config "$SRC/src/linkcast/pipeline/cloudbuild.yaml" \
         --substitutions="_DOCKERFILE=src/linkcast/pipeline/dockerfiles/${step}.Dockerfile,_IMAGE=${IMAGE_REPO}/linkcast-step-${step}:${COMMIT}" \
@@ -250,6 +274,7 @@ step_build() {
         die "the build of the $step image failed"
       fi
     done
+    progress_done
   done
 }
 
@@ -257,6 +282,8 @@ step_deploy() {
   STEP="deploy"
   local step url max concurrency
   for step in $STEPS; do
+    progress "Deploying the service linkcast-step-${step}-${ENVIRONMENT} and reading it back (usually 1-2 minutes)..."
+    say "log: $LOGDIR/deploy-${step}.log"
     gcloud run deploy "linkcast-step-${step}-${ENVIRONMENT}" \
       --image="${IMAGE_REPO}/linkcast-step-${step}:${COMMIT}" \
       --region="$REGION" --project "$PROJECT_ID" \
@@ -284,15 +311,21 @@ step_deploy() {
       || die "could not read the live concurrency of $step"
     [[ $max == "$STEP_MAX_INSTANCES" ]] || die "the live maximum of instances of $step is not $STEP_MAX_INSTANCES"
     [[ $concurrency == "$STEP_CONCURRENCY" ]] || die "the live concurrency of $step is not $STEP_CONCURRENCY"
+    progress_done
   done
 
+  progress "Deploying the workflow linkcast-episode-${ENVIRONMENT} (usually under 1 minute)..."
+  say "log: $LOGDIR/deploy-workflow.log"
   gcloud workflows deploy "linkcast-episode-${ENVIRONMENT}" \
     --source="$SRC/src/linkcast/pipeline/workflow.yaml" \
     --location="$REGION" --project "$PROJECT_ID" \
     --service-account="linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" \
     --set-env-vars="ENVIRONMENT=${ENVIRONMENT},PIPELINE_BUCKET=${PIPELINE_BUCKET},STEP_MAX_RETRIES=${STEP_MAX_RETRIES},STEP_TIMEOUT_SECONDS=${STEP_TIMEOUT_SECONDS},STEP_RETRY_WAIT_SECONDS=${STEP_RETRY_WAIT_SECONDS},STEP_URL_EXTRACTION=${STEP_URL_EXTRACTION},STEP_URL_TRANSLATION=${STEP_URL_TRANSLATION},STEP_URL_AUDIO=${STEP_URL_AUDIO},STEP_URL_MP3=${STEP_URL_MP3},STEP_URL_FEED=${STEP_URL_FEED}" \
     </dev/null >"$LOGDIR/deploy-workflow.log" 2>&1 || die "the deploy of the workflow failed"
+  progress_done
 
+  progress "Deploying the entry function linkcast-entry-${ENVIRONMENT} from source (usually 2-4 minutes)..."
+  say "log: $LOGDIR/deploy-entry.log"
   # The entry is a Cloud Run function deployed from source: no image of ours.
   gcloud run deploy "linkcast-entry-${ENVIRONMENT}" \
     --source "$SRC/src/linkcast/pipeline/entry" --function entry --base-image python313 \
@@ -302,11 +335,13 @@ step_deploy() {
     --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT}" \
     --min-instances=0 --max-instances=1 \
     </dev/null >"$LOGDIR/deploy-entry.log" 2>&1 || die "the deploy of the entry function failed"
+  progress_done
 }
 
 step_checks() {
   STEP="checks"
   local step state
+  progress "Running the checks (a few seconds)..."
   for step in $STEPS; do
     gcloud run services describe "linkcast-step-${step}-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
       --format='value(status.url)' >/dev/null 2>&1 || { say "check FAILED: the $step service is missing"; CHECK_FAILED=1; }
@@ -319,6 +354,7 @@ step_checks() {
     say "check FAILED: the workflow is $state"
     CHECK_FAILED=1
   fi
+  progress_done
   (( CHECK_FAILED == 0 )) || die "a check failed"
 }
 

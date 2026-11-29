@@ -198,3 +198,20 @@ def test_no_expression_holds_a_map_literal():
     text = WORKFLOW.read_text(encoding="utf-8")
     for expression in re.findall(r"\$\{.*?\}(?=['\"]|$)", text, flags=re.MULTILINE):
         assert "{" not in expression[2:], expression
+
+
+def test_every_long_gcloud_call_is_preceded_by_a_progress_line():
+    long_command = re.compile(
+        r"\bgcloud (builds submit|run deploy|workflows deploy|services (enable|disable))\b"
+    )
+    lines = script_code().splitlines()
+    found = 0
+    for number, line in enumerate(lines):
+        if long_command.search(line):
+            found += 1
+            assert any(
+                previous.lstrip().startswith("progress ")
+                for previous in lines[max(0, number - 6) : number]
+            ), line
+    assert found >= 5
+    assert "Total time:" in script_code()
