@@ -269,46 +269,46 @@ def test_security_md_row_names_the_separate_login():
     assert "`gcp-deploy.sh` and `pipeline-deploy.sh`" in text
 
 
+
 def test_workflow_doc_has_the_lite_path():
     text = WORKFLOW_DOC.read_text(encoding="utf-8")
     lite = text.split("- **Lite path (trial).**", 1)[1].split("\n- **", 1)[0]
     for required in (
+        "`trial/123-lite`, which is never merged into `main`",
         "`lite` label, added by the repository owner",
         "skips the coordinator",
-        "worker preset (Sonnet)",
+        "worker preset (Sonnet), in a worktree of `trial/123-lite`",
         "Superpowers",
+        "the plan names the files and the [protected areas]",
+        "by the repository owner's account",
         "replaces the `approved` label",
         "a fresh subagent that did not write the change",
-        "the review and the security check",
-        "one PR to `main`",
-        "never merges into `main` locally",
+        "the one exception to the rule that the coordinator starts the reviewer",
+        "one PR to `trial/123-lite`",
+        "the worker never merges",
+        "this document wins",
+        "never deletes a branch",
         "hard stops",
-        "never takes the lite path",
+        "never changes the agents' rules",
+        "auto-update off, after reading its hooks",
         "never in `.claude/settings.json`",
-        "sessions never install, enable or update plugins",
+        "Sessions never install, enable or update plugins",
     ):
         assert required in lite, f"the lite path does not mention {required!r}"
 
 
-def test_only_restricted_has_a_bypass_for_pull_requests():
+def test_rulesets_keep_an_empty_bypass_list():
     text = WORKFLOW_DOC.read_text(encoding="utf-8")
-    rulesets = section(text, "Rulesets")
-    for required in (
-        "The **Bypass list** is empty, except in `Restricted`",
-        "**Repository admin** role in **For pull requests only** mode",
-        "cannot push to `main` without a PR",
-    ):
-        assert required in rulesets, f"the Rulesets section does not mention {required!r}"
-    assert "empty for all three" not in rulesets
+    assert "the **Bypass list** is empty for all three" in section(text, "Rulesets")
 
 
 def test_claude_md_summarises_the_lite_path():
     text = CLAUDE_MD.read_text(encoding="utf-8")
     for required in (
-        "Lite path (trial)",
+        "Lite path (trial), only on the branch `trial/123-lite`",
+        "never merged into `main`",
         "`lite` label",
         "Superpowers",
-        "changes to the agents' rules never take it",
-        "pull requests only",
+        "a lite session never changes the agents' rules",
     ):
         assert required in text, f"CLAUDE.md does not mention {required!r}"
