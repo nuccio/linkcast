@@ -101,7 +101,12 @@ def test_deploy_script_has_no_real_identifier(monkeypatch):
     monkeypatch.setattr(
         runbook,
         "BUCKET_FORMS",
-        runbook.BUCKET_FORMS | {"${PROJECT_ID}_${REGION}_cloudbuild"},
+        runbook.BUCKET_FORMS
+        | {
+            "${PROJECT_ID}_${REGION}_cloudbuild",
+            "${PROJECT_NUMBER}-${REGION}-cloudbuild-logs",
+            "run-sources-${PROJECT_ID}-${REGION}",
+        },
     )
     assert runbook.identifier_problems(SCRIPT.read_text(encoding="utf-8")) == []
 
@@ -240,3 +245,52 @@ def test_list_concat_appends_a_value_not_a_list_literal():
     assert calls
     for arguments in calls:
         assert "[" not in arguments, arguments
+
+
+def test_usage_lists_the_parts_and_bad_parts_are_refused_before_any_gcloud_call():
+    code = script_code()
+    usage = re.search(r'^USAGE="(.*)"$', code, flags=re.MULTILINE)
+    assert usage
+    for part in ["workflow", "entry"] + [f"step:{step}" for step in STEPS]:
+        assert part in usage.group(1), part
+    parse = code.index("parse_parts()")
+    body = code[parse : code.index("\n}\n", parse)]
+    assert body.count('die "$USAGE"') >= 3
+    # The parts are checked in step_terminal, before the pull and before any gcloud call.
+    terminal = code[code.index("step_terminal() {") : code.index("step_confirm() {")]
+    assert 'parse_parts "$@"' in terminal
+    assert "gcloud" not in terminal.split('parse_parts "$@"')[0].replace("gcloud; do", "")
+    main = code[code.index("main() {") :]
+    assert main.index("step_terminal") < main.index("step_checkout")
+
+
+def test_cloud_build_is_enabled_only_when_something_is_built():
+    code = script_code()
+    start = code.index("if (( NEED_BUILD_API )); then")
+    assert code.index("gcloud services enable cloudbuild.googleapis.com") > start
+    assert "NEED_BUILD_API=1" in code
+    # The workflow and the entry function are deployed only when selected.
+    assert "if (( DEPLOY_WORKFLOW )); then" in code
+    assert "if (( DEPLOY_ENTRY )); then" in code
+
+
+def test_cleanup_deletes_the_logs_bucket_and_the_run_sources_bucket():
+    code = script_code()
+    cleanup = code[code.index("cleanup() {") : code.index("on_exit() {")]
+    number = code.index("gcloud projects describe")
+    assert "value(projectNumber)" in code[number : number + 200]
+    # The value is validated in a local variable before it reaches PROJECT_NUMBER.
+    assert code.index("number =~ ^[0-9]+$") < code.index("PROJECT_NUMBER=$number")
+    assert "PROJECT_NUMBER=$(" not in code
+    assert "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" in cleanup
+    assert "gs://run-sources-${PROJECT_ID}-${REGION}" in cleanup
+    assert "if (( DEPLOY_ENTRY )); then" in cleanup
+    guard = cleanup.index("if [[ $PROJECT_NUMBER =~ ^[0-9]+$ ]]; then")
+    assert guard < cleanup.index("gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs")
+    assert "PROJECT_NUMBER:?" not in code
+    confirm = code[code.index("step_confirm() {") : code.index("step_checkout() {")]
+    assert "logs bucket" in confirm and "run-sources bucket" in confirm
+    # A failed deletion is reported and never stops the cleanup.
+    for message in ("the Cloud Build logs bucket", "the run-sources bucket"):
+        assert f'say "cleanup: could not delete {message}"; CLEANUP_FAILED=1' in cleanup
+    assert "run-sources" in cleanup.split("progress ", 1)[1].split("\n", 1)[0]

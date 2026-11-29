@@ -93,7 +93,9 @@ On the Mac, in your own terminal, logged in with `gcloud`, from the checkout wit
 ./pipeline-deploy.sh dev
 ```
 
-The script takes the latest `main`, asks you to type `deploy`, builds the five step images with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then disables Cloud Build again. The deploy of the function from source creates an Artifact Registry repository `cloud-run-source-deploy` and a bucket of Google's for the uploaded source; they are managed by Google. If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
+To deploy only some parts, name them after the environment: `workflow`, `entry` or `step:<name>` (one of `extraction`, `translation`, `audio`, `mp3`, `feed`), for example `./pipeline-deploy.sh dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when a step image is built or the entry function is deployed (its deploy from source uses it). The rest of this section describes a run with no part, which deploys everything.
+
+The script takes the latest `main`, asks you to type `deploy`, builds the five step images with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then disables Cloud Build again and deletes the buckets that Google creates along the way: the Cloud Build source buckets and the regional logs bucket (named with the project number) after a run that built an image, and the bucket `run-sources-<project id>-<region>` of the function's uploaded source after a run that deployed the function. The deploy of the function from source also creates an Artifact Registry repository `cloud-run-source-deploy`, which the script leaves in place (the teardown removes it). If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
 
 ## Pipeline 6: Let the workflow call the steps
 
@@ -154,6 +156,7 @@ gcloud run services delete linkcast-entry-dev --region="$REGION" --quiet
 gcloud workflows delete linkcast-episode-dev --location="$REGION" --quiet
 bq rm -r -f --dataset "${PROJECT_ID}:linkcast"
 gcloud storage rm --recursive "gs://${PIPELINE_BUCKET:?}"
+gcloud artifacts repositories delete cloud-run-source-deploy --location="$REGION" --quiet
 gcloud iam service-accounts delete "linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
 gcloud iam service-accounts delete "linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
 gcloud iam service-accounts delete "linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" --quiet

@@ -2,7 +2,9 @@
 # Deploys one environment of the pipeline (dev or prod): builds the five step
 # images with Cloud Build, deploys the five step services, the workflow and the
 # entry function, runs the checks and cleans up. Run only by the maintainer, in a
-# terminal; see "Pipeline" in infra/pipeline.md. Usage: ./pipeline-deploy.sh dev|prod
+# terminal; see "Pipeline" in infra/pipeline.md.
+# Usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [step:<name>]...
+# With no part it deploys everything; with parts, only those.
 #
 # The script never logs in or out. It prints step names, statuses, exit codes,
 # API names, the image tag (the commit) and the revision names, and nothing else.
@@ -44,6 +46,14 @@ STEP_URL_AUDIO=""
 STEP_URL_MP3=""
 STEP_URL_FEED=""
 STEPS="extraction translation audio mp3 feed"
+USAGE="usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [step:extraction|step:translation|step:audio|step:mp3|step:feed]..."
+# What to deploy: everything unless parts are given (see parse_parts).
+SEL_STEPS=""
+DEPLOY_WORKFLOW=0
+DEPLOY_ENTRY=0
+# Cloud Build is needed to build the step images and by the deploy from source.
+NEED_BUILD_API=0
+PROJECT_NUMBER=""
 CHECK_FAILED=0
 
 say() { printf '%s\n' "$*"; }
@@ -52,7 +62,7 @@ die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
 # Progress lines: a counter, the local time and what is about to run; the
 # command output that goes to a log file never reaches the terminal.
 PROGRESS_N=0
-PROGRESS_TOTAL=16
+PROGRESS_TOTAL=16 # set again by parse_parts for the selected work
 PROGRESS_START=0
 progress() {
   PROGRESS_N=$((PROGRESS_N + 1))
@@ -66,7 +76,7 @@ cleanup() {
   STEP="cleanup"
   local after
   PROGRESS_N=$((PROGRESS_TOTAL - 1))
-  progress "Cleaning up: disabling the API, deleting the Cloud Build buckets, checking the APIs (usually under 1 minute)..."
+  progress "Cleaning up: disabling the API, deleting the Cloud Build buckets (sources, regional sources, logs) and the run-sources bucket, checking the APIs (usually under 1 minute)..."
   if (( BUILD_ENABLED_BY_RUN )); then
     if ! gcloud services disable cloudbuild.googleapis.com \
       --project "$PROJECT_ID" >/dev/null 2>&1; then
@@ -84,6 +94,20 @@ cleanup() {
   if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1; then
     gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1 \
       || { say "cleanup: could not delete the regional Cloud Build bucket"; CLEANUP_FAILED=1; }
+  fi
+  # The regional logs bucket is named with the project number; it exists after a build.
+  if [[ $PROJECT_NUMBER =~ ^[0-9]+$ ]]; then
+    if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" >/dev/null 2>&1; then
+      gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" >/dev/null 2>&1 \
+        || { say "cleanup: could not delete the Cloud Build logs bucket"; CLEANUP_FAILED=1; }
+    fi
+  fi
+  # The deploy of the entry function from source uploads its source here; the deployed function does not need it.
+  if (( DEPLOY_ENTRY )); then
+    if gcloud storage ls --project "$PROJECT_ID" "gs://run-sources-${PROJECT_ID}-${REGION}" >/dev/null 2>&1; then
+      gcloud storage rm --recursive --project "$PROJECT_ID" "gs://run-sources-${PROJECT_ID}-${REGION}" >/dev/null 2>&1 \
+        || { say "cleanup: could not delete the run-sources bucket"; CLEANUP_FAILED=1; }
+    fi
   fi
   if after=$(gcloud services list --enabled --project "$PROJECT_ID" \
     --format='value(config.name)' 2>/dev/null | sort); then
@@ -144,17 +168,72 @@ step_terminal() {
   for tool in git gcloud; do
     type -P "$tool" >/dev/null 2>&1 || die "missing tool: $tool"
   done
-  [[ ${1:-} == "dev" || ${1:-} == "prod" ]] || die "usage: ./pipeline-deploy.sh dev|prod"
+  [[ ${1:-} == "dev" || ${1:-} == "prod" ]] || die "$USAGE"
+  parse_parts "$@"
+}
+
+parse_parts() {
+  # Checks the parts before anything else runs; the first argument is the environment.
+  shift
+  local part name count=0
+  if (( $# == 0 )); then
+    DEPLOY_WORKFLOW=1
+    DEPLOY_ENTRY=1
+    SEL_STEPS=$STEPS
+  fi
+  for part in "$@"; do
+    case $part in
+      workflow) DEPLOY_WORKFLOW=1 ;;
+      entry) DEPLOY_ENTRY=1 ;;
+      step:*)
+        name=${part#step:}
+        [[ $name =~ ^[a-z0-9]+$ ]] || die "$USAGE"
+        case " $STEPS " in *" $name "*) ;; *) die "$USAGE" ;; esac
+        case " $SEL_STEPS " in *" $name "*) ;; *) SEL_STEPS="$SEL_STEPS $name" ;; esac
+        ;;
+      *) die "$USAGE" ;;
+    esac
+  done
+  for name in $SEL_STEPS; do
+    count=$((count + 1))
+  done
+  # Counter: the checks, the services (build and deploy each), the workflow, the
+  # entry function and, when Cloud Build is used, listing, enabling and cleanup.
+  PROGRESS_TOTAL=$((1 + 2 * count + DEPLOY_WORKFLOW + DEPLOY_ENTRY))
+  if (( count > 0 || DEPLOY_ENTRY )); then
+    NEED_BUILD_API=1
+    PROGRESS_TOTAL=$((PROGRESS_TOTAL + 3))
+  fi
+  if (( count > 0 )); then
+    PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1)) # reading the project number
+  fi
 }
 
 step_confirm() {
   # Asked in the copy that actually runs, after the pull and the re-exec; the
   # marker of the pull never skips it.
   STEP="confirm"
-  say "This run will: read setup.sh and config/$1.env as data, build the five step"
-  say "images of this commit with Cloud Build, deploy the five step services, the"
-  say "workflow and the entry function of the $1 environment, run the checks,"
-  say "then disable Cloud Build and delete its bucket. It never logs in or out of gcloud."
+  say "This run will: read setup.sh and config/$1.env as data, then deploy to the $1 environment:"
+  if [[ -n $SEL_STEPS ]]; then
+    say "  - the step services (images built from this commit with Cloud Build):$SEL_STEPS"
+  fi
+  if (( DEPLOY_WORKFLOW )); then
+      say "  - the workflow"
+  fi
+  if (( DEPLOY_ENTRY )); then
+      say "  - the entry function"
+  fi
+  say "It then runs the checks."
+  if (( NEED_BUILD_API )); then
+    say "It then disables Cloud Build and deletes its buckets."
+  fi
+  if [[ -n $SEL_STEPS ]]; then
+    say "It also deletes the Cloud Build logs bucket of the project."
+  fi
+  if (( DEPLOY_ENTRY )); then
+    say "It also deletes the run-sources bucket of the entry function."
+  fi
+  say "It never logs in or out of gcloud."
   local answer=""
   printf 'Type deploy to continue: '
   read -r answer </dev/tty || true
@@ -241,22 +320,33 @@ step_account() {
 
 step_build() {
   STEP="build"
-  progress "Listing the enabled APIs (a few seconds)..."
-  APIS_BEFORE=$(gcloud services list --enabled --project "$PROJECT_ID" \
-    --format='value(config.name)' 2>/dev/null | sort)
-  progress_done
-  if ! grep -qx 'cloudbuild.googleapis.com' <<<"$APIS_BEFORE"; then
-    BUILD_ENABLED_BY_RUN=1
+  if (( NEED_BUILD_API )); then
+    progress "Listing the enabled APIs (a few seconds)..."
+    APIS_BEFORE=$(gcloud services list --enabled --project "$PROJECT_ID" \
+      --format='value(config.name)' 2>/dev/null | sort)
+    progress_done
+    if ! grep -qx 'cloudbuild.googleapis.com' <<<"$APIS_BEFORE"; then
+      BUILD_ENABLED_BY_RUN=1
+    fi
+    CHANGING=1
+    progress "Enabling the Cloud Build API (usually under 1 minute)..."
+    gcloud services enable cloudbuild.googleapis.com --project "$PROJECT_ID" >/dev/null 2>&1 \
+      || die "could not enable the Cloud Build API"
+    progress_done
   fi
-  CHANGING=1
-  progress "Enabling the Cloud Build API (usually under 1 minute)..."
-  gcloud services enable cloudbuild.googleapis.com --project "$PROJECT_ID" >/dev/null 2>&1 \
-    || die "could not enable the Cloud Build API"
-  progress_done
+  if [[ -n $SEL_STEPS ]]; then
+    progress "Reading the project number (a few seconds)..."
+    local number
+    number=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)' 2>/dev/null) \
+      || die "could not read the project number"
+    [[ $number =~ ^[0-9]+$ ]] || die "the project number has an invalid form"
+    PROJECT_NUMBER=$number
+    progress_done
+  fi
   COMMIT=$(git rev-parse --short=12 HEAD)
   ( umask 022; git archive HEAD | tar -x -C "$SRC" )
   local step attempts
-  for step in $STEPS; do
+  for step in $SEL_STEPS; do
     attempts=0
     progress "Building image linkcast-step-${step}:${COMMIT} (usually 1-2 minutes)..."
     say "log: $LOGDIR/build-${step}.log"
@@ -278,10 +368,25 @@ step_build() {
   done
 }
 
+fill_missing_urls() {
+  # The workflow needs the address of every step service: read those this run did not deploy.
+  local step upper var url
+  for step in $STEPS; do
+    upper=$(printf '%s' "$step" | tr 'a-z' 'A-Z')
+    var="STEP_URL_${upper}"
+    if [[ -z ${!var} ]]; then
+      url=$(gcloud run services describe "linkcast-step-${step}-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
+        --format='value(status.url)' 2>/dev/null) || die "could not read the address of the $step service"
+      [[ -n $url ]] || die "the address of the $step service is empty"
+      printf -v "$var" '%s' "$url"
+    fi
+  done
+}
+
 step_deploy() {
   STEP="deploy"
   local step url max concurrency
-  for step in $STEPS; do
+  for step in $SEL_STEPS; do
     progress "Deploying the service linkcast-step-${step}-${ENVIRONMENT} and reading it back (usually 1-2 minutes)..."
     say "log: $LOGDIR/deploy-${step}.log"
     gcloud run deploy "linkcast-step-${step}-${ENVIRONMENT}" \
@@ -314,35 +419,40 @@ step_deploy() {
     progress_done
   done
 
-  progress "Deploying the workflow linkcast-episode-${ENVIRONMENT} (usually under 1 minute)..."
-  say "log: $LOGDIR/deploy-workflow.log"
-  gcloud workflows deploy "linkcast-episode-${ENVIRONMENT}" \
-    --source="$SRC/src/linkcast/pipeline/workflow.yaml" \
-    --location="$REGION" --project "$PROJECT_ID" \
-    --service-account="linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" \
-    --set-env-vars="ENVIRONMENT=${ENVIRONMENT},PIPELINE_BUCKET=${PIPELINE_BUCKET},STEP_MAX_RETRIES=${STEP_MAX_RETRIES},STEP_TIMEOUT_SECONDS=${STEP_TIMEOUT_SECONDS},STEP_RETRY_WAIT_SECONDS=${STEP_RETRY_WAIT_SECONDS},STEP_URL_EXTRACTION=${STEP_URL_EXTRACTION},STEP_URL_TRANSLATION=${STEP_URL_TRANSLATION},STEP_URL_AUDIO=${STEP_URL_AUDIO},STEP_URL_MP3=${STEP_URL_MP3},STEP_URL_FEED=${STEP_URL_FEED}" \
-    </dev/null >"$LOGDIR/deploy-workflow.log" 2>&1 || die "the deploy of the workflow failed"
-  progress_done
+  if (( DEPLOY_WORKFLOW )); then
+    progress "Deploying the workflow linkcast-episode-${ENVIRONMENT} (usually under 1 minute)..."
+    fill_missing_urls
+    say "log: $LOGDIR/deploy-workflow.log"
+    gcloud workflows deploy "linkcast-episode-${ENVIRONMENT}" \
+      --source="$SRC/src/linkcast/pipeline/workflow.yaml" \
+      --location="$REGION" --project "$PROJECT_ID" \
+      --service-account="linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --set-env-vars="ENVIRONMENT=${ENVIRONMENT},PIPELINE_BUCKET=${PIPELINE_BUCKET},STEP_MAX_RETRIES=${STEP_MAX_RETRIES},STEP_TIMEOUT_SECONDS=${STEP_TIMEOUT_SECONDS},STEP_RETRY_WAIT_SECONDS=${STEP_RETRY_WAIT_SECONDS},STEP_URL_EXTRACTION=${STEP_URL_EXTRACTION},STEP_URL_TRANSLATION=${STEP_URL_TRANSLATION},STEP_URL_AUDIO=${STEP_URL_AUDIO},STEP_URL_MP3=${STEP_URL_MP3},STEP_URL_FEED=${STEP_URL_FEED}" \
+      </dev/null >"$LOGDIR/deploy-workflow.log" 2>&1 || die "the deploy of the workflow failed"
+    progress_done
+  fi
 
-  progress "Deploying the entry function linkcast-entry-${ENVIRONMENT} from source (usually 2-4 minutes)..."
-  say "log: $LOGDIR/deploy-entry.log"
-  # The entry is a Cloud Run function deployed from source: no image of ours.
-  gcloud run deploy "linkcast-entry-${ENVIRONMENT}" \
-    --source "$SRC/src/linkcast/pipeline/entry" --function entry --base-image python313 \
-    --region="$REGION" --project "$PROJECT_ID" \
-    --service-account="linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" \
-    --no-allow-unauthenticated \
-    --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT}" \
-    --min-instances=0 --max-instances=1 \
-    </dev/null >"$LOGDIR/deploy-entry.log" 2>&1 || die "the deploy of the entry function failed"
-  progress_done
+  if (( DEPLOY_ENTRY )); then
+    progress "Deploying the entry function linkcast-entry-${ENVIRONMENT} from source (usually 2-4 minutes)..."
+    say "log: $LOGDIR/deploy-entry.log"
+    # The entry is a Cloud Run function deployed from source: no image of ours.
+    gcloud run deploy "linkcast-entry-${ENVIRONMENT}" \
+      --source "$SRC/src/linkcast/pipeline/entry" --function entry --base-image python313 \
+      --region="$REGION" --project "$PROJECT_ID" \
+      --service-account="linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --no-allow-unauthenticated \
+      --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT}" \
+      --min-instances=0 --max-instances=1 \
+      </dev/null >"$LOGDIR/deploy-entry.log" 2>&1 || die "the deploy of the entry function failed"
+    progress_done
+  fi
 }
 
 step_checks() {
   STEP="checks"
   local step state
   progress "Running the checks (a few seconds)..."
-  for step in $STEPS; do
+  for step in $SEL_STEPS; do
     gcloud run services describe "linkcast-step-${step}-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
       --format='value(status.url)' >/dev/null 2>&1 || { say "check FAILED: the $step service is missing"; CHECK_FAILED=1; }
   done
@@ -350,7 +460,7 @@ step_checks() {
     --format='value(state)' 2>/dev/null) || state="unknown"
   if [[ $state == "ACTIVE" ]]; then
     say "check ok: the workflow is active"
-  else
+  elif (( DEPLOY_WORKFLOW )) || [[ $state != "unknown" ]]; then
     say "check FAILED: the workflow is $state"
     CHECK_FAILED=1
   fi
