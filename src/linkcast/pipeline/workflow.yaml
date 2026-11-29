@@ -102,6 +102,7 @@ run_step:
           - wait: '${int(sys.get_env("STEP_RETRY_WAIT_SECONDS"))}'
           - attempt: 0
           - response: {body: {}}
+          - empty_map: {}
     - next_attempt:
         assign:
           - attempt: '${attempt + 1}'
@@ -193,7 +194,7 @@ run_step:
     - metadata:
         # A step may answer with a few short fields about the episode.
         call: save_metadata
-        args: {project: '${project}', link_id: '${link_id}', metadata: '${default(map.get(response.body, "metadata"), {})}'}
+        args: {project: '${project}', link_id: '${link_id}', metadata: '${default(map.get(response.body, "metadata"), empty_map)}'}
     - done:
         call: track
         args: {project: '${project}', environment: '${environment}', execution: '${execution}', link_id: '${link_id}', step: '${step}', event: done, attempt: '${attempt}', input: '${input}', output: '${output}'}
