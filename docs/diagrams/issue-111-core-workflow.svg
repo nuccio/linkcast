@@ -1,0 +1,136 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="820" viewBox="0 0 1180 820" font-family="Roboto, Arial, Helvetica, sans-serif">
+<title>Architecture of issue #111: core workflow of LinkCast (walking skeleton)</title>
+<desc>Google Cloud product icons from https://cloud.google.com/icons, used unmodified.</desc>
+<defs>
+<symbol id="i-run" viewBox="0 0 512 512"><g> <rect style="fill: none;" width="512" height="512"/> </g> <g> <path style="fill: #fbbc04;" d="M144.4,272c-6.4,0-12.4-3.8-14.9-10.1L55.4,75.9c-3.3-8.2.7-17.5,8.9-20.8,8.2-3.3,17.5.7,20.8,8.9l74.2,186c3.3,8.2-.7,17.5-8.9,20.8-1.9.8-3.9,1.1-5.9,1.1h-.1Z"/> <g> <path style="fill: #ea4335;" d="M256,272c-6.4,0-12.4-3.8-14.9-10.1l-74.1-186c-2.6-6.6-.6-14.1,5-18.5s13.4-4.5,19.2-.4l260.1,186c7.2,5.1,8.9,15.1,3.7,22.3s-15.1,8.9-22.3,3.7L216.9,114.7l54,135.3c3.3,8.2-.7,17.5-8.9,20.8-1.9.8-4,1.1-5.9,1.1h-.1Z"/> </g> <path style="fill: #34a853;" d="M127.2,256l-72,180c-3.3,8.2.7,17.5,8.9,20.8,3.1,1.2,4,1.1,5.9,1.1,6.3,0,12.4-3.8,14.9-10.1l74.4-186c.8-2,1.1-4,1.1-5.9h-33.2Z"/> <path style="fill: #4285f4;" d="M414.5,256l-197.7,141.2,54.1-135.3c.8-2,1.1-4,1.1-5.9h-33.2l-72,180c-2.6,6.6-.6,14.1,5,18.5,2.9,2.3,6.4,3.4,9.9,3.4s6.5-1,9.3-3l260.4-186c4.4-3.1,6.7-8,6.7-13h-43.6Z"/> </g></symbol>
+<symbol id="i-gcs" viewBox="0 0 512 512"><g> <rect style="fill: none;" width="512" height="512"/> </g> <g> <path style="fill: #34a853;" d="M442,277.9H70c-8.8,0-16,7.2-16,16v148.1c0,8.8,7.2,16,16,16h107.2c1.5.5,3.1.7,4.8.7s3.3-.3,4.8-.7h255.2c8.8,0,16-7.2,16-16v-148.1c0-8.8-7.2-16-16-16ZM86,309.9h80v116.1h-80v-116.1ZM426,425.9h-228v-116.1h228v116.1Z"/> <path style="fill: #fbbc04;" d="M442,54H70c-8.8,0-16,7.2-16,16v148.8c0,8.8,7.2,16,16,16h372c8.8,0,16-7.2,16-16V70c0-8.8-7.2-16-16-16ZM86,86h80v116.8h-80v-116.8ZM426,202.8h-228v-116.8h228v116.8Z"/> <path style="fill: #ea4335;" d="M442,234.8h-16V86H54v-16c0-8.8,7.2-16,16-16h372c8.8,0,16,7.2,16,16v148.8c0,8.8-7.2,16-16,16Z"/> <path style="fill: #4285f4;" d="M442,457.9h-16v-148.1H54v-16c0-8.8,7.2-16,16-16h372c8.8,0,16,7.2,16,16v148.1c0,8.8-7.2,16-16,16Z"/> <circle style="fill: #ea4335;" cx="349" cy="144.4" r="37"/> <circle style="fill: #4285f4;" cx="349" cy="367.9" r="37"/> </g></symbol>
+<symbol id="i-bq" viewBox="0 0 512 512"><g> <rect style="fill: none;" width="512" height="512"/> </g> <g> <path style="fill: #34a853;" d="M311.9,418.9c-8.8,0-16-7.2-16-16v-145.8c0-8.8,7.2-16,16-16s16,7.2,16,16v145.8c0,8.8-7.2,16-16,16h0Z"/> <path style="fill: #34a853;" d="M147.6,418.9c-8.8,0-16-7.2-16-16v-200.5c0-8.8,7.2-16,16-16s16,7.2,16,16v200.5c0,8.8-7.2,16-16,16Z"/> <path style="fill: #34a853;" d="M229.8,437.4c-8.8,0-16-7.2-16-16V147.6c0-8.8,7.2-16,16-16s16,7.2,16,16v273.7c0,8.8-7.2,16-16,16h0Z"/> <path style="fill: #fbbc04;" d="M229.8,437.4c-114.5,0-207.6-93.1-207.6-207.6h32c0,96.8,78.8,175.6,175.6,175.6s175.6-78.8,175.6-175.6h32c0,114.5-93.1,207.6-207.6,207.6h0Z"/> <path style="fill: #ea4335;" d="M437.4,229.8h-32c0-96.8-78.8-175.6-175.6-175.6S54.1,132.9,54.1,229.8H22.1c0-114.5,93.2-207.7,207.7-207.7s207.6,93.1,207.6,207.6h0Z"/> <path style="fill: #4285f4;" d="M487.4,464.8l-100-100c32.3-37.6,49.9-85,49.9-135.1s-21.6-107.6-60.8-146.8l-22.6,22.6c33.2,33.2,51.4,77.3,51.4,124.2s-18.3,90.9-51.5,124.1h0c-5,5-7.5,7-11.8,10.8l122.8,122.8c3.1,3.1,7.2,4.7,11.3,4.7h0c4.1,0,8.2-1.6,11.3-4.7,6.2-6.2,6.2-16.4,0-22.6h0Z"/> </g></symbol>
+<symbol id="i-wf" viewBox="0 0 24 24"><path fill="#4285f4" d="M19.5,20.06h-.7v-1.5h.7a.76.76,0,0,0,.75-.75V13.5a.76.76,0,0,0-.75-.75H15.89v-1.5H19.5a2.25,2.25,0,0,1,2.25,2.25v4.31A2.25,2.25,0,0,1,19.5,20.06Z"/><path fill="#4285f4" d="M11.55,20.06H6.65v-1.5h4.9Z"/><path fill="#669df6" fill-rule="evenodd" d="M8.12,12.75H4.5A2.25,2.25,0,0,1,2.25,10.5V6.19A2.25,2.25,0,0,1,4.5,3.94h1v1.5h-1a.75.75,0,0,0-.75.75V10.5a.76.76,0,0,0,.75.75H8.12Z"/><path fill="#4285f4" d="M17.3,5.44H11.82V3.94H17.3Z"/><path fill="#aecbfa" d="M8.63,3.94V2.44h-3A1.13,1.13,0,0,0,4.5,3.56V5.81A1.13,1.13,0,0,0,5.63,6.94h3V5.44H6V3.94Z"/><path fill="#669df6" fill-rule="evenodd" d="M12.75,3.56V5.81a1.13,1.13,0,0,1-1.12,1.13h-3V5.44h2.62V3.94H8.63V2.44h3A1.12,1.12,0,0,1,12.75,3.56Z"/><path fill="#aecbfa" d="M19.31,7.13a2.44,2.44,0,1,1,2.44-2.44A2.45,2.45,0,0,1,19.31,7.13Zm0-3.38a.94.94,0,1,0,.94.94A.94.94,0,0,0,19.31,3.75Z"/><path fill="#9aa0a6" d="M4.69,21.75a2.44,2.44,0,1,1,2.43-2.44A2.44,2.44,0,0,1,4.69,21.75Zm0-3.38a.94.94,0,1,0,.93.94A.94.94,0,0,0,4.69,18.37Z"/><path fill="#aecbfa" d="M4.69,21.75a2.44,2.44,0,1,1,2.43-2.44A2.44,2.44,0,0,1,4.69,21.75Zm0-3.38a.94.94,0,1,0,.93.94A.94.94,0,0,0,4.69,18.37Z"/><path fill="#aecbfa" d="M15.36,18.57v-1.5h-3a1.13,1.13,0,0,0-1.12,1.13v2.25a1.12,1.12,0,0,0,1.12,1.12h3v-1.5H12.74v-1.5Z"/><path fill="#669df6" fill-rule="evenodd" d="M19.49,18.2v2.25a1.13,1.13,0,0,1-1.13,1.12h-3v-1.5H18v-1.5H15.36v-1.5h3A1.14,1.14,0,0,1,19.49,18.2Z"/><path fill="#aecbfa" d="M12,11.25V9.75H9a1.13,1.13,0,0,0-1.13,1.12v2.25A1.13,1.13,0,0,0,9,14.25h3v-1.5H9.37v-1.5Z"/><path fill="#669df6" fill-rule="evenodd" d="M16.12,10.87v2.25A1.13,1.13,0,0,1,15,14.25H12v-1.5h2.62v-1.5H12V9.75h3A1.12,1.12,0,0,1,16.12,10.87Z"/></symbol>
+<symbol id="i-fs" viewBox="0 0 24 24"><g><g><g ><path style="fill:#669df6;" d="M21,13,12,9v4l9,4Zm0-7L12,2V6l9,4Z"/><polygon style="fill:#aecbfa;" points="3 6 12 2 12 6 3 10 3 6"/><polygon style="fill:#aecbfa;" points="3 13 12 9 12 13 3 17 3 13"/><polygon style="fill:#4285f4;" points="12 18 15.37 16.5 19.88 18.5 12 22 12 18"/></g></g></g></symbol>
+<symbol id="i-tts" viewBox="0 0 24 24"><g><rect style="fill:#669df6;" x="2.01" y="6.99" width="6.64" height="1.67"/><polygon style="fill:#669df6;" points="11.17 15.32 2 15.32 2 16.99 2 16.99 11.17 16.99 11.17 15.32"/><polygon style="fill:#669df6;" points="4.51 11.16 2 11.16 2 12.82 6.18 12.82 12 12.82 10.33 11.16 4.51 11.16"/><path style="fill:#4285f4;" d="M12,9.07a.42.42,0,0,1,.42-.36.41.41,0,0,1,.41.36v9.18a2.09,2.09,0,0,0,2.61,2A2.16,2.16,0,0,0,17,18.14V5.75a.4.4,0,0,1,.19-.4.41.41,0,0,1,.45,0,.4.4,0,0,1,.19.4v9.16a2.07,2.07,0,0,0,.81,1.64,2,2,0,0,0,1.8.37A2.16,2.16,0,0,0,22,14.8V12H20.33v2.92a.4.4,0,0,1-.19.4.41.41,0,0,1-.45,0,.4.4,0,0,1-.19-.4V5.75a2.09,2.09,0,0,0-2.61-2,2.16,2.16,0,0,0-1.56,2.13V18.25a.4.4,0,0,1-.19.4.41.41,0,0,1-.45,0,.4.4,0,0,1-.19-.4V9.08a2.07,2.07,0,0,0-4.11-.36,2.4,2.4,0,0,0-.05.46v2L12,12.82V9.07Z"/></g></symbol>
+<symbol id="i-tr" viewBox="0 0 24 24"><g><g ><path style="fill:#4285f4;" d="M17.91,10.2H16.09L12,21h1.82l1-2.7h4.32l1,2.7H22Zm-2.39,6.3L17,12.6l1.48,3.9Z"/><path style="fill:#669df6;fill-rule:evenodd;" d="M12.79,14.77l-2.31-2.26,0,0A15.62,15.62,0,0,0,13.88,6.6h2.67V4.8H10.18V3H8.36V4.8H2V6.59H12.15a14.06,14.06,0,0,1-2.88,4.82,14.55,14.55,0,0,1-2.1-3H5.35a16,16,0,0,0,2.71,4.1L3.44,17,4.73,18.3l4.54-4.5,2.83,2.8Z"/></g></g></symbol>
+<marker id="ab" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a73e8"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#80868b"/></marker>
+</defs>
+<rect width="1180" height="820" fill="#fff"/>
+<rect x="20" y="70" width="150" height="110" rx="8" fill="#f8f9fa" stroke="#dadce0"/>
+<text x="95" y="100" font-size="13" font-weight="bold" fill="#202124" text-anchor="middle">Caller</text>
+<text x="95" y="120" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">skeleton: the maintainer</text>
+<text x="95" y="136" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">from Cloud Shell</text>
+<text x="95" y="156" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">later: the digest,</text>
+<text x="95" y="170" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">through the API of #3</text>
+<rect x="20" y="420" width="150" height="70" rx="8" fill="#f8f9fa" stroke="#dadce0"/>
+<text x="95" y="450" font-size="13" font-weight="bold" fill="#202124" text-anchor="middle">Podcast app</text>
+<text x="95" y="470" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">reads the feed</text>
+<rect x="200" y="20" width="960" height="560" rx="8" fill="#f1f3f4" stroke="#dadce0"/>
+<text x="216" y="44" font-size="14" font-weight="bold" fill="#202124" text-anchor="start">GCP project 'LinkCast' (europe-west1), one environment shown: dev</text>
+<rect x="240" y="70" width="300" height="120" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2"/>
+<use href="#i-run" x="252" y="82" width="36" height="36"/>
+<text x="298" y="98" font-size="13" font-weight="bold" fill="#202124" text-anchor="start">Cloud Run: linkcast-pipeline (new)</text>
+<text x="298" y="116" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">private: invoked only with IAM</text>
+<text x="298" y="132" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">POST /links: new link id, request file,</text>
+<text x="298" y="148" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">  starts the workflow</text>
+<text x="298" y="164" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">POST /steps/&lt;step&gt;: one route per step</text>
+<text x="298" y="180" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">identity: linkcast-pipeline</text>
+<rect x="640" y="70" width="300" height="120" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2"/>
+<use href="#i-wf" x="652" y="82" width="36" height="36"/>
+<text x="698" y="98" font-size="13" font-weight="bold" fill="#202124" text-anchor="start">Workflows: linkcast-episode (new)</text>
+<text x="698" y="116" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">order of the steps, retries,</text>
+<text x="698" y="132" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">transient and permanent errors,</text>
+<text x="698" y="148" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">step parameters (env variables)</text>
+<text x="698" y="164" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">identity: linkcast-workflow</text>
+<rect x="240" y="290" width="300" height="175" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2"/>
+<use href="#i-gcs" x="252" y="302" width="36" height="36"/>
+<text x="298" y="318" font-size="13" font-weight="bold" fill="#202124" text-anchor="start">Cloud Storage: pipeline bucket (new)</text>
+<text x="298" y="336" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">private, written only by the pipeline</text>
+<text x="298" y="352" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">dev/request/&lt;id&gt;.txt</text>
+<text x="298" y="368" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">dev/extraction/&lt;id&gt;.txt</text>
+<text x="298" y="384" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">dev/translation/&lt;id&gt;.txt</text>
+<text x="298" y="400" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">dev/audio/&lt;id&gt;.txt</text>
+<text x="298" y="416" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">dev/mp3/&lt;id&gt;.txt</text>
+<text x="298" y="432" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">dev/feed/&lt;id&gt;.txt</text>
+<rect x="640" y="250" width="230" height="90" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2"/>
+<use href="#i-fs" x="652" y="262" width="36" height="36"/>
+<text x="698" y="278" font-size="13" font-weight="bold" fill="#202124" text-anchor="start">Firestore: links</text>
+<text x="698" y="296" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">one document per link id:</text>
+<text x="698" y="312" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">status, stage, outputs, error</text>
+<rect x="640" y="365" width="230" height="100" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2"/>
+<use href="#i-bq" x="652" y="377" width="36" height="36"/>
+<text x="698" y="393" font-size="13" font-weight="bold" fill="#202124" text-anchor="start">BigQuery: step_runs (new)</text>
+<text x="698" y="411" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">one row per event:</text>
+<text x="698" y="427" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">started, done, failed,</text>
+<text x="698" y="443" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">with input and output file</text>
+<rect x="240" y="490" width="300" height="75" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2"/>
+<use href="#i-run" x="252" y="502" width="36" height="36"/>
+<text x="298" y="518" font-size="13" font-weight="bold" fill="#202124" text-anchor="start">Cloud Run: linkcast (existing)</text>
+<text x="298" y="536" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">feed service, read-only, unchanged</text>
+<text x="298" y="552" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">by the skeleton</text>
+<rect x="910" y="250" width="230" height="90" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2" stroke-dasharray="6 4"/>
+<use href="#i-tr" x="922" y="262" width="36" height="36"/>
+<text x="968" y="278" font-size="13" font-weight="bold" fill="#202124" text-anchor="start">Cloud Translation</text>
+<text x="968" y="296" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">used by the translation step</text>
+<text x="968" y="312" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">from #8 (not in the skeleton)</text>
+<rect x="910" y="365" width="230" height="100" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.2" stroke-dasharray="6 4"/>
+<use href="#i-tts" x="922" y="377" width="36" height="36"/>
+<text x="968" y="393" font-size="13" font-weight="bold" fill="#202124" text-anchor="start">Text-to-Speech</text>
+<text x="968" y="411" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">Long Audio Synthesis, used by</text>
+<text x="968" y="427" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">the audio step from #12,</text>
+<text x="968" y="443" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">writes the WAV to the bucket</text>
+<polyline points="170,125 236,125" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<text x="203" y="112" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">1 POST /links</text>
+<polyline points="540,105 636,105" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<text x="588" y="92" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">2 start execution</text>
+<text x="588" y="106" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">(link id)</text>
+<polyline points="640,160 544,160" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<text x="592" y="150" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">3 POST /steps/&lt;step&gt;</text>
+<text x="592" y="164" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">for each step</text>
+<polyline points="390,190 390,286" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<text x="440" y="236" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">4 read previous file,</text>
+<text x="440" y="250" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">write own folder</text>
+<polyline points="540,230 600,230 600,295 636,295" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<text x="590" y="218" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">5 status, stage</text>
+<polyline points="540,250 590,250 590,415 636,415" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<text x="560" y="385" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">6 tracking rows</text>
+<polyline points="170,455 200,455 200,528 236,528" fill="none" stroke="#80868b" stroke-width="1.6" marker-end="url(#ag)"/>
+<text x="185" y="510" font-size="11" font-weight="normal" fill="#80868b" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">HTTPS, token</text>
+<polyline points="390,490 390,469" fill="none" stroke="#80868b" stroke-width="1.6" stroke-dasharray="6 4" marker-end="url(#ag)"/>
+<text x="470" y="482" font-size="11" font-weight="normal" fill="#80868b" text-anchor="middle" stroke="#fff" stroke-width="4" stroke-linejoin="round" paint-order="stroke">from #13: reads &lt;env&gt;/feed/</text>
+<rect x="20" y="600" width="1140" height="200" rx="8" fill="#fff" stroke="#dadce0"/>
+<text x="36" y="626" font-size="14" font-weight="bold" fill="#202124" text-anchor="start">Walking skeleton: every step is a mock that reads the previous file, adds one line and writes its own file</text>
+<rect x="40" y="650" width="160" height="110" rx="6" fill="#e8f0fe" stroke="#aecbfa"/>
+<text x="120.0" y="676" font-size="13" font-weight="bold" fill="#202124" text-anchor="middle">request</text>
+<text x="120.0" y="694" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">POST /links</text>
+<text x="120.0" y="716" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">dev/request/&lt;id&gt;.txt</text>
+<text x="120.0" y="742" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle">entry (#3, #4, #14)</text>
+<rect x="228" y="650" width="160" height="110" rx="6" fill="#e8f0fe" stroke="#aecbfa"/>
+<text x="308.0" y="676" font-size="13" font-weight="bold" fill="#202124" text-anchor="middle">extraction</text>
+<text x="308.0" y="694" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">step 1</text>
+<text x="308.0" y="716" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">dev/extraction/&lt;id&gt;.txt</text>
+<text x="308.0" y="742" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle">real in #6, errors #7</text>
+<polyline points="200,705 226,705" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<rect x="416" y="650" width="160" height="110" rx="6" fill="#e8f0fe" stroke="#aecbfa"/>
+<text x="496.0" y="676" font-size="13" font-weight="bold" fill="#202124" text-anchor="middle">translation</text>
+<text x="496.0" y="694" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">step 2</text>
+<text x="496.0" y="716" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">dev/translation/&lt;id&gt;.txt</text>
+<text x="496.0" y="742" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle">real in #8 with #9</text>
+<polyline points="388,705 414,705" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<rect x="604" y="650" width="160" height="110" rx="6" fill="#e8f0fe" stroke="#aecbfa"/>
+<text x="684.0" y="676" font-size="13" font-weight="bold" fill="#202124" text-anchor="middle">audio</text>
+<text x="684.0" y="694" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">step 3, WAV</text>
+<text x="684.0" y="716" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">dev/audio/&lt;id&gt;.txt</text>
+<text x="684.0" y="742" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle">real in #12</text>
+<polyline points="576,705 602,705" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<rect x="792" y="650" width="160" height="110" rx="6" fill="#e8f0fe" stroke="#aecbfa"/>
+<text x="872.0" y="676" font-size="13" font-weight="bold" fill="#202124" text-anchor="middle">mp3</text>
+<text x="872.0" y="694" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">step 4</text>
+<text x="872.0" y="716" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">dev/mp3/&lt;id&gt;.txt</text>
+<text x="872.0" y="742" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle">real in #12</text>
+<polyline points="764,705 790,705" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<rect x="980" y="650" width="160" height="110" rx="6" fill="#e8f0fe" stroke="#aecbfa"/>
+<text x="1060.0" y="676" font-size="13" font-weight="bold" fill="#202124" text-anchor="middle">feed</text>
+<text x="1060.0" y="694" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">step 5</text>
+<text x="1060.0" y="716" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="middle">dev/feed/&lt;id&gt;.txt</text>
+<text x="1060.0" y="742" font-size="11" font-weight="normal" fill="#1a73e8" text-anchor="middle">real in #13</text>
+<polyline points="952,705 978,705" fill="none" stroke="#1a73e8" stroke-width="1.6" marker-end="url(#ab)"/>
+<text x="36" y="788" font-size="10" font-weight="normal" fill="#5f6368" text-anchor="start">Icons: official Google Cloud product icons, https://cloud.google.com/icons (core icons for Cloud Run, Cloud Storage and BigQuery; legacy icons for the others).</text>
+</svg>
