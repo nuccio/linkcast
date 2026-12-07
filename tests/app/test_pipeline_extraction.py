@@ -27,6 +27,18 @@ def test_static_article_gives_title_and_text():
     assert "Copyright of the example site" not in text
 
 
+def test_windows_1252_page_keeps_its_characters():
+    words = " ".join(f"word{i}" for i in range(200))
+    html = (
+        '<html><head><meta charset="windows-1252"><title>Caf\u00e9 notes</title></head>'
+        f"<body><article><p>The caf\u00e9 owner\u2019s story {words}</p></article></body></html>"
+    )
+    http = FakeHttp({URL: (200, html.encode("cp1252"), "text/html; charset=windows-1252")})
+    title, text = extraction.extract(http, URL)
+    assert "caf\u00e9 owner\u2019s story" in text
+    assert "\ufffd" not in title + text
+
+
 def test_robots_disallow_is_refused():
     http = FakeHttp(
         {URL: page("article.html"), ROBOTS: (200, b"User-agent: *\nDisallow: /\n", "text/plain")}

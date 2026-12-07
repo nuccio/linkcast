@@ -79,6 +79,15 @@ def is_paywalled(html: str) -> bool:
     return False
 
 
+def _decode(body: bytes, content_type: str) -> str:
+    """Decode the page for the paywall check with the charset of the header."""
+    match = re.search(r"charset=([\w.-]+)", content_type, re.IGNORECASE)
+    try:
+        return body.decode(match.group(1) if match else "utf-8", errors="replace")
+    except LookupError:
+        return body.decode("utf-8", errors="replace")
+
+
 def extract(http, url: str) -> tuple[str, str]:
     """Return the title and the text of the article at the URL."""
     if not robots_allows(http, url):
@@ -90,11 +99,11 @@ def extract(http, url: str) -> tuple[str, str]:
         raise StepError(422, f"download failed: {status}")
     if "html" not in content_type.lower():
         raise StepError(422, "no article text")
-    html = body.decode("utf-8", errors="replace")
-    if is_paywalled(html):
+    if is_paywalled(_decode(body, content_type)):
         raise StepError(422, "paywalled")
+    # Trafilatura gets the raw bytes and detects the encoding itself.
     result = trafilatura.extract(
-        html,
+        body,
         url=url,
         output_format="json",
         with_metadata=True,
