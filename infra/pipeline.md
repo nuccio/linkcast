@@ -257,7 +257,7 @@ Expected: `202` and the execution id. Within a few minutes:
   gcloud storage ls "gs://$BUCKET_NAME/test/"
   ```
 
-- [ ] A page with less than 150 words, a login or paywall page, or a page whose `robots.txt` disallows it, ends the run as `failed extraction: too short: <n> words`, with a permanent error and no retry. A page over 60,000 characters fails with `too long: <n> characters`.
+- [ ] Pages the extraction refuses end the run as `failed extraction: <reason>`, a permanent error (`422`) with no retry: `too short: <n> words` under 150 words (a short login page too), `too long: <n> characters` over 60,000, `paywalled` for a paywall page, `robots.txt disallows` when the site's `robots.txt` forbids the fetch, `no article text` for a page that is not HTML or has no text to extract, `page too large` for a download over the size limit and `download failed: <status>` for a client error. A `5xx` or timeout of the download is transient (`503`) and is retried.
 
 ## Sending links from the digest
 
