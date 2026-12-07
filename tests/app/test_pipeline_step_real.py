@@ -81,3 +81,9 @@ def test_step_without_real_function_still_answers_501():
     bucket = FakeBucket({REQUEST: "https://e.com/a b"})
     response = call(create_app("translation", bucket).test_client())
     assert response.status_code == 501
+
+
+def test_connect_timeout_of_a_download_is_transient():
+    import httpx
+
+    assert api_error(httpx.ConnectTimeout("x"), "download").status == 503

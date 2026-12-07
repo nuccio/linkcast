@@ -1,0 +1,164 @@
+"""The extraction step: robots.txt, download, paywall, Trafilatura, limits."""
+
+from pathlib import Path
+
+import pytest
+
+from linkcast.pipeline import extraction
+from linkcast.pipeline.step import StepError
+from pipeline_fakes import LINK_ID, FakeBucket, FakeHttp
+
+URL = "https://example.com/story"
+ROBOTS = "https://example.com/robots.txt"
+FIXTURES = Path(__file__).parent / "fixtures"
+HTML = "text/html; charset=utf-8"
+
+
+def page(name):
+    return (200, (FIXTURES / name).read_bytes(), HTML)
+
+
+def test_static_article_gives_title_and_text():
+    http = FakeHttp({URL: page("article.html")})
+    title, text = extraction.extract(http, URL)
+    assert title == "The Warehouse That Taught a Village"
+    assert "Harrowgate" in text
+    assert len(text.split()) >= extraction.MIN_WORDS
+    assert "Copyright of the example site" not in text
+
+
+def test_robots_disallow_is_refused():
+    http = FakeHttp(
+        {URL: page("article.html"), ROBOTS: (200, b"User-agent: *\nDisallow: /\n", "text/plain")}
+    )
+    with pytest.raises(StepError) as error:
+        extraction.extract(http, URL)
+    assert (error.value.status, error.value.reason) == (422, "robots.txt disallows")
+    assert URL not in http.requests
+
+
+def test_robots_missing_is_allowed():
+    http = FakeHttp({URL: page("article.html"), ROBOTS: (404, b"", "text/plain")})
+    assert extraction.robots_allows(http, URL) is True
+
+
+def test_robots_server_error_is_transient():
+    http = FakeHttp({URL: page("article.html"), ROBOTS: (503, b"", "text/plain")})
+    with pytest.raises(StepError) as error:
+        extraction.robots_allows(http, URL)
+    assert (error.value.status, error.value.reason) == (503, "robots.txt unavailable")
+
+
+def test_robots_timeout_is_transient():
+    http = FakeHttp({ROBOTS: "timeout"})
+    with pytest.raises(StepError) as error:
+        extraction.robots_allows(http, URL)
+    assert error.value.status == 503
+
+
+def test_paywalled_page_is_refused():
+    http = FakeHttp({URL: page("paywalled.html")})
+    with pytest.raises(StepError) as error:
+        extraction.extract(http, URL)
+    assert (error.value.status, error.value.reason) == (422, "paywalled")
+
+
+@pytest.mark.parametrize(
+    "ld",
+    [
+        '{"isAccessibleForFree": "False"}',
+        '[{"@type": "Other"}, {"isAccessibleForFree": false}]',
+        '{"@graph": [{"isAccessibleForFree": false}]}',
+    ],
+)
+def test_paywall_json_ld_shapes(ld):
+    html = f'<script type="application/ld+json">{ld}</script>'
+    assert extraction.is_paywalled(html) is True
+
+
+def test_free_or_broken_json_ld_is_not_a_paywall():
+    free = '<script type="application/ld+json">{"isAccessibleForFree": true}</script>'
+    broken = '<script type="application/ld+json">{not json</script>'
+    assert extraction.is_paywalled(free) is False
+    assert extraction.is_paywalled(broken) is False
+
+
+def test_short_page_is_refused():
+    http = FakeHttp({URL: page("short.html")})
+    with pytest.raises(StepError) as error:
+        extraction.extract(http, URL)
+    assert error.value.status == 422
+    assert error.value.reason.startswith("too short:")
+
+
+def test_long_page_is_refused():
+    words = " ".join(f"word{i}" for i in range(12000))
+    html = f"<html><head><title>Long</title></head><body><article><p>{words}</p></article></body></html>"
+    http = FakeHttp({URL: (200, html.encode(), HTML)})
+    with pytest.raises(StepError) as error:
+        extraction.extract(http, URL)
+    assert error.value.status == 422
+    assert error.value.reason.startswith("too long:")
+
+
+def test_pdf_link_has_no_article_text():
+    http = FakeHttp({URL: (200, b"%PDF-1.4", "application/pdf")})
+    with pytest.raises(StepError) as error:
+        extraction.extract(http, URL)
+    assert (error.value.status, error.value.reason) == (422, "no article text")
+
+
+def test_page_over_5mb_is_refused():
+    body = b"a" * (extraction.MAX_PAGE_BYTES + 1)
+    http = FakeHttp({URL: (200, body, HTML)})
+    with pytest.raises(StepError) as error:
+        extraction.fetch(http, URL)
+    assert (error.value.status, error.value.reason) == (422, "page too large")
+
+
+def test_download_timeout_is_transient():
+    http = FakeHttp({URL: "timeout"})
+    with pytest.raises(StepError) as error:
+        extraction.extract(http, URL)
+    assert error.value.status == 503
+
+
+@pytest.mark.parametrize("status,expected", [(500, 503), (429, 503), (404, 422), (403, 422)])
+def test_download_status_mapping(status, expected):
+    http = FakeHttp({URL: (status, b"", HTML)})
+    with pytest.raises(StepError) as error:
+        extraction.extract(http, URL)
+    assert error.value.status == expected
+    if expected == 422:
+        assert error.value.reason == f"download failed: {status}"
+
+
+def test_page_without_article_text_is_refused():
+    http = FakeHttp({URL: (200, b"<html><body></body></html>", HTML)})
+    with pytest.raises(StepError) as error:
+        extraction.extract(http, URL)
+    assert (error.value.status, error.value.reason) == (422, "no article text")
+
+
+def test_service_writes_request_line_title_text(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    monkeypatch.setenv("MOCK_STEPS", "")
+    monkeypatch.setenv("PIPELINE_BUCKET", "a-bucket")
+    request = f"dev/request/{LINK_ID}.txt"
+    bucket = FakeBucket({request: f"{URL} a short brief"})
+    app = extraction.create_app(bucket, FakeHttp({URL: page("article.html")}))
+    response = app.test_client().post(
+        "/", json={"link_id": LINK_ID, "input": request, "attempt": 1, "params": {}}
+    )
+    assert response.status_code == 200
+    lines = bucket.objects[f"dev/extraction/{LINK_ID}.txt"].decode().split("\n")
+    assert lines[0] == f"{URL} a short brief"
+    assert lines[1] == "The Warehouse That Taught a Village"
+    assert "Harrowgate" in "\n".join(lines[2:])
+
+
+def test_mocked_extraction_builds_no_http_client(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    monkeypatch.setenv("MOCK_STEPS", "extraction")
+    monkeypatch.setenv("PIPELINE_BUCKET", "a-bucket")
+    assert extraction.create_app(FakeBucket()) is not None

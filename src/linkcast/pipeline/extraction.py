@@ -1,9 +1,130 @@
-"""The extraction step (a mock in the skeleton). Run with gunicorn `linkcast.pipeline.extraction:create_app()`."""
+"""The extraction step: download the page, check robots.txt, extract the article text.
 
+Run with gunicorn `linkcast.pipeline.extraction:create_app()`. The output is
+the request line, the title and the text. Static HTML only: no browser.
+"""
+
+import json
+import os
+import re
+import urllib.robotparser
+from urllib.parse import urlsplit
+
+import httpx
+import trafilatura
+
+from linkcast.pipeline.step import StepError, api_error
 from linkcast.pipeline.step import create_app as _create_app
 
 STEP = "extraction"
+USER_AGENT = "LinkCast/0.1 (private podcast feed)"
+MAX_PAGE_BYTES = 5 * 1024 * 1024
+MIN_WORDS = 150
+MAX_CHARS = 60000
+JSON_LD = re.compile(
+    r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", re.IGNORECASE | re.DOTALL
+)
 
 
-def create_app(bucket=None):
-    return _create_app(STEP, bucket)
+def fetch(http, url: str) -> tuple[int, bytes, str]:
+    """Download a page; stop when it passes MAX_PAGE_BYTES."""
+    try:
+        with http.stream("GET", url) as response:
+            body = bytearray()
+            for chunk in response.iter_bytes():
+                body.extend(chunk)
+                if len(body) > MAX_PAGE_BYTES:
+                    raise StepError(422, "page too large")
+            return response.status_code, bytes(body), response.headers.get("content-type", "")
+    except httpx.HTTPError as exc:
+        raise api_error(exc, "download") from None
+
+
+def robots_allows(http, url: str) -> bool:
+    """Whether robots.txt of the host of the URL lets LinkCast fetch it."""
+    parts = urlsplit(url)
+    robots_url = f"{parts.scheme}://{parts.netloc}/robots.txt"
+    try:
+        response = http.get(robots_url)
+    except httpx.HTTPError:
+        raise StepError(503, "robots.txt unavailable") from None
+    if 400 <= response.status_code < 500:
+        return True
+    if response.status_code >= 500:
+        raise StepError(503, "robots.txt unavailable")
+    parser = urllib.robotparser.RobotFileParser()
+    parser.parse(response.text.splitlines())
+    return parser.can_fetch(USER_AGENT, url)
+
+
+def _has_paywall_flag(node) -> bool:
+    if isinstance(node, list):
+        return any(_has_paywall_flag(item) for item in node)
+    if isinstance(node, dict):
+        if node.get("isAccessibleForFree") in (False, "False", "false"):
+            return True
+        return any(_has_paywall_flag(value) for value in node.values())
+    return False
+
+
+def is_paywalled(html: str) -> bool:
+    """Whether a JSON-LD block of the page says the content is not free."""
+    for block in JSON_LD.findall(html):
+        try:
+            data = json.loads(block)
+        except ValueError:
+            continue
+        if _has_paywall_flag(data):
+            return True
+    return False
+
+
+def extract(http, url: str) -> tuple[str, str]:
+    """Return the title and the text of the article at the URL."""
+    if not robots_allows(http, url):
+        raise StepError(422, "robots.txt disallows")
+    status, body, content_type = fetch(http, url)
+    if status >= 500 or status == 429:
+        raise StepError(503, f"download unavailable: {status}")
+    if not 200 <= status < 300:
+        raise StepError(422, f"download failed: {status}")
+    if "html" not in content_type.lower():
+        raise StepError(422, "no article text")
+    html = body.decode("utf-8", errors="replace")
+    if is_paywalled(html):
+        raise StepError(422, "paywalled")
+    result = trafilatura.extract(
+        html,
+        url=url,
+        output_format="json",
+        with_metadata=True,
+        include_comments=False,
+        include_tables=False,
+        favor_precision=True,
+    )
+    if result is None:
+        raise StepError(422, "no article text")
+    data = json.loads(result)
+    title, text = data.get("title") or "", data.get("text") or ""
+    if not text.strip():
+        raise StepError(422, "no article text")
+    words = len(text.split())
+    if words < MIN_WORDS:
+        raise StepError(422, f"too short: {words} words")
+    if len(text) > MAX_CHARS:
+        raise StepError(422, f"too long: {len(text)} characters")
+    return title, text
+
+
+def run(ctx, http) -> bytes:
+    title, text = extract(http, ctx.url)
+    return f"{ctx.url} {ctx.brief}\n{title}\n{text}".encode("utf-8")
+
+
+def create_app(bucket=None, http=None):
+    mocked = STEP in [n for n in os.environ.get("MOCK_STEPS", "").split(",") if n]
+    if http is None and not mocked:
+        http = httpx.Client(
+            headers={"User-Agent": USER_AGENT}, timeout=20, follow_redirects=True
+        )
+    return _create_app(STEP, bucket, run=lambda ctx: run(ctx, http))

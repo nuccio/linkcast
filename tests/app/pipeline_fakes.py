@@ -28,3 +28,46 @@ class FakeBucket:
 
     def blob(self, name):
         return FakeBlob(self, name)
+
+
+class FakeResponse:
+    def __init__(self, status, body, content_type):
+        self.status_code = status
+        self.headers = {"content-type": content_type}
+        self._body = body
+        self.text = body.decode("utf-8", "replace")
+        self.read_chunks = 0
+
+    def iter_bytes(self, chunk_size=65536):
+        for start in range(0, len(self._body), chunk_size):
+            self.read_chunks += 1
+            yield self._body[start : start + chunk_size]
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+class FakeHttp:
+    """Maps a URL to (status, body bytes, content type), or to "timeout"."""
+
+    def __init__(self, pages):
+        self.pages = dict(pages)
+        self.requests = []
+
+    def _response(self, url):
+        import httpx
+
+        self.requests.append(url)
+        page = self.pages.get(url, (404, b"", "text/plain"))
+        if page == "timeout":
+            raise httpx.ConnectTimeout("x")
+        return FakeResponse(*page)
+
+    def get(self, url):
+        return self._response(url)
+
+    def stream(self, method, url):
+        return self._response(url)

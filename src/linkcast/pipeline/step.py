@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+import httpx
 from google.api_core import exceptions as google_exceptions
 from flask import Flask, jsonify, request
 
@@ -27,12 +28,7 @@ TRANSIENT = (
     google_exceptions.DeadlineExceeded,
     google_exceptions.GatewayTimeout,
 )
-try:
-    import httpx
-
-    TRANSIENT += (httpx.TimeoutException, httpx.TransportError)
-except ImportError:  # httpx is a dependency of the extraction step only
-    pass
+TRANSIENT += (httpx.TimeoutException, httpx.TransportError)
 
 
 class StepError(Exception):
