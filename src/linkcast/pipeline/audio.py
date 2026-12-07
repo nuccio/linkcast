@@ -1,9 +1,60 @@
-"""The audio step (a mock in the skeleton). Run with gunicorn `linkcast.pipeline.audio:create_app()`."""
+"""The audio step: the Italian title and text read by Cloud Text-to-Speech.
 
+Run with gunicorn `linkcast.pipeline.audio:create_app()`. The output is one MP3
+file: the title, then the text, one request per chunk, the pieces joined.
+"""
+
+import os
+
+from google.api_core import exceptions as google_exceptions
+from google.cloud import texttospeech
+
+from linkcast.pipeline.step import StepError, api_error
 from linkcast.pipeline.step import create_app as _create_app
+from linkcast.pipeline.text import TTS_CHUNK_BYTES, chunk_text
 
 STEP = "audio"
 
 
-def create_app(bucket=None):
-    return _create_app(STEP, bucket)
+def synthesize(client, voice: str, text: str) -> bytes:
+    """Speak the text with one request per chunk; the MP3 pieces are concatenated."""
+    audio = []
+    for chunk in chunk_text(text, TTS_CHUNK_BYTES):
+        try:
+            response = client.synthesize_speech(
+                input=texttospeech.SynthesisInput(text=chunk),
+                voice=texttospeech.VoiceSelectionParams(language_code="it-IT", name=voice),
+                audio_config=texttospeech.AudioConfig(
+                    audio_encoding=texttospeech.AudioEncoding.MP3
+                ),
+            )
+        except google_exceptions.GoogleAPICallError as exc:
+            raise api_error(exc, "speech") from None
+        audio.append(response.audio_content)
+    return b"".join(audio)
+
+
+def run(ctx, client, voice: str) -> bytes:
+    lines = ctx.read_input().decode("utf-8").split("\n", 2)
+    title = lines[1].strip() if len(lines) > 1 else ""
+    text = lines[2] if len(lines) > 2 else ""
+    return synthesize(client, voice, f"{title}.\n{text}" if title else text)
+
+
+def build_app(step: str, step_run, bucket=None, client=None):
+    """Build the service of a speech step: ``step_run(ctx, client, voice)`` is its function."""
+    mocked = step in [n for n in os.environ.get("MOCK_STEPS", "").split(",") if n]
+    voice = ""
+    if not mocked:
+        voice = os.environ.get("TTS_VOICE", "")
+        if not voice:
+            raise RuntimeError("missing environment variables: TTS_VOICE")
+        if client is None:
+            client = texttospeech.TextToSpeechClient()
+    return _create_app(
+        step, bucket, run=lambda ctx: step_run(ctx, client, voice), extension="mp3"
+    )
+
+
+def create_app(bucket=None, client=None):
+    return build_app(STEP, run, bucket, client)

@@ -95,3 +95,23 @@ class FakeTranslate:
         if self.error is not None:
             raise self.error
         return FakeTranslateResponse(request["contents"][0])
+
+
+class FakeTTSResponse:
+    def __init__(self, audio_content):
+        self.audio_content = audio_content
+
+
+class FakeTTS:
+    """Records every synthesize_speech call; answers b"MP3[" plus the text plus b"]"."""
+
+    def __init__(self, error=None):
+        self.calls = []
+        self.error = error
+
+    def synthesize_speech(self, input, voice, audio_config):
+        self.calls.append({"input": input, "voice": voice, "audio_config": audio_config})
+        if self.error is not None:
+            raise self.error
+        text = input["text"] if isinstance(input, dict) else input.text
+        return FakeTTSResponse(b"MP3[" + text.encode("utf-8") + b"]")

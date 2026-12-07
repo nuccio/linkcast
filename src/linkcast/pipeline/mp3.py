@@ -1,9 +1,17 @@
-"""The mp3 step (a mock in the skeleton). Run with gunicorn `linkcast.pipeline.mp3:create_app()`."""
+"""The mp3 step: the brief spoken, then the audio file of the article.
 
-from linkcast.pipeline.step import create_app as _create_app
+Run with gunicorn `linkcast.pipeline.mp3:create_app()`. The input is the MP3 of
+the audio step; the output is the finished episode.
+"""
+
+from linkcast.pipeline.audio import build_app, synthesize
 
 STEP = "mp3"
 
 
-def create_app(bucket=None):
-    return _create_app(STEP, bucket)
+def run(ctx, client, voice: str) -> bytes:
+    return synthesize(client, voice, ctx.brief) + ctx.read_input()
+
+
+def create_app(bucket=None, client=None):
+    return build_app(STEP, run, bucket, client)
