@@ -10,8 +10,13 @@ class FakeBlob:
     def exists(self):
         return self.name in self.bucket.objects
 
+    def download_as_bytes(self):
+        data = self.bucket.objects[self.name]
+        return data.encode("utf-8") if isinstance(data, str) else data
+
     def download_as_text(self):
-        return self.bucket.objects[self.name]
+        data = self.bucket.objects[self.name]
+        return data.decode("utf-8") if isinstance(data, bytes) else data
 
     def upload_from_string(self, data, content_type=None):
         self.bucket.objects[self.name] = data
