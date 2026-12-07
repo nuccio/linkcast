@@ -391,3 +391,8 @@ def test_step_images_allow_long_requests():
     assert len(files) == len(STEPS)
     for path in files:
         assert "--timeout 600" in path.read_text(encoding="utf-8"), path.name
+
+
+def test_config_is_read_before_the_confirmation():
+    main = SCRIPT.read_text(encoding="utf-8").split("main() {")[1]
+    assert main.index("read_config") < main.index("step_confirm")

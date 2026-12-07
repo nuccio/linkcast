@@ -217,10 +217,12 @@ step_confirm() {
   STEP="confirm"
   say "This run will: read setup.sh and config/$1.env as data, then deploy to the $1 environment:"
   if [[ -n $SEL_STEPS ]]; then
+    local step real=""
+    for step in $SEL_STEPS; do
+      case ",$MOCK_STEPS," in *",$step,"*) ;; *) real="$real $step" ;; esac
+    done
     say "  - the step services (images built from this commit with Cloud Build):$SEL_STEPS"
-  fi
-  if [[ -n $SEL_STEPS ]]; then
-    say "    (steps not in MOCK_STEPS=${MOCK_STEPS:-<empty>} run real code, the others are mocks)"
+    say "    real code (not in MOCK_STEPS):${real:- none}"
   fi
   if (( DEPLOY_WORKFLOW )); then
       say "  - the workflow"
@@ -496,9 +498,9 @@ main() {
   trap 'exit 129' HUP
   step_terminal "$@"
   step_checkout "$@"
+  read_config "$1"
   step_confirm "$@"
   read_setup
-  read_config "$1"
   step_account
   step_build
   step_deploy
