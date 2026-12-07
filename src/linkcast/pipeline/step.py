@@ -9,13 +9,56 @@ contain the text of an article.
 
 import os
 import re
+from dataclasses import dataclass
 from datetime import datetime, timezone
 
+import httpx
+from google.api_core import exceptions as google_exceptions
 from flask import Flask, jsonify, request
 
 LINK_ID = re.compile(r"\d{8}-\d{6}-[a-z0-9]{6}")
 MOCK_FAIL = re.compile(r"mock_fail=([a-z0-9]+):(permanent|transient)")
 REQUIRED = ("ENVIRONMENT", "MOCK_STEPS", "PIPELINE_BUCKET")
+
+
+TRANSIENT = (
+    google_exceptions.TooManyRequests,
+    google_exceptions.ServiceUnavailable,
+    google_exceptions.InternalServerError,
+    google_exceptions.DeadlineExceeded,
+    google_exceptions.GatewayTimeout,
+)
+TRANSIENT += (httpx.TimeoutException, httpx.TransportError)
+
+
+class StepError(Exception):
+    """A failure of a real step: the HTTP status and a short reason without article text."""
+
+    def __init__(self, status: int, reason: str):
+        super().__init__(reason)
+        self.status, self.reason = status, reason
+
+
+@dataclass
+class StepContext:
+    """What a real step receives: the link, where it runs and the bucket."""
+
+    link_id: str
+    environment: str
+    bucket: object
+    input_name: str
+    url: str
+    brief: str
+
+    def read_input(self) -> bytes:
+        return self.bucket.blob(self.input_name).download_as_bytes()
+
+
+def api_error(exc: Exception, what: str) -> StepError:
+    """503 for a transient failure of an API or a download, 422 for anything else."""
+    if isinstance(exc, TRANSIENT):
+        return StepError(503, f"{what} unavailable")
+    return StepError(422, f"{what} failed: {type(exc).__name__}")
 
 
 def read_config() -> dict[str, str]:
@@ -43,8 +86,12 @@ def mock_step(
     return f"{text}\n{step} {link_id} {now} mock", None
 
 
-def create_app(step: str, bucket=None) -> Flask:
-    """Build the service of one step. ``bucket`` is a fake in the tests."""
+def create_app(step: str, bucket=None, run=None, extension: str = "txt") -> Flask:
+    """Build the service of one step.
+
+    ``bucket`` is a fake in the tests. ``run`` is the real function of the step,
+    called when the step is not in ``MOCK_STEPS``; it returns the bytes of the output.
+    """
     config = read_config()
     if bucket is None:
         from google.cloud import storage
@@ -55,7 +102,7 @@ def create_app(step: str, bucket=None) -> Flask:
     app = Flask(step)
 
     @app.post("/")
-    def run():
+    def handle():
         body = request.get_json(silent=True)
         if not isinstance(body, dict):
             return jsonify(error="the body is not a JSON object"), 400
@@ -70,7 +117,9 @@ def create_app(step: str, bucket=None) -> Flask:
         ):
             return jsonify(error="malformed request"), 422
         if step not in mocks:
-            return jsonify(error=f"the real {step} step does not exist yet"), 501
+            if run is None:
+                return jsonify(error=f"the real {step} step does not exist yet"), 501
+            return real_step(link_id)
         blob = bucket.blob(source)
         if not blob.exists():
             return jsonify(error="the input file does not exist"), 422
@@ -80,6 +129,28 @@ def create_app(step: str, bucket=None) -> Flask:
             return jsonify(error=error[1]), error[0]
         output = f"{prefix}{step}/{link_id}.txt"
         bucket.blob(output).upload_from_string(result, content_type="text/plain")
+        app.logger.info("%s %s done", step, link_id)
+        return jsonify(output=output), 200
+
+    def real_step(link_id):
+        output = f"{prefix}{step}/{link_id}.{extension}"
+        if bucket.blob(output).exists():
+            return jsonify(output=output), 200
+        request_name = f"{prefix}request/{link_id}.txt"
+        blob = bucket.blob(request_name)
+        if not blob.exists():
+            return jsonify(error="the request file does not exist"), 422
+        first_line = blob.download_as_bytes().decode("utf-8").split("\n", 1)[0]
+        url, _, brief = first_line.partition(" ")
+        source = request.get_json()["input"]
+        context = StepContext(link_id, config["ENVIRONMENT"], bucket, source, url, brief)
+        try:
+            data = run(context)
+        except StepError as error:
+            app.logger.info("%s %s failed %s", step, link_id, error.status)
+            return jsonify(error=error.reason), error.status
+        content_type = "audio/mpeg" if extension == "mp3" else "text/plain; charset=utf-8"
+        bucket.blob(output).upload_from_string(data, content_type=content_type)
         app.logger.info("%s %s done", step, link_id)
         return jsonify(output=output), 200
 

@@ -31,6 +31,7 @@ CLEANUP_FAILED=0
 PROJECT_ID=""
 REGION=""
 PIPELINE_BUCKET=""
+FEED_BUCKET=""
 IMAGE_REPO=""
 COMMIT=""
 ENVIRONMENT=""
@@ -216,7 +217,12 @@ step_confirm() {
   STEP="confirm"
   say "This run will: read setup.sh and config/$1.env as data, then deploy to the $1 environment:"
   if [[ -n $SEL_STEPS ]]; then
+    local step real=""
+    for step in $SEL_STEPS; do
+      case ",$MOCK_STEPS," in *",$step,"*) ;; *) real="$real $step" ;; esac
+    done
     say "  - the step services (images built from this commit with Cloud Build):$SEL_STEPS"
+    say "    real code (not in MOCK_STEPS):${real:- none}"
   fi
   if (( DEPLOY_WORKFLOW )); then
       say "  - the workflow"
@@ -268,19 +274,21 @@ read_setup() {
   local file="setup.sh" line name value
   [[ -f $file ]] || die "setup.sh not found in the checkout root"
   while IFS= read -r line || [[ -n $line ]]; do
-    if [[ $line =~ ^export\ (PROJECT_ID|REGION|PIPELINE_BUCKET)=\"([^\"]*)\"$ ]]; then
+    if [[ $line =~ ^export\ (PROJECT_ID|REGION|PIPELINE_BUCKET|BUCKET_NAME)=\"([^\"]*)\"$ ]]; then
       name=${BASH_REMATCH[1]}
       value=${BASH_REMATCH[2]}
       case $name in
         PROJECT_ID) [[ $value =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || die "PROJECT_ID in setup.sh has an invalid form"; PROJECT_ID=$value ;;
         REGION) [[ $value =~ ^[a-z]+-[a-z]+[0-9]+$ ]] || die "REGION in setup.sh has an invalid form"; REGION=$value ;;
         PIPELINE_BUCKET) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "PIPELINE_BUCKET in setup.sh has an invalid form"; PIPELINE_BUCKET=$value ;;
+        BUCKET_NAME) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "BUCKET_NAME in setup.sh has an invalid form"; FEED_BUCKET=$value ;;
       esac
     fi
   done <"$file"
   [[ -n $PROJECT_ID ]] || die "PROJECT_ID is missing or empty in setup.sh"
   [[ -n $REGION ]] || die "REGION is missing or empty in setup.sh"
   [[ -n $PIPELINE_BUCKET ]] || die "PIPELINE_BUCKET is missing or empty in setup.sh"
+  [[ -n $FEED_BUCKET ]] || die "BUCKET_NAME is missing or empty in setup.sh"
   IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast"
 }
 
@@ -291,7 +299,7 @@ read_config() {
   [[ -f $file ]] || die "$file not found"
   while IFS= read -r line || [[ -n $line ]]; do
     [[ -z $line || $line == \#* ]] && continue
-    if [[ $line =~ ^(ENVIRONMENT|MOCK_STEPS|STEP_MAX_RETRIES|STEP_TIMEOUT_SECONDS|STEP_RETRY_WAIT_SECONDS|STEP_MAX_INSTANCES|STEP_CONCURRENCY|DAILY_EPISODE_LIMIT)=([A-Za-z0-9,_-]*)$ ]]; then
+    if [[ $line =~ ^(ENVIRONMENT|MOCK_STEPS|STEP_MAX_RETRIES|STEP_TIMEOUT_SECONDS|STEP_RETRY_WAIT_SECONDS|STEP_MAX_INSTANCES|STEP_CONCURRENCY|DAILY_EPISODE_LIMIT|TTS_VOICE|FEED_PREFIX)=([A-Za-z0-9,_-]*)$ ]]; then
       name=${BASH_REMATCH[1]}
       value=${BASH_REMATCH[2]}
       printf -v "$name" '%s' "$value"
@@ -301,7 +309,7 @@ read_config() {
   done <"$file"
   [[ $ENVIRONMENT == "$1" ]] || die "ENVIRONMENT in $file is not $1"
   local required
-  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT; do
+  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE FEED_PREFIX; do
     [[ -n ${!required} ]] || die "$required is missing in $file"
   done
   [[ $DAILY_EPISODE_LIMIT =~ ^[1-9][0-9]*$ ]] || die "DAILY_EPISODE_LIMIT in $file is not a positive integer"
@@ -396,7 +404,8 @@ step_deploy() {
       --region="$REGION" --project "$PROJECT_ID" \
       --service-account="linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" \
       --no-allow-unauthenticated \
-      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@MOCK_STEPS=${MOCK_STEPS}@PIPELINE_BUCKET=${PIPELINE_BUCKET}" \
+      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@MOCK_STEPS=${MOCK_STEPS}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@FEED_PREFIX=${FEED_PREFIX}@TTS_VOICE=${TTS_VOICE}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}" \
+      --timeout=600 \
       --min-instances=0 --max-instances="$STEP_MAX_INSTANCES" --concurrency="$STEP_CONCURRENCY" \
       --memory=512Mi --cpu=1 --cpu-throttling \
       </dev/null >"$LOGDIR/deploy-${step}.log" 2>&1 || die "the deploy of the $step service failed"
@@ -489,9 +498,9 @@ main() {
   trap 'exit 129' HUP
   step_terminal "$@"
   step_checkout "$@"
+  read_config "$1"
   step_confirm "$@"
   read_setup
-  read_config "$1"
   step_account
   step_build
   step_deploy

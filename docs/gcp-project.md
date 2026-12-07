@@ -26,7 +26,7 @@ IAM roles: `roles/storage.objectViewer` on the bucket, `roles/secretmanager.secr
 
 The runbook takes the project id, the region, the bucket name and two derived values from shell variables. The maintainer copies [`infra/env.example.sh`](../infra/env.example.sh) to a local `setup.sh`, fills it in and sources it. Git ignores `setup.sh`; it holds the real values and is never committed.
 
-Cloud Translation and Text-to-Speech are not enabled by #1. The runbook ends with the Castamatic test and a teardown section that removes everything.
+Cloud Translation and Text-to-Speech are not enabled by #1: the pipeline runbook ([infra/pipeline.md](../infra/pipeline.md), "Pipeline 8") enables `translate.googleapis.com` and `texttospeech.googleapis.com` for the real steps of #134. The runbook ends with the Castamatic test and a teardown section that removes everything.
 
 ## Status
 

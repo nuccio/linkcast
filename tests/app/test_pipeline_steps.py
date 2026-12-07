@@ -92,7 +92,9 @@ def test_malformed_calls_are_permanent_errors(env, body):
 
 def test_a_step_that_is_not_a_mock_answers_501(env, monkeypatch):
     monkeypatch.setenv("MOCK_STEPS", "extraction")
-    http = client("feed", FakeBucket({REQUEST: "u b"}))
+    from linkcast.pipeline.step import create_app
+
+    http = create_app("feed", FakeBucket({REQUEST: "u b"})).test_client()
     assert call(http, REQUEST).status_code == 501
 
 
