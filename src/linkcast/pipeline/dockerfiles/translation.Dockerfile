@@ -19,5 +19,6 @@ RUN useradd --system --no-create-home linkcast
 USER linkcast
 
 # Cloud Run sets PORT. The service refuses to start without ENVIRONMENT,
-# MOCK_STEPS and PIPELINE_BUCKET.
-CMD exec gunicorn --log-level info --no-control-socket --bind "0.0.0.0:${PORT:-8080}" --workers 1 --threads 8 --timeout 120 "linkcast.pipeline.translation:create_app()"
+# MOCK_STEPS and PIPELINE_BUCKET; a step not in MOCK_STEPS also needs its real-step
+# variables (GOOGLE_CLOUD_PROJECT, TTS_VOICE, FEED_BUCKET, FEED_PREFIX).
+CMD exec gunicorn --log-level info --no-control-socket --bind "0.0.0.0:${PORT:-8080}" --workers 1 --threads 8 --timeout 600 "linkcast.pipeline.translation:create_app()"

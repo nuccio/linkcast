@@ -119,7 +119,7 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
     names = [
         "ENVIRONMENT", "MOCK_STEPS", "STEP_MAX_RETRIES", "STEP_TIMEOUT_SECONDS",
         "STEP_RETRY_WAIT_SECONDS", "STEP_MAX_INSTANCES", "STEP_CONCURRENCY",
-        "DAILY_EPISODE_LIMIT",
+        "DAILY_EPISODE_LIMIT", "TTS_VOICE", "FEED_PREFIX",
     ]
     limits = {"dev": "50", "prod": "20"}  # decided by the maintainer on #14
     for env in ("dev", "prod"):
@@ -355,3 +355,39 @@ def test_runbook_creates_grants_checks_and_revokes_the_api_secret():
     assert "projects add-iam-policy-binding" not in grant.split("secretAccessor")[0]
     assert "echo $API_SECRET" not in blocks and 'echo "$API_SECRET' not in blocks
     assert "401" in body and "identity-token" not in body
+
+
+def config_values(env: str) -> dict[str, str]:
+    text = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
+    return dict(re.findall(r"^([A-Z_]+)=(\S*)$", text, flags=re.MULTILINE))
+
+
+def test_dev_config_runs_real_steps():
+    values = config_values("dev")
+    assert values["MOCK_STEPS"] == ""
+    assert values["STEP_TIMEOUT_SECONDS"] == "540"
+    assert values["TTS_VOICE"] == "it-IT-Wavenet-A"
+    assert values["FEED_PREFIX"] == "test"
+    assert values["DAILY_EPISODE_LIMIT"] == "50"
+
+
+def test_config_values_fit_the_deploy_regex():
+    for env in ("dev", "prod"):
+        for name, value in config_values(env).items():
+            assert re.fullmatch(r"[A-Za-z0-9,_-]*", value), (env, name)
+
+
+def test_deploy_passes_the_real_step_variables():
+    text = SCRIPT.read_text(encoding="utf-8")
+    for needle in ("FEED_BUCKET=${FEED_BUCKET}", "FEED_PREFIX=${FEED_PREFIX}",
+                   "TTS_VOICE=${TTS_VOICE}", "GOOGLE_CLOUD_PROJECT=${PROJECT_ID}", "--timeout=600"):
+        assert needle in text, needle
+    read_setup = text.split("read_setup() {")[1].split("read_config() {")[0]
+    assert "BUCKET_NAME" in read_setup
+
+
+def test_step_images_allow_long_requests():
+    files = sorted((PIPELINE / "dockerfiles").glob("*.Dockerfile"))
+    assert len(files) == len(STEPS)
+    for path in files:
+        assert "--timeout 600" in path.read_text(encoding="utf-8"), path.name
