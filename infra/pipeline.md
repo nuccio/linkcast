@@ -104,7 +104,7 @@ For `prod`, the same with `prod` in the names. Expected: `Created version [1] of
 
 ## Pipeline 5: Deploy the environment
 
-On the Mac, in your own terminal, logged in with `gcloud`, from the checkout with `setup.sh` (it must hold `PIPELINE_BUCKET`). The script never logs in or out:
+On the Mac, in your own terminal, logged in with `gcloud`, from the checkout with `setup.sh` (it must hold `PIPELINE_BUCKET` and `BUCKET_NAME`). The script never logs in or out:
 
 ```bash
 ./pipeline-deploy.sh dev
@@ -139,6 +139,8 @@ gcloud run services add-iam-policy-binding linkcast-entry-dev \
 Expected: the updated policy with `allUsers` as `roles/run.invoker`. Without the token the function answers `401`, so a public address alone starts nothing.
 
 ## Pipeline 7: Checks from Cloud Shell
+
+These checks apply to a deployment whose steps are all in `MOCK_STEPS` (`prod`, or `dev` with `MOCK_STEPS` set to all five steps): the short example page, the mock lines in the `feed/` file and `mock_fail` only work with mock code. The real run of `dev` is checked in "Pipeline 8".
 
 Read the address of the entry and send a link:
 
@@ -255,7 +257,7 @@ Expected: `202` and the execution id. Within a few minutes:
   gcloud storage ls "gs://$BUCKET_NAME/test/"
   ```
 
-- [ ] A page with less than 150 words, or a login or paywall page, ends the run as `failed extraction: too short: <n> words`, with a permanent error and no retry. A page over 60,000 characters fails with `too long: <n> characters`.
+- [ ] A page with less than 150 words, a login or paywall page, or a page whose `robots.txt` disallows it, ends the run as `failed extraction: too short: <n> words`, with a permanent error and no retry. A page over 60,000 characters fails with `too long: <n> characters`.
 
 ## Sending links from the digest
 
