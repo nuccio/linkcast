@@ -9,6 +9,7 @@ dependencies = [
     "google-cloud-storage",
     "httpx>=0.29.0",
     "trafilatura>=2.4.0",
+    "google-cloud-translate>=3.28.0",
 ]
 
 [dependency-groups]
