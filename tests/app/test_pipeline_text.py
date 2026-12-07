@@ -33,7 +33,7 @@ def test_long_paragraph_splits_at_sentences():
 
 
 def test_sentence_without_punctuation_splits_at_spaces():
-    text = "parola " * 2000
+    text = "word " * 2000
     chunks = chunk_text(text, 4500)
     assert len(chunks) > 1
     assert all(len(c.encode("utf-8")) <= 4500 for c in chunks)
@@ -41,7 +41,7 @@ def test_sentence_without_punctuation_splits_at_spaces():
 
 
 def test_limit_counts_utf8_bytes():
-    text = "è" * 3000
+    text = "\u00e8" * 3000
     chunks = chunk_text(text, 4500)
     assert all(len(c.encode("utf-8")) <= 4500 for c in chunks)
     assert sum(len(c) for c in chunks) == 3000
