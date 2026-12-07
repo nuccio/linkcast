@@ -209,6 +209,54 @@ Checks of the skeleton:
 - [ ] Three links sent at once all end as `processed`. Some step rows may show a transient `failed` (`429`, step busy) followed by a `done`.
 - [ ] A link with `?mock_fail=audio:transient` has, for `audio`, a `started` and a `failed` (transient) row for attempt 1, then `started` and `done` for attempt 2. The run ends as `processed`.
 
+## Pipeline 8: Real steps (first round)
+
+Issue #134 makes the five steps real in `dev` (`MOCK_STEPS` is empty in `config/dev.env`; `prod` keeps the mocks). The extraction downloads the page and takes its text, the translation uses Cloud Translation, the audio and mp3 steps use Cloud Text-to-Speech, and the feed step copies the episode into the feed bucket of [setup.md](setup.md) as `<FEED_PREFIX>/<link id>.mp3`, which the feed service lists. The steps need two more APIs and two more grants for `linkcast-step`. Text-to-Speech needs no IAM role. `$BUCKET_NAME` is the feed bucket of `setup.sh`; `pipeline-deploy.sh` reads it as data and passes it to the steps as `FEED_BUCKET`.
+
+From Cloud Shell, once, before the deploy:
+
+```bash
+gcloud services enable translate.googleapis.com texttospeech.googleapis.com
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/cloudtranslate.user"
+gcloud storage buckets add-iam-policy-binding "gs://$BUCKET_NAME" \
+  --member="serviceAccount:linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/storage.objectUser"
+```
+
+Expected: the two APIs enabled and the updated policies with both bindings. The last grant lets the feed step write the episode in the feed bucket; the account has no other role on it.
+
+Cost, a rough estimate to confirm on the price list (#10): about 0.45 USD for an article of 2,000 words. The worst case is about 20 USD a day, with the dev limit of 50 links, which the maintainer decided to keep. The budget alerts of [setup.md](setup.md#step-1-budget-with-alerts) stay the second safety net.
+
+Redeploy the steps, on the Mac, in your own terminal as in "Pipeline 5". The step services now get `FEED_BUCKET`, `FEED_PREFIX`, `TTS_VOICE` and `GOOGLE_CLOUD_PROJECT` and a request timeout of 600 seconds (a step stops itself at `STEP_TIMEOUT_SECONDS`, 540 in dev):
+
+```bash
+./pipeline-deploy.sh dev
+```
+
+The confirmation lists which of the steps run real code. Then send one real link and its brief from the Mac with `scripts/send-link.sh` ([digest-sender.md](digest-sender.md)), choosing a public article of at least 150 words:
+
+```bash
+scripts/send-link.sh "https://example.com/an-article" "A short brief"
+```
+
+Expected: `202` and the execution id. Within a few minutes:
+
+- [ ] The pipeline bucket has, for the link id, `extraction/<link id>.txt`, `translation/<link id>.txt`, `audio/<link id>.mp3`, `mp3/<link id>.mp3`, `feed/<link id>.txt` and `outcome/<link id>.txt`, which says `processed`:
+
+  ```bash
+  gcloud storage ls "gs://$PIPELINE_BUCKET/dev/**"
+  ```
+
+- [ ] The feed bucket has `test/<link id>.mp3` (the value of `FEED_PREFIX`), and the episode is in the podcast app after the feed refreshes:
+
+  ```bash
+  gcloud storage ls "gs://$BUCKET_NAME/test/"
+  ```
+
+- [ ] A page with less than 150 words, or a login or paywall page, ends the run as `failed extraction: too short: <n> words`, with a permanent error and no retry. A page over 60,000 characters fails with `too long: <n> characters`.
+
 ## Sending links from the digest
 
 The daily digest sends its links to the entry with `scripts/send-link.sh`, which needs the API secret and the address of the entry on the Mac. [digest-sender.md](digest-sender.md) sets it up.
@@ -227,6 +275,9 @@ bq rm -r -f --dataset "${PROJECT_ID}:linkcast"
 gcloud storage rm --recursive "gs://${PIPELINE_BUCKET:?}"
 gcloud artifacts repositories delete cloud-run-source-deploy --location="$REGION" --quiet
 gcloud secrets delete linkcast-api-secret-dev --quiet
+gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/cloudtranslate.user
+gcloud storage buckets remove-iam-policy-binding "gs://$BUCKET_NAME" --member="serviceAccount:linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser
+gcloud services disable translate.googleapis.com texttospeech.googleapis.com
 gcloud iam service-accounts delete "linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
 gcloud iam service-accounts delete "linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
 gcloud iam service-accounts delete "linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" --quiet

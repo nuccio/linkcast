@@ -1,6 +1,6 @@
 # Core workflow: the general design
 
-The general design of the core workflow of LinkCast, from a link received by the API to an episode in the feed (issue #111, design #112, approved by the maintainer on 2026-11-29). The code is the walking skeleton: every step is a mock. Each step becomes real in its own issue, with its detailed design. The runbook is [infra/pipeline.md](../infra/pipeline.md).
+The general design of the core workflow of LinkCast, from a link received by the API to an episode in the feed (issue #111, design #112, approved by the maintainer on 2026-11-29). The code started as a walking skeleton with mock steps; since #134 the five steps are real in `dev` (`MOCK_STEPS` empty), rough but working, and `prod` keeps the mocks until its values are agreed. The runbook is [infra/pipeline.md](../infra/pipeline.md).
 
 ![Architecture of the core workflow](diagrams/issue-111-core-workflow.svg)
 
@@ -41,13 +41,15 @@ At the end of every run the workflow writes `<environment>/outcome/<link id>.txt
 
 ## The contract of a step
 
-`POST /` with `{"link_id", "input", "attempt", "params"}`. The step reads `input`, writes `<environment>/<step>/<link id>.txt` and answers `200` with `{"output": "<object name>"}`. It writes no status and no tracking. The workflow treats `429`, `500`, `502`, `503`, `504`, a timeout and no connection as transient: it records the attempt, waits `STEP_RETRY_WAIT_SECONDS` and calls again, up to `STEP_MAX_RETRIES` times. Any other status, with `{"error": "<reason>"}`, is permanent and ends the run as failed. A step may also answer with `"metadata"`, which the workflow stores. Error reasons never contain the text of an article.
+`POST /` with `{"link_id", "input", "attempt", "params"}`. The step reads `input`, writes `<environment>/<step>/<link id>.<ext>` (`txt` for `extraction`, `translation` and `feed`, `mp3` for `audio` and `mp3`) and answers `200` with `{"output": "<object name>"}`. It writes no status and no tracking. The workflow treats `429`, `500`, `502`, `503`, `504`, a timeout and no connection as transient: it records the attempt, waits `STEP_RETRY_WAIT_SECONDS` and calls again, up to `STEP_MAX_RETRIES` times. Any other status, with `{"error": "<reason>"}`, is permanent and ends the run as failed. A step may also answer with `"metadata"`, which the workflow stores. Error reasons never contain the text of an article.
 
-The mock adds one line (`<step> <link id> <UTC time> mock`) to the text it reads. It fails on purpose when the URL in the request line has `mock_fail=<step>:permanent` (every attempt) or `mock_fail=<step>:transient` (attempt 1 only). A step that is not in `MOCK_STEPS` answers `501`, because no real function exists yet.
+Since #134 a real step may also read the request file `<environment>/request/<link id>.txt`, whatever its input (the extraction reads the URL, the mp3 step the brief), and is idempotent: if its output file already exists it returns it without calling an API. Errors: `429`, `5xx` and timeouts of downloads or Google APIs answer `503` (transient); everything else is `422` with a short reason (`too short: <n> words` under 150 words, `too long: <n> characters` over 60,000). The extraction downloads the page with `httpx` and takes the text with Trafilatura; the translation uses Cloud Translation and the audio and mp3 steps Cloud Text-to-Speech, with the text split in chunks by `text.py`; the feed step copies the episode to `<FEED_PREFIX>/<link id>.mp3` in the feed bucket. Design of the round: issue #134.
+
+The mock adds one line (`<step> <link id> <UTC time> mock`) to the text it reads. It fails on purpose when the URL in the request line has `mock_fail=<step>:permanent` (every attempt) or `mock_fail=<step>:transient` (attempt 1 only). A step that is not in `MOCK_STEPS` runs its real code.
 
 ## Configuration
 
-`config/dev.env` and `config/prod.env` hold `ENVIRONMENT`, `MOCK_STEPS`, `STEP_MAX_RETRIES`, `STEP_TIMEOUT_SECONDS`, `STEP_RETRY_WAIT_SECONDS`, `STEP_MAX_INSTANCES`, `STEP_CONCURRENCY` and `DAILY_EPISODE_LIMIT` (`50` in dev, `20` in prod, D19); no identifiers and no secrets. The services refuse to start without `ENVIRONMENT`, `MOCK_STEPS` and `PIPELINE_BUCKET`; the entry refuses to start without `ENVIRONMENT`, `DAILY_EPISODE_LIMIT` and `API_SECRET` (the secret is never in these files). `pipeline-deploy.sh` reads the file as data and passes the values to the services, the workflow and the entry, and uses the instance and concurrency limits as deploy settings of each step service (`--max-instances`, `--concurrency`). The values of `prod.env`, except the daily limit, are the development ones until the operation values are agreed with the maintainer.
+`config/dev.env` and `config/prod.env` hold `ENVIRONMENT`, `MOCK_STEPS`, `STEP_MAX_RETRIES`, `STEP_TIMEOUT_SECONDS`, `STEP_RETRY_WAIT_SECONDS`, `STEP_MAX_INSTANCES`, `STEP_CONCURRENCY`, `DAILY_EPISODE_LIMIT` (`50` in dev, `20` in prod, D19), `TTS_VOICE` (`it-IT-Wavenet-A`) and `FEED_PREFIX` (`test`, no slash); no identifiers and no secrets. The services refuse to start without `ENVIRONMENT`, `MOCK_STEPS` and `PIPELINE_BUCKET`; a real step also needs its own variables: `GOOGLE_CLOUD_PROJECT` (translation), `TTS_VOICE` (audio, mp3), `FEED_BUCKET` and `FEED_PREFIX` (feed), checked only when the step is not a mock; the entry refuses to start without `ENVIRONMENT`, `DAILY_EPISODE_LIMIT` and `API_SECRET` (the secret is never in these files). `pipeline-deploy.sh` reads the file as data and passes the values to the services, the workflow and the entry, and uses the instance and concurrency limits as deploy settings of each step service (`--max-instances`, `--concurrency`, and `--timeout=600`; `STEP_TIMEOUT_SECONDS` is 540 in dev so a step stops itself first). It reads `BUCKET_NAME` of `setup.sh` as `FEED_BUCKET`. The values of `prod.env`, except the daily limit, are the development ones until the operation values are agreed with the maintainer.
 
 Development and operation are two deployments (`-dev`, `-prod`) that share the bucket, Firestore and BigQuery, kept apart by the root folder `dev/` or `prod/` and the `environment` field.
 
@@ -68,7 +70,9 @@ Each link is its own execution, started only within the daily limit. A step serv
 | `linkcast-workflow` | `roles/bigquery.dataEditor` | the dataset `linkcast` |
 | `linkcast-workflow` | `roles/storage.objectUser` | the pipeline bucket |
 | `linkcast-step` | `roles/storage.objectUser` | the pipeline bucket |
+| `linkcast-step` | `roles/storage.objectUser` | the feed bucket (the feed step writes the episode) |
+| `linkcast-step` | `roles/cloudtranslate.user` | the project (Cloud Translation; Text-to-Speech needs no role) |
 
 ## Next
 
-Each mock becomes real in its own issue: #6 extraction, #3 the API that reaches `POST /links`, #4 duplicates, #14 the daily limit, #9 with #8 translation, #12 audio and MP3, #13 publish and the feed built from Firestore, #7 extraction errors.
+The first real round (#134) is rough: static extraction only, one voice, no Firestore feed. What follows: #4 duplicates, #13 publish and the feed built from Firestore, #7 extraction errors, #10 the price list behind the cost estimate (about 0.45 USD per 2,000-word article; the dev limit of 50 links is about 20 USD a day at worst).
