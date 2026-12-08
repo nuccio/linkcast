@@ -140,7 +140,7 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
 def test_runbook_has_no_identifiers_and_known_variables_only():
     body = RUNBOOK.read_text(encoding="utf-8")
     assert runbook.identifier_problems(body) == []
-    allowed = runbook.VARIABLES | runbook.READ_VALUES | {"ENTRY_URL", "EXECUTION", "API_SECRET", "OLD_SECRET", "step"}
+    allowed = runbook.VARIABLES | runbook.READ_VALUES | {"ENTRY_URL", "EXECUTION", "API_SECRET", "OLD_SECRET", "COVER", "step"}
     for block in runbook.bash_blocks(body):
         assert not re.search(r"<[A-Z_]+>", block), block
         used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", block))
@@ -520,6 +520,20 @@ def test_migration_extends_the_exclusion_before_any_deploy_of_the_feed_service()
     for deploy in ("gcloud run deploy", "./gcp-deploy.sh", "./pipeline-deploy.sh"):
         assert body.index(deploy) > second, deploy
         assert deploy not in body[:second]
+
+
+def test_migration_carries_the_cover_file_over_without_manual_editing():
+    body = section(RUNBOOK.read_text(encoding="utf-8"), MIGRATION)
+    step = body[body.index("### Migration 5:") : body.index("### Migration 6:")]
+    read = (
+        'COVER=$(gcloud run services describe linkcast --region="$REGION" --format=json'
+        " | jq -r '.spec.template.spec.containers[0].env[]?"
+        ' | select(.name=="COVER_FILE") | .value\');'
+        ' echo "COVER_FILE: ${COVER:-not set, default linkcast-cover-v1.png}"'
+    )
+    assert step.index(read) < step.index("gcloud run deploy linkcast-feed-dev")
+    assert "FEED_TITLE=LinkCast (dev)${COVER:+,COVER_FILE=$COVER}\" \\" in step
+    assert "inside the quotes" not in step
 
 
 def test_pipeline_bucket_lifecycle_and_soft_delete_are_documented():

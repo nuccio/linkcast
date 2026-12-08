@@ -430,13 +430,11 @@ On the Mac, from the checkout:
 ./pipeline-deploy.sh dev
 ```
 
-Then create the feed service in Cloud Shell, from the image the old service runs. This creates it public, which `gcp-deploy.sh` does not do. First see whether the old service sets `COVER_FILE`:
+Then create the feed service in Cloud Shell, from the image the old service runs. This creates it public, which `gcp-deploy.sh` does not do. The first command shows whether the old service set a cover file name; the deploy carries it over only when it was set, otherwise the service uses the default `linkcast-cover-v1.png`, and `gcp-deploy.sh dev` afterwards keeps it (it uses `--update-env-vars`) and checks that the cover answers with the right token.
 
 ```bash
-gcloud run services describe linkcast --region="$REGION" --format='value(spec.template.spec.containers[0].env)'
+COVER=$(gcloud run services describe linkcast --region="$REGION" --format=json | jq -r '.spec.template.spec.containers[0].env[]? | select(.name=="COVER_FILE") | .value'); echo "COVER_FILE: ${COVER:-not set, default linkcast-cover-v1.png}"
 ```
-
-If it does, add `,COVER_FILE=` and that name inside the quotes of `--set-env-vars` below.
 
 ```bash
 IMAGE=$(gcloud run services describe linkcast --region="$REGION" --format='value(spec.template.spec.containers[0].image)')
@@ -444,7 +442,7 @@ gcloud run deploy linkcast-feed-dev \
   --image="$IMAGE" \
   --region="$REGION" \
   --service-account="linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --set-env-vars="AUDIO_BUCKET=$BUCKET_NAME,AUDIO_PREFIX=dev/,FEED_TITLE=LinkCast (dev)" \
+  --set-env-vars="AUDIO_BUCKET=$BUCKET_NAME,AUDIO_PREFIX=dev/,FEED_TITLE=LinkCast (dev)${COVER:+,COVER_FILE=$COVER}" \
   --set-secrets=FEED_TOKEN=feed-token-dev:latest \
   --min-instances=0 --max-instances=1 \
   --memory=512Mi --cpu=1 --cpu-throttling \
@@ -457,7 +455,7 @@ Then, on the Mac, deploy the new code to it. The script runs the checks of step 
 ./gcp-deploy.sh dev
 ```
 
-Check: `pipeline-deploy.sh` ends with `Deployed environment: dev`; `gcp-deploy.sh` prints `check ok` on every line and the new revision.
+Check: `pipeline-deploy.sh` ends with `Deployed environment: dev`; `gcp-deploy.sh` prints `check ok` on every line and the new revision; the printed `COVER_FILE` line matches the cover file listed in [Migration 4](#migration-4-copy-test-to-dev).
 
 ### Migration 6: Check
 
