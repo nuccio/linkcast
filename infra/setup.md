@@ -15,7 +15,6 @@ Nothing real is written in this repository, which is public. Every command uses 
 | `PROJECT_ID` | The id of the existing GCP project named LinkCast |
 | `REGION` | The region of every regional resource (`europe-west1`) |
 | `BUCKET_NAME` | A globally unique bucket name you choose (used in step 5) |
-| `SA` | The address of the service account of step 4; derived from `PROJECT_ID` |
 | `IMAGE` | The full name of the container image of step 9; derived from `REGION` and `PROJECT_ID` |
 
 Two more values are read from GCP into the shell and are never written in a file: `FEED_TOKEN` (step 7) and `SERVICE_URL` (step 10). In a new Cloud Shell session, go back to the checkout and load the variables again, then repeat the two read lines you need:
@@ -26,11 +25,16 @@ cd linkcast && source setup.sh
 
 The only angle-bracket placeholders left are in prose, where a value is typed in the console (step 1: the project id in the budget scope; step 9: the name `<project id>_cloudbuild` of the Cloud Build bucket) or described in words (the full feed address of step 12). They are never in a command.
 
+## Environments
+
+Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. For `prod`, run the commands of steps 4, 5 (only the grant), 7, 8, 10, 11 and 12 again with `prod` in place of `dev` everywhere, `FEED_TITLE=LinkCast` in step 10, and the cover upload under `prod/`. The budget, the APIs, the Logging exclusion, the bucket, Firestore and the image are shared. A project that has the resources with the old names is moved with [the migration of the dev names](pipeline.md#migration-of-the-dev-names).
+
 ## Choices of the design
 
 - Region: `europe-west1` (Belgium) for every regional resource. The location of the bucket and of Firestore cannot be changed afterwards.
 - Budget: **$5 per month**, with alerts at 50%, 90% and 100% of actual spending and at 100% of forecast spending.
-- Service account `linkcast-run` gets `roles/datastore.user` in step 6. It is not used by #1; it is granted now so that later issues need no other IAM change. You may skip that one binding and grant it later.
+- One service account for the feed service of each environment, `linkcast-feed-<env>`. It gets no `roles/datastore.user` until a feed reads Firestore (#13).
+- The feed token is one secret for each environment, `feed-token-<env>`, with its own value.
 - Cloud Run: minimum 0 and maximum 1 instance, 512 MiB, 1 vCPU, CPU only during requests.
 - Cloud Build is a fallback of step 9 for the first setup, used when Docker cannot push the image, and the build of every run of `gcp-deploy.sh` ("Updating the service"). Only the resources and IAM roles named here are created, with one temporary exception: the Cloud Build API and its bucket, enabled and removed again within step 9 or within each run of the script. No service account key is ever created.
 
@@ -87,7 +91,7 @@ Run the second command only if the first one lists the API. Expected after that:
 
 ## Step 3: Logging exclusion for the request log
 
-Cloud Run's automatic request log records the full address, and so the token. Exclude it now, before the service exists.
+Cloud Run's automatic request log records the full address, and so the token. Exclude it now, before the service exists. The filter names the feed services of both environments, and `linkcast`, the name used before them: it stays until that service is deleted.
 
 In the console: Logging, Logs Router: edit the `_Default` sink, and under "Exclusion filters" add:
 
@@ -96,14 +100,14 @@ In the console: Logging, Logs Router: edit the `_Default` sink, and under "Exclu
 
 ```text
 resource.type="cloud_run_revision"
-resource.labels.service_name="linkcast"
+resource.labels.service_name=("linkcast" OR "linkcast-feed-dev" OR "linkcast-feed-prod")
 logName="projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests"
 ```
 
 The console does not expand `$PROJECT_ID`. This line prints the filter with the real project id, to copy into the console (the output is for your terminal only, never for GitHub):
 
 ```bash
-printf '%s\n' 'resource.type="cloud_run_revision"' 'resource.labels.service_name="linkcast"' "logName=\"projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests\""
+printf '%s\n' 'resource.type="cloud_run_revision"' 'resource.labels.service_name=("linkcast" OR "linkcast-feed-dev" OR "linkcast-feed-prod")' "logName=\"projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests\""
 ```
 
 An equivalent form of the last line is `log_id("run.googleapis.com/requests")`.
@@ -113,11 +117,11 @@ Expected: the exclusion is listed on the `_Default` sink, enabled. The service's
 ## Step 4: Service account
 
 ```bash
-gcloud iam service-accounts create linkcast-run \
-  --display-name="LinkCast Cloud Run service"
+gcloud iam service-accounts create linkcast-feed-dev \
+  --display-name="LinkCast feed service (dev)"
 ```
 
-Expected: `Created service account [linkcast-run].` The address of the new account is what `$SA` holds.
+Expected: `Created service account [linkcast-feed-dev].` Its address is `linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com`.
 
 ## Step 5: Bucket
 
@@ -128,23 +132,22 @@ gcloud storage buckets create "gs://$BUCKET_NAME" \
   --public-access-prevention
 
 gcloud storage buckets add-iam-policy-binding "gs://$BUCKET_NAME" \
-  --member="serviceAccount:$SA" \
-  --role="roles/storage.objectViewer"
+  --member="serviceAccount:linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/storage.objectViewer" \
+  --condition="title=linkcast-feed-dev,expression=resource.type == 'storage.googleapis.com/Bucket' || resource.name.startsWith('projects/_/buckets/$BUCKET_NAME/objects/dev/')"
 ```
 
-Expected: a `Creating` line with your bucket name, then the updated IAM policy listing the binding. The bucket is private; only `linkcast-run` can read it, and only this bucket.
+Expected: a `Creating` line with your bucket name, then the updated IAM policy listing the binding with its condition. The bucket is private.
+
+What the condition allows, exactly. Cloud Storage checks `storage.objects.list` on the bucket, not on the objects, and a condition cannot limit a listing to a prefix. So the first half of the expression lets the account list **the whole bucket**: it can see the names and the metadata (size, dates, checksums) of every object, those under `prod/` too. The second half lets it read the **contents** of the objects under `dev/` only. It cannot read the contents of anything else, and it can write nothing. The service itself lists only its own folder.
 
 ## Step 6: Firestore
 
 ```bash
 gcloud firestore databases create --location="$REGION" --type=firestore-native
-
-gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:$SA" \
-  --role="roles/datastore.user" --condition=None
 ```
 
-Expected: the `(default)` database is created in Native mode and stays empty; the policy output lists `roles/datastore.user` for `linkcast-run`. #1 writes nothing in it.
+Expected: the `(default)` database is created in Native mode and stays empty. The feed service gets no `roles/datastore.user` until a feed reads Firestore (#13). The database is shared by the environments, kept apart by the `environment` field of the documents; IAM does not limit it per environment.
 
 ## Step 7: Secret with the feed token
 
@@ -152,29 +155,29 @@ Make the token in Cloud Shell and store it directly, without printing it. **The 
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" \
-  | gcloud secrets create feed-token --data-file=-
+  | gcloud secrets create feed-token-dev --data-file=-
 ```
 
 To keep the secret in the region only, run this command instead of the one above:
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" \
-  | gcloud secrets create feed-token --data-file=- \
+  | gcloud secrets create feed-token-dev --data-file=- \
     --replication-policy=user-managed --locations="$REGION"
 ```
 
 Then give the service account access:
 
 ```bash
-gcloud secrets add-iam-policy-binding feed-token \
-  --member="serviceAccount:$SA" \
+gcloud secrets add-iam-policy-binding feed-token-dev \
+  --member="serviceAccount:linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/secretmanager.secretAccessor"
 ```
 
-Expected: `Created secret [feed-token].`, `Created version [1] of the secret [feed-token].`, then the policy listing the binding. To use the token in steps 11 and 12 read it into a shell variable of the same Cloud Shell session, never into a file or a message:
+Expected: `Created secret [feed-token-dev].`, `Created version [1] of the secret [feed-token-dev].`, then the policy listing the binding. To use the token in steps 11 and 12 read it into a shell variable of the same Cloud Shell session, never into a file or a message:
 
 ```bash
-FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token)
+FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token-dev)
 ```
 
 Never write the token in the repository, on GitHub or in a chat.
@@ -182,7 +185,7 @@ Never write the token in the repository, on GitHub or in a chat.
 ## Step 8: Upload the test episode and the cover
 
 ```bash
-gcloud storage cp infra/test-episode.mp3 "gs://$BUCKET_NAME/test/test-episode.mp3"
+gcloud storage cp infra/test-episode.mp3 "gs://$BUCKET_NAME/dev/test-episode.mp3"
 ```
 
 Expected: a `Copying file://infra/test-episode.mp3 to ...` line with the destination in your bucket, and a completion line.
@@ -190,7 +193,7 @@ Expected: a `Copying file://infra/test-episode.mp3 to ...` line with the destina
 Then upload the cover, from the checkout:
 
 ```bash
-gcloud storage cp assets/cover-art/linkcast-cover-3000.png "gs://$BUCKET_NAME/test/linkcast-cover-v1.png"
+gcloud storage cp assets/cover-art/linkcast-cover-3000.png "gs://$BUCKET_NAME/dev/linkcast-cover-v1.png"
 ```
 
 Expected: a `Copying file://assets/cover-art/linkcast-cover-3000.png to ...` line with the destination in your bucket, and a completion line. The name must be the one the feed uses: the setting `COVER_FILE`, which defaults to `linkcast-cover-v1.png`. The deploy command of step 10 does not set it, so the default applies.
@@ -254,7 +257,7 @@ On 2026-11-28 the push ended with a connection refused error, while `curl` to th
 
    It asks to enable the Cloud Build API: answering yes is your choice at run time. Right after the API is enabled a `PERMISSION_DENIED` can appear: wait a few minutes and retry. If it persists, stop. Do not grant roles to any account: that is an IAM change, which needs its own issue.
 
-   The command creates a bucket named `<project id>_cloudbuild`, uploads the checkout to it (filtered by `.gitignore`, because the repository has no `.gcloudignore`, so the local `setup.sh` is not uploaded) and runs the build as a Google-managed service account, not as `linkcast-run`.
+   The command creates a bucket named `<project id>_cloudbuild`, uploads the checkout to it (filtered by `.gitignore`, because the repository has no `.gcloudignore`, so the local `setup.sh` is not uploaded) and runs the build as a Google-managed service account, not as an account of LinkCast.
 
 3. Check that the image is there (the `v1` tag is listed):
 
@@ -278,38 +281,38 @@ On 2026-11-28 the push ended with a connection refused error, while `curl` to th
 ## Step 10: Deploy the service
 
 ```bash
-gcloud run deploy linkcast \
+gcloud run deploy linkcast-feed-dev \
   --image="$IMAGE" \
   --region="$REGION" \
-  --service-account="$SA" \
-  --set-env-vars="AUDIO_BUCKET=$BUCKET_NAME,AUDIO_PREFIX=test/" \
-  --set-secrets=FEED_TOKEN=feed-token:latest \
+  --service-account="linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --set-env-vars="AUDIO_BUCKET=$BUCKET_NAME,AUDIO_PREFIX=dev/,FEED_TITLE=LinkCast (dev)" \
+  --set-secrets=FEED_TOKEN=feed-token-dev:latest \
   --min-instances=0 --max-instances=1 \
   --memory=512Mi --cpu=1 --cpu-throttling \
   --allow-unauthenticated
 ```
 
-Expected: `Service [linkcast] revision [linkcast-00001-...] has been deployed and is serving 100 percent of traffic.` and a line `Service URL: ...`. Public access (`roles/run.invoker` for `allUsers` on this service only) is needed because a podcast app cannot log in; the token is the protection. If the command asks to enable an API or to create a repository, answer no and stop: it means a step above was missed.
+Expected: `Service [linkcast-feed-dev] revision [linkcast-feed-dev-00001-...] has been deployed and is serving 100 percent of traffic.` and a line `Service URL: ...`. Public access (`roles/run.invoker` for `allUsers` on this service only) is needed because a podcast app cannot log in; the token is the protection. If the command asks to enable an API or to create a repository, answer no and stop: it means a step above was missed.
 
 **`--max-instances=1` must be in the command.** Without it Cloud Run applies its own default maximum (the first setup ended up with 20), and the cost ceiling of the design is lost. Check the maximum of the live revision; the expected output is `1`:
 
 ```bash
-gcloud run services describe linkcast --region="$REGION" \
+gcloud run services describe linkcast-feed-dev --region="$REGION" \
   --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale")'
 ```
 
 If it prints `1`, you are done. If it prints another value, run this fix:
 
 ```bash
-gcloud run services update linkcast --region="$REGION" --max-instances=1
+gcloud run services update linkcast-feed-dev --region="$REGION" --max-instances=1
 ```
 
-A second way to read the value is the console: Cloud Run, the service `linkcast`, Revisions. The `--format` path above is verified on the first run; if it prints nothing, read the value in the console and, if it is not 1, run the fix above.
+A second way to read the value is the console: Cloud Run, the service `linkcast-feed-dev`, Revisions. The `--format` path above is verified on the first run; if it prints nothing, read the value in the console and, if it is not 1, run the fix above.
 
 Keep the address in a shell variable of the same session:
 
 ```bash
-SERVICE_URL=$(gcloud run services describe linkcast --region="$REGION" --format='value(status.url)')
+SERVICE_URL=$(gcloud run services describe linkcast-feed-dev --region="$REGION" --format='value(status.url)')
 ```
 
 ## Step 11: Checks from Cloud Shell
@@ -354,24 +357,24 @@ gcloud services list --enabled --filter=cloudtrace.googleapis.com
 
 Expected: empty output.
 
-Also check that the request log is not recording the token: in Logging, the log `run.googleapis.com/requests` of the service `linkcast` must show no new entries for these requests.
+Also check that the request log is not recording the token: in Logging, the log `run.googleapis.com/requests` of the service `linkcast-feed-dev` must show no new entries for these requests.
 
 ## Step 12: Castamatic test (PA16)
 
 Done on the iPhone. The full address is `<SERVICE_URL>/feed/<FEED_TOKEN>/feed.xml`; send it to the phone by a private channel you trust and do not post it anywhere. Do not send it through apps that fetch link previews on their servers.
 
-1. **Subscribe with the token in the address.** In Castamatic add a podcast by address and paste the full address. Expected: the show "LinkCast (test)" appears with one episode and with its cover.
+1. **Subscribe with the token in the address.** In Castamatic add a podcast by address and paste the full address. Expected: the show "LinkCast (dev)" appears with one episode and with its cover.
 2. **Download with the same token.** Download the test episode and play it to the end. Expected: it downloads and plays; the service's log shows `episode` requests answered 200 or 206.
 3. **Refresh in the background.** In Cloud Shell upload a second copy under another name, without deploying:
 
    ```bash
-   gcloud storage cp "gs://$BUCKET_NAME/test/test-episode.mp3" "gs://$BUCKET_NAME/test/test-episode-2.mp3"
+   gcloud storage cp "gs://$BUCKET_NAME/dev/test-episode.mp3" "gs://$BUCKET_NAME/dev/test-episode-2.mp3"
    ```
 
    Do not open Castamatic. Expected: within a few hours it shows the second episode (notification or badge). Then delete the second copy:
 
    ```bash
-   gcloud storage rm "gs://$BUCKET_NAME/test/test-episode-2.mp3"
+   gcloud storage rm "gs://$BUCKET_NAME/dev/test-episode-2.mp3"
    ```
 
 4. **The token is required.** From Safari on the iPhone or from Cloud Shell, the feed and the MP3 with a wrong token and without a token answer 404 (the checks of step 11).
@@ -404,8 +407,10 @@ After a merge to `main`, `gcp-deploy.sh` rebuilds the image with Cloud Build, re
 Run it from your own terminal, logged in with `gcloud` there. The script never logs in or out:
 
 ```bash
-./gcp-deploy.sh
+./gcp-deploy.sh dev
 ```
+
+The argument is the environment, `dev` or `prod`; anything else is refused. The script deploys `linkcast-feed-<env>` with `AUDIO_PREFIX=<env>/`, the `FEED_TITLE` of `config/<env>.env`, the secret `feed-token-<env>` and the account `linkcast-feed-<env>`, and its checks read `<env>/test-episode.mp3`, so that file and the cover must be in the folder. It does not make a new service public: the first deploy of an environment is step 10.
 
 What it needs:
 
@@ -414,7 +419,7 @@ What it needs:
 - A clean checkout: the script brings it to the latest `main` and refuses to run with local changes.
 - An active gcloud account in your own terminal, and no application default credentials.
 
-What it does and prints: the steps run in this order: `terminal` (refuses to run in a session or without a terminal), `checkout` (clean tree, then the pull of `main`), `confirm`, `variables`, `account`, `build`, `deploy`, `checks`, `result` and `cleanup`. The `confirm` step comes after the pull: it prints what the run will do and asks you to type `deploy`; anything else ends the run with nothing changed. The script does not print a line for each step: it prints `check ok` or `check FAILED` for each check of step 11, and on a failure `FAILED at step: <name>`. The image is tagged with the commit. The service is deployed with a maximum of one instance, and the checks of step 11 must pass. At the end it prints the revision name and the image tag. The feed token, the service address and the project id are never printed. The cleanup disables the Cloud Build API again only if this run enabled it (it leaves it as it was otherwise), deletes its bucket and compares the enabled APIs with the list taken before the build.
+What it does and prints: the steps run in this order: `terminal` (refuses to run in a session or without a terminal), `checkout` (clean tree, then the pull of `main`), `config`, `confirm`, `variables`, `account`, `build`, `deploy`, `checks`, `result` and `cleanup`. The `confirm` step comes after the pull: it prints what the run will do and asks you to type `deploy`; anything else ends the run with nothing changed. The script does not print a line for each step: it prints `check ok` or `check FAILED` for each check of step 11, and on a failure `FAILED at step: <name>`. The image is tagged with the commit. The service is deployed with a maximum of one instance, and the checks of step 11 must pass. At the end it prints the revision name and the image tag. The feed token, the service address and the project id are never printed. The cleanup disables the Cloud Build API again only if this run enabled it (it leaves it as it was otherwise), deletes its bucket and compares the enabled APIs with the list taken before the build.
 
 If it fails:
 
@@ -439,16 +444,16 @@ Add a new version and deploy a new revision. The old address stops working and C
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" \
-  | gcloud secrets versions add feed-token --data-file=-
+  | gcloud secrets versions add feed-token-dev --data-file=-
 
-gcloud run services update linkcast --region="$REGION" \
-  --set-secrets=FEED_TOKEN=feed-token:latest
+gcloud run services update linkcast-feed-dev --region="$REGION" \
+  --set-secrets=FEED_TOKEN=feed-token-dev:latest
 ```
 
-Expected: `Created version [2] of the secret [feed-token].` and a new revision serving 100 percent of traffic. Before running the checks of step 11 again, read the new token into the shell variable (the old value no longer works):
+Expected: `Created version [2] of the secret [feed-token-dev].` and a new revision serving 100 percent of traffic. Before running the checks of step 11 again, read the new token into the shell variable (the old value no longer works):
 
 ```bash
-FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token)
+FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token-dev)
 ```
 
 ## Changing the cover
@@ -456,22 +461,22 @@ FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token)
 A new cover always gets a new name, so that apps fetch the new image instead of keeping the old one (the service tells them to cache it for a year). Upload the new PNG under the next number, point the service at it, and check it:
 
 ```bash
-gcloud storage cp assets/cover-art/linkcast-cover-3000.png "gs://$BUCKET_NAME/test/linkcast-cover-v2.png"
+gcloud storage cp assets/cover-art/linkcast-cover-3000.png "gs://$BUCKET_NAME/dev/linkcast-cover-v2.png"
 
-gcloud run services update linkcast --region="$REGION" \
+gcloud run services update linkcast-feed-dev --region="$REGION" \
   --update-env-vars=COVER_FILE=linkcast-cover-v2.png
 ```
 
 Expected: a completion line for the upload, then a new revision serving 100 percent of traffic. Run the cover check of step 11 again with the new name (read the token into the shell variable first if the session is new); it must print `200 image/png`. Refresh the show in the podcast app. The old object can be deleted once the app shows the new cover.
 
-**For a project that already exists** (set up before the cover), run in this order: the cover upload command of step 8, set `COVER_FILE` as above, then run `./gcp-deploy.sh` as described in [Updating the service](#updating-the-service) instead of steps 9 to 11 (new image, deploy, checks), then refresh the show in the podcast app.
+**For a project that already exists** (set up before the cover), run in this order: the cover upload command of step 8, set `COVER_FILE` as above, then run `./gcp-deploy.sh dev` as described in [Updating the service](#updating-the-service) instead of steps 9 to 11 (new image, deploy, checks), then refresh the show in the podcast app.
 
 ## Teardown
 
 If the project is abandoned, remove every resource of this runbook. If the Cloud Build fallback of step 9 was used and not cleaned up, start with it. The first line prints an error if one of the variables is empty (for example after skipping `source setup.sh`). In an interactive shell it does not stop the lines pasted after it, so if you see the error, stop, run `source setup.sh` and start again; the `:?` in the bucket address then refuses an empty name as well:
 
 ```bash
-: "${PROJECT_ID:?}" "${REGION:?}" "${BUCKET_NAME:?}" "${SA:?}"
+: "${PROJECT_ID:?}" "${REGION:?}" "${BUCKET_NAME:?}"
 gcloud services disable cloudbuild.googleapis.com
 gcloud storage rm --recursive "gs://${PROJECT_ID:?}_cloudbuild"
 gcloud storage ls | grep _cloudbuild
@@ -479,24 +484,15 @@ gcloud storage ls | grep _cloudbuild
 
 The `grep` should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too. If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
 
-Then, in this order:
+Then, in this order (if `prod` was set up, run the lines that name `dev` again with `prod`; remove the [pipeline](pipeline.md#pipeline-teardown) first if it was set up):
 
 ```bash
-gcloud run services delete linkcast --region="$REGION"
+gcloud run services delete linkcast-feed-dev --region="$REGION"
 gcloud artifacts repositories delete linkcast --location="$REGION"
-gcloud secrets delete feed-token
+gcloud secrets delete feed-token-dev
 gcloud storage rm --recursive "gs://${BUCKET_NAME:?}"
 gcloud firestore databases delete --database='(default)'
-```
-
-Before the service account is deleted, remove its project-level binding (the deletion does not remove it, and it would stay in the policy as a deleted account):
-
-```bash
-gcloud projects remove-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:$SA" \
-  --role="roles/datastore.user" --condition=None
-
-gcloud iam service-accounts delete "$SA"
+gcloud iam service-accounts delete "linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com"
 ```
 
 Then in the console: delete the Logging exclusion `linkcast-request-log` from the `_Default` sink, delete the budget, and optionally disable the APIs enabled in step 2 (Cloud Trace must stay off). The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.

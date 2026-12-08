@@ -1,4 +1,4 @@
-"""``linkcast-entry``: a Cloud Run function that checks the token, counts the link and starts the workflow.
+"""``linkcast-entry-<env>``: a Cloud Run function that checks the token, counts the link and starts the workflow.
 
 ``POST /links`` with ``{"url", "brief"}`` and ``Authorization: Bearer <token>``
 counts the link against the daily limit and starts one execution of the

@@ -5,7 +5,15 @@
 - Only the maintainer administers it, from the console or Cloud Shell.
 - The project id is kept by the maintainer and is not written in this repository, which is public.
 
-## What issue #1 creates
+## Names per environment (#143)
+
+- Every deployed resource of an environment ends in `-dev` or `-prod`.
+- Every object path in the pipeline bucket and in the feed bucket starts with `dev/` or `prod/`.
+- The Firestore collections (`links`, `daily_limits`), the BigQuery table `linkcast.step_runs`, the two buckets and the Artifact Registry images are shared, kept apart by the `environment` field, the `<env>-` prefix of the daily counter and the folder.
+
+Storage permissions are limited to the folder of the environment by IAM conditions. Firestore and BigQuery permissions are not limited per environment.
+
+## The feed service
 
 The maintainer creates these resources by hand, following [`infra/setup.md`](../infra/setup.md). No session creates or changes anything in the project. The region is `europe-west1`.
 
@@ -13,16 +21,16 @@ The maintainer creates these resources by hand, following [`infra/setup.md`](../
 |---|---|
 | Budget, $5 per month | Alerts at 50%, 90%, 100% of actual and 100% of forecast spending; it only warns |
 | APIs: Cloud Run, Firestore, Secret Manager, Artifact Registry | Needed by the resources below. Cloud Trace stays off: trace spans carry the request URL. The runbook checks before the deploy and in the final checks that the API is disabled, and disables it if it is enabled |
-| Logging exclusion for the request log of the service `linkcast` | Keeps the feed token out of the logs |
-| Service account `linkcast-run` | The only identity of the service |
-| Private Cloud Storage bucket | Holds the test MP3 and the cover under `test/` |
-| Firestore `(default)` database, Native mode | Empty; ready for later issues |
-| Secret `feed-token` in Secret Manager | The feed token, read by the service at start |
-| Artifact Registry repository `linkcast`, keeping the last 2 images | Holds the container image |
-| Cloud Run service `linkcast` | Serves the feed and the MP3 files, only with the right token |
+| Logging exclusion `linkcast-request-log` for the request log of `linkcast-feed-dev` and `linkcast-feed-prod` | Keeps the feed token out of the logs |
+| Service account `linkcast-feed-<env>` | The only identity of the feed service of an environment |
+| Private Cloud Storage bucket (shared) | Holds the episodes, the test MP3 and the cover under `dev/` or `prod/` |
+| Firestore `(default)` database, Native mode (shared) | Not read by the feed service |
+| Secret `feed-token-<env>` in Secret Manager | The feed token of an environment, read by its service at start |
+| Artifact Registry repository `linkcast`, keeping the last 2 images (shared) | Holds the container image |
+| Cloud Run service `linkcast-feed-<env>` | Serves the feed and the MP3 files of its folder, only with the right token. Its channel title is `LinkCast (dev)` or `LinkCast` |
 | Cloud Build API and its bucket (`<project id>_cloudbuild` or `<project id>_<region>_cloudbuild`) | Temporary: enabled during each run of `gcp-deploy.sh` (only if it was not already enabled) and during the fallback of step 9 (if Docker cannot push); at the end of each, the bucket is deleted (both name forms of the runbook) and the API is disabled if that run enabled it. The image tag is the commit for every deploy made with the script |
 
-IAM roles: `roles/storage.objectViewer` on the bucket, `roles/secretmanager.secretAccessor` on the secret and `roles/datastore.user` on the project (optional: not used by #1, the maintainer may skip it and grant it with #3 or #4), all for `linkcast-run`; `roles/run.invoker` for `allUsers` on the service only. No service account key is created.
+IAM roles of `linkcast-feed-<env>`: `roles/storage.objectViewer` on the feed bucket with a condition (it lists the whole bucket, so it sees the names and metadata of every object, and reads the contents under `<env>/` only) and `roles/secretmanager.secretAccessor` on `feed-token-<env>`. It has no Firestore role until a feed reads Firestore (#13). `roles/run.invoker` for `allUsers` is on `linkcast-feed-<env>` and `linkcast-entry-<env>` only. No service account key is created.
 
 The runbook takes the project id, the region, the bucket name and two derived values from shell variables. The maintainer copies [`infra/env.example.sh`](../infra/env.example.sh) to a local `setup.sh`, fills it in and sources it. Git ignores `setup.sh`; it holds the real values and is never committed.
 
@@ -34,4 +42,4 @@ The resources exist only once the maintainer has run the runbook; this page does
 
 ## The pipeline (#111)
 
-The walking skeleton of the core workflow adds a bucket, a BigQuery dataset, three service accounts, a Workflows workflow, a Cloud Run function and five Cloud Run services. The design is in [`docs/core-workflow.md`](core-workflow.md) and the steps the maintainer runs by hand are in [`infra/pipeline.md`](../infra/pipeline.md).
+The walking skeleton of the core workflow adds a bucket and a BigQuery dataset, shared by the environments, and for each environment three service accounts (`linkcast-entry-<env>`, `linkcast-workflow-<env>`, `linkcast-step-<env>`), a Workflows workflow `linkcast-episode-<env>`, a Cloud Run function `linkcast-entry-<env>` and five Cloud Run services `linkcast-step-<step>-<env>`. The pipeline bucket deletes its objects 30 days after they were created. The design is in [`docs/core-workflow.md`](core-workflow.md) and the steps the maintainer runs by hand are in [`infra/pipeline.md`](../infra/pipeline.md).

@@ -10,8 +10,8 @@ Every responsibility has one owner.
 
 | Responsibility | Owner |
 |---|---|
-| Start: receive a link and start its run | `linkcast-entry` |
-| Daily limit: count the links of the day, reject those over the limit | `linkcast-entry` |
+| Start: receive a link and start its run | `linkcast-entry-<env>` |
+| Daily limit: count the links of the day, reject those over the limit | `linkcast-entry-<env>` |
 | Registration: link id, request file, Firestore document, duplicate check | the workflow |
 | Order of the steps, input and parameters of each | the workflow |
 | Retries, transient and permanent errors | the workflow |
@@ -19,7 +19,7 @@ Every responsibility has one owner.
 | `request/` and `outcome/` folders | the workflow |
 | The folder of a step (`extraction/` ... `feed/`) | that step's service, and only it |
 | Bounding parallel work: instances and concurrency | the deploy settings of each step service, from `config/` |
-| Building the feed and serving the MP3 files | `linkcast` (existing, read-only; unchanged by the skeleton) |
+| Building the feed and serving the MP3 files | `linkcast-feed-<env>` (the feed service, read-only) |
 
 ## Parts
 
@@ -30,7 +30,7 @@ Every responsibility has one owner.
 | `linkcast-step-<step>-<env>` | Five private Cloud Run services, one image each (`src/linkcast/pipeline/dockerfiles/`): `extraction`, `translation`, `audio`, `mp3`, `feed`. |
 | Pipeline bucket | Private. Objects are `<environment>/<folder>/<link id>.txt`; one folder per step, plus `request/` and `outcome/`. |
 | Firestore `links` | One document per link: `url`, `brief`, `environment`, `execution`, `status` (`pending`, `running`, `processed`, `failed`, `rejected`), `stage` (`register` or a step name), `outputs`, `metadata`, `error`, `created`, `updated`. Written only by the workflow. |
-| Firestore `daily_limits` | One document per environment and calendar day in Europe/Rome, `<environment>-<YYYY-MM-DD>`: `count`, `limit`, `updated`. Incremented in a transaction only while `count` is below `DAILY_EPISODE_LIMIT`; written only by `linkcast-entry`. It is never reset: a new day is a new document. |
+| Firestore `daily_limits` | One document per environment and calendar day in Europe/Rome, `<environment>-<YYYY-MM-DD>`: `count`, `limit`, `updated`. Incremented in a transaction only while `count` is below `DAILY_EPISODE_LIMIT`; written only by `linkcast-entry-<env>`. It is never reset: a new day is a new document. |
 | BigQuery `linkcast.step_runs` | One row per event of a run (schema in `src/linkcast/pipeline/step_runs.schema.json`), written only by the workflow. |
 
 ## Registration and outcome
@@ -43,15 +43,15 @@ At the end of every run the workflow writes `<environment>/outcome/<link id>.txt
 
 `POST /` with `{"link_id", "input", "attempt", "params"}`. The step reads `input`, writes `<environment>/<step>/<link id>.<ext>` (`txt` for `extraction`, `translation` and `feed`, `mp3` for `audio` and `mp3`) and answers `200` with `{"output": "<object name>"}`. It writes no status and no tracking. The workflow treats `429`, `500`, `502`, `503`, `504`, a timeout and no connection as transient: it records the attempt, waits `STEP_RETRY_WAIT_SECONDS` and calls again, up to `STEP_MAX_RETRIES` times. Any other status, with `{"error": "<reason>"}`, is permanent and ends the run as failed. A step may also answer with `"metadata"`, which the workflow stores. Error reasons never contain the text of an article.
 
-Since #134 a real step may also read the request file `<environment>/request/<link id>.txt`, whatever its input (the extraction reads the URL, the mp3 step the brief), and is idempotent: if its output file already exists it returns it without calling an API. Errors: `429`, `5xx` and timeouts of downloads or Google APIs answer `503` (transient); everything else is `422` with a short reason (`too short: <n> words` under 150 words, `too long: <n> characters` over 60,000). The extraction downloads the page with `httpx` and takes the text with Trafilatura; the translation uses Cloud Translation and the audio and mp3 steps Cloud Text-to-Speech, with the text split in chunks by `text.py`; the feed step copies the episode to `<FEED_PREFIX>/<link id>.mp3` in the feed bucket. Design of the round: issue #134.
+Since #134 a real step may also read the request file `<environment>/request/<link id>.txt`, whatever its input (the extraction reads the URL, the mp3 step the brief), and is idempotent: if its output file already exists it returns it without calling an API. Errors: `429`, `5xx` and timeouts of downloads or Google APIs answer `503` (transient); everything else is `422` with a short reason (`too short: <n> words` under 150 words, `too long: <n> characters` over 60,000). The extraction downloads the page with `httpx` and takes the text with Trafilatura; the translation uses Cloud Translation and the audio and mp3 steps Cloud Text-to-Speech, with the text split in chunks by `text.py`; the feed step copies the episode to `<environment>/<link id>.mp3` in the feed bucket. Design of the round: issue #134.
 
 The mock adds one line (`<step> <link id> <UTC time> mock`) to the text it reads. It fails on purpose when the URL in the request line has `mock_fail=<step>:permanent` (every attempt) or `mock_fail=<step>:transient` (attempt 1 only). A step that is not in `MOCK_STEPS` runs its real code.
 
 ## Configuration
 
-`config/dev.env` and `config/prod.env` hold `ENVIRONMENT`, `MOCK_STEPS`, `STEP_MAX_RETRIES`, `STEP_TIMEOUT_SECONDS`, `STEP_RETRY_WAIT_SECONDS`, `STEP_MAX_INSTANCES`, `STEP_CONCURRENCY`, `DAILY_EPISODE_LIMIT` (`50` in dev, `20` in prod, D19), `TTS_VOICE` (`it-IT-Wavenet-A`) and `FEED_PREFIX` (`test`, no slash); no identifiers and no secrets. The services refuse to start without `ENVIRONMENT`, `MOCK_STEPS` and `PIPELINE_BUCKET`; a real step also needs its own variables: `GOOGLE_CLOUD_PROJECT` (translation), `TTS_VOICE` (audio, mp3), `FEED_BUCKET` and `FEED_PREFIX` (feed), checked only when the step is not a mock; the entry refuses to start without `ENVIRONMENT`, `DAILY_EPISODE_LIMIT` and `API_SECRET` (the secret is never in these files). `pipeline-deploy.sh` reads the file as data and passes the values to the services, the workflow and the entry, and uses the instance and concurrency limits as deploy settings of each step service (`--max-instances`, `--concurrency`, and `--timeout=600`; `STEP_TIMEOUT_SECONDS` is 540 in dev so a step stops itself first). It reads `BUCKET_NAME` of `setup.sh` as `FEED_BUCKET`. The values of `prod.env`, except the daily limit and the step concurrency (`8` in dev, where links sent together must not wait for the one instance; `1` in prod), are the development ones until the operation values are agreed with the maintainer.
+`config/dev.env` and `config/prod.env` hold `ENVIRONMENT`, `MOCK_STEPS`, `STEP_MAX_RETRIES`, `STEP_TIMEOUT_SECONDS`, `STEP_RETRY_WAIT_SECONDS`, `STEP_MAX_INSTANCES`, `STEP_CONCURRENCY`, `DAILY_EPISODE_LIMIT` (`50` in dev, `20` in prod, D19), `TTS_VOICE` (`it-IT-Wavenet-A`) and `FEED_TITLE` (the channel title of the feed service, `LinkCast (dev)` or `LinkCast`, read by `gcp-deploy.sh`); no identifiers and no secrets. The services refuse to start without `ENVIRONMENT`, `MOCK_STEPS` and `PIPELINE_BUCKET`; a real step also needs its own variables: `GOOGLE_CLOUD_PROJECT` (translation), `TTS_VOICE` (audio, mp3), `FEED_BUCKET` (feed), checked only when the step is not a mock; the entry refuses to start without `ENVIRONMENT`, `DAILY_EPISODE_LIMIT` and `API_SECRET` (the secret is never in these files). `pipeline-deploy.sh` reads the file as data and passes the values to the services, the workflow and the entry, and uses the instance and concurrency limits as deploy settings of each step service (`--max-instances`, `--concurrency`, and `--timeout=600`; `STEP_TIMEOUT_SECONDS` is 540 in dev so a step stops itself first). It reads `BUCKET_NAME` of `setup.sh` as `FEED_BUCKET`. The values of `prod.env`, except the daily limit and the step concurrency (`8` in dev, where links sent together must not wait for the one instance; `1` in prod), are the development ones until the operation values are agreed with the maintainer.
 
-Development and operation are two deployments (`-dev`, `-prod`) that share the bucket, Firestore and BigQuery, kept apart by the root folder `dev/` or `prod/` and the `environment` field.
+Development and operation are two deployments: every service, secret and service account ends in `-dev` or `-prod`, and each environment has its own feed service. They share the two buckets, Firestore, BigQuery and the images, kept apart by the root folder `dev/` or `prod/`, the `environment` field and the prefix of the daily counter.
 
 ## Parallel runs
 
@@ -61,17 +61,21 @@ Each link is its own execution, started only within the daily limit. A step serv
 
 | Account | Role | On |
 |---|---|---|
-| `linkcast-entry` | `roles/workflows.invoker` | the project |
-| `linkcast-entry` | `roles/datastore.user` | the project (the daily counter) |
-| `linkcast-entry` | `roles/secretmanager.secretAccessor` | the secret `linkcast-api-secret-<env>` of its environment only |
-| `allUsers` | `roles/run.invoker` | `linkcast-entry-<env>` only (the entry is public; the token is the check) |
-| `linkcast-workflow` | `roles/run.invoker` | each step service |
-| `linkcast-workflow` | `roles/datastore.user` | the project |
-| `linkcast-workflow` | `roles/bigquery.dataEditor` | the dataset `linkcast` |
-| `linkcast-workflow` | `roles/storage.objectUser` | the pipeline bucket |
-| `linkcast-step` | `roles/storage.objectUser` | the pipeline bucket |
-| `linkcast-step` | `roles/storage.objectUser` | the feed bucket (the feed step writes the episode) |
-| `linkcast-step` | `roles/cloudtranslate.user` | the project (Cloud Translation; Text-to-Speech needs no role) |
+| `linkcast-entry-<env>` | `roles/workflows.invoker` | the project |
+| `linkcast-entry-<env>` | `roles/datastore.user` | the project (the daily counter) |
+| `linkcast-entry-<env>` | `roles/secretmanager.secretAccessor` | the secret `linkcast-api-secret-<env>` of its environment only |
+| `allUsers` | `roles/run.invoker` | `linkcast-entry-<env>` and `linkcast-feed-<env>` only (public; the token is the check) |
+| `linkcast-workflow-<env>` | `roles/run.invoker` | each `linkcast-step-<step>-<env>` |
+| `linkcast-workflow-<env>` | `roles/datastore.user` | the project |
+| `linkcast-workflow-<env>` | `roles/bigquery.dataEditor` | the dataset `linkcast` |
+| `linkcast-workflow-<env>` | `roles/storage.objectUser` | the pipeline bucket, `<env>/` only |
+| `linkcast-step-<env>` | `roles/storage.objectUser` | the pipeline bucket, `<env>/` only |
+| `linkcast-step-<env>` | `roles/storage.objectUser` | the feed bucket, `<env>/` only (the feed step writes the episode) |
+| `linkcast-step-<env>` | `roles/cloudtranslate.user` | the project (Cloud Translation; Text-to-Speech needs no role) |
+| `linkcast-feed-<env>` | `roles/storage.objectViewer` | the feed bucket: contents under `<env>/`; the listing covers the whole bucket |
+| `linkcast-feed-<env>` | `roles/secretmanager.secretAccessor` | the secret `feed-token-<env>` |
+
+The storage conditions are in [infra/pipeline.md](../infra/pipeline.md) and [infra/setup.md](../infra/setup.md). Firestore and BigQuery roles are not limited per environment.
 
 ## Next
 

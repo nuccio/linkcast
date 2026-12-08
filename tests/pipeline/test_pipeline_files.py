@@ -119,13 +119,14 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
     names = [
         "ENVIRONMENT", "MOCK_STEPS", "STEP_MAX_RETRIES", "STEP_TIMEOUT_SECONDS",
         "STEP_RETRY_WAIT_SECONDS", "STEP_MAX_INSTANCES", "STEP_CONCURRENCY",
-        "DAILY_EPISODE_LIMIT", "TTS_VOICE", "FEED_PREFIX",
+        "DAILY_EPISODE_LIMIT", "TTS_VOICE", "FEED_TITLE",
     ]
     limits = {"dev": "50", "prod": "20"}  # decided by the maintainer on #14
     for env in ("dev", "prod"):
         text = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
-        values = dict(re.findall(r"^([A-Z_]+)=(\S*)$", text, flags=re.MULTILINE))
+        values = dict(re.findall(r"^([A-Z_]+)=(.*)$", text, flags=re.MULTILINE))
         assert list(values) == names
+        assert values["FEED_TITLE"] == {"dev": "LinkCast (dev)", "prod": "LinkCast"}[env]
         assert values["ENVIRONMENT"] == env
         assert values["STEP_MAX_INSTANCES"] == "1"
         assert values["STEP_CONCURRENCY"] == {"dev": "8", "prod": "1"}[env]
@@ -333,7 +334,7 @@ def test_deploy_script_requires_a_positive_daily_limit():
 
 def test_runbook_grants_the_entry_its_counter_and_checks_the_limit():
     body = RUNBOOK.read_text(encoding="utf-8")
-    grants = [block for block in runbook.bash_blocks(body) if "linkcast-entry@" in block]
+    grants = [block for block in runbook.bash_blocks(body) if "linkcast-entry-dev@" in block]
     assert any('--role="roles/datastore.user"' in block for block in grants)
     assert "429" in body and "daily_limits" in body
 
@@ -360,7 +361,7 @@ def test_runbook_creates_grants_checks_and_revokes_the_api_secret():
 
 def config_values(env: str) -> dict[str, str]:
     text = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
-    return dict(re.findall(r"^([A-Z_]+)=(\S*)$", text, flags=re.MULTILINE))
+    return dict(re.findall(r"^([A-Z_]+)=(.*)$", text, flags=re.MULTILINE))
 
 
 def test_dev_config_runs_real_steps():
@@ -368,19 +369,19 @@ def test_dev_config_runs_real_steps():
     assert values["MOCK_STEPS"] == ""
     assert values["STEP_TIMEOUT_SECONDS"] == "540"
     assert values["TTS_VOICE"] == "it-IT-Wavenet-A"
-    assert values["FEED_PREFIX"] == "test"
     assert values["DAILY_EPISODE_LIMIT"] == "50"
 
 
 def test_config_values_fit_the_deploy_regex():
     for env in ("dev", "prod"):
         for name, value in config_values(env).items():
-            assert re.fullmatch(r"[A-Za-z0-9,_-]*", value), (env, name)
+            pattern = r"[A-Za-z0-9 ()_-]+" if name == "FEED_TITLE" else r"[A-Za-z0-9,_-]*"
+            assert re.fullmatch(pattern, value), (env, name)
 
 
 def test_deploy_passes_the_real_step_variables():
     text = SCRIPT.read_text(encoding="utf-8")
-    for needle in ("FEED_BUCKET=${FEED_BUCKET}", "FEED_PREFIX=${FEED_PREFIX}",
+    for needle in ("FEED_BUCKET=${FEED_BUCKET}",
                    "TTS_VOICE=${TTS_VOICE}", "GOOGLE_CLOUD_PROJECT=${PROJECT_ID}", "--timeout=600"):
         assert needle in text, needle
     read_setup = text.split("read_setup() {")[1].split("read_config() {")[0]
@@ -415,3 +416,147 @@ def test_step_concurrency_fits_the_threads_of_every_step_image():
         for dockerfile in (REPO_ROOT / "src" / "linkcast" / "pipeline" / "dockerfiles").glob("*.Dockerfile"):
             threads = int(re.search(r"--threads (\d+)", dockerfile.read_text(encoding="utf-8")).group(1))
             assert concurrency <= threads, (env, dockerfile.name)
+
+
+def test_deploy_uses_the_accounts_of_the_environment():
+    code = script_code()
+    for start, account in (
+        ('gcloud run deploy "linkcast-step-', "linkcast-step"),
+        ('gcloud run deploy "linkcast-entry-', "linkcast-entry"),
+        ('gcloud workflows deploy "linkcast-episode-', "linkcast-workflow"),
+    ):
+        expected = f'--service-account="{account}-${{ENVIRONMENT}}@${{PROJECT_ID}}.iam.gserviceaccount.com"'
+        assert expected in command(code, start), account
+    assert not re.search(r"linkcast-(step|entry|workflow)@", code)
+    assert "FEED_PREFIX" not in code
+
+
+STORAGE_ROLE = re.compile(r"roles/storage\.object(?:User|Viewer)")
+
+
+def storage_grants(body: str) -> list[str]:
+    """Every command of the runbook that grants a storage role on a bucket."""
+    joined = "\n".join(runbook.bash_blocks(body))
+    joined = re.sub(r"\\\n\s*", " ", joined)
+    return [
+        line for line in joined.splitlines()
+        if "buckets add-iam-policy-binding" in line and STORAGE_ROLE.search(line)
+    ]
+
+
+def test_storage_grants_are_conditioned_on_the_folder_of_the_account():
+    grants = storage_grants(RUNBOOK.read_text(encoding="utf-8"))
+    assert grants
+    for grant in grants:
+        account = re.search(r"serviceAccount:linkcast-(step|workflow|feed)-(dev|prod)@", grant)
+        kind, env = account.groups()
+        if kind == "feed":
+            continue  # the next test: it also lists
+        bucket = re.search(r'"gs://(\$[A-Z_]+)"', grant).group(1)
+        # Exactly the folder of the account: no bucket branch, so no listing.
+        expected = f"expression=resource.name.startsWith('projects/_/buckets/{bucket}/objects/{env}/')\""
+        assert expected in grant, grant
+
+
+def test_feed_account_may_list_the_bucket_but_read_only_its_folder():
+    for path in (runbook.RUNBOOK, RUNBOOK):
+        grants = [
+            grant for grant in storage_grants(path.read_text(encoding="utf-8"))
+            if "linkcast-feed-" in grant
+        ]
+        assert len(grants) == 1, path.name
+        assert "serviceAccount:linkcast-feed-dev@" in grants[0]
+        assert "roles/storage.objectViewer" in grants[0]
+        assert (
+            "expression=resource.type == 'storage.googleapis.com/Bucket' || "
+            "resource.name.startsWith('projects/_/buckets/$BUCKET_NAME/objects/dev/')\""
+        ) in grants[0]
+
+
+def section(body: str, heading: str) -> str:
+    start = body.index(f"\n## {heading}")
+    end = body.find("\n## ", start + 1)
+    return body[start : end if end != -1 else len(body)]
+
+
+MIGRATION = "Migration of the dev names"
+MIGRATION_STEPS = [
+    "Extend the logging exclusion",
+    "Create feed-token-dev",
+    "Create the dev accounts and grants",
+    "Copy test/ to dev/",
+    "Deploy the pipeline and linkcast-feed-dev",
+    "Check",
+    "Subscribe the podcast app",
+    "Delete the old resources",
+]
+
+
+def test_migration_steps_are_complete_in_order_and_say_what_to_check():
+    body = section(RUNBOOK.read_text(encoding="utf-8"), MIGRATION)
+    found = re.findall(r"^### Migration (\d+): (.+)$", body, flags=re.MULTILINE)
+    assert [title for _, title in found] == MIGRATION_STEPS
+    assert [int(n) for n, _ in found] == list(range(1, 9))
+    parts = re.split(r"^### Migration \d+: .+$", body, flags=re.MULTILINE)[1:]
+    for title, part in zip(MIGRATION_STEPS, parts):
+        assert "Check:" in part, title
+
+
+EXCLUSION = 'resource.labels.service_name=("linkcast" OR "linkcast-feed-dev" OR "linkcast-feed-prod")'
+
+
+def test_exclusion_matches_the_old_and_the_new_feed_services():
+    setup = runbook.RUNBOOK.read_text(encoding="utf-8")
+    step3 = setup[setup.index("## Step 3:") : setup.index("## Step 4:")]
+    assert step3.count(EXCLUSION) == 2  # the filter and the line that prints it
+    assert 'service_name="linkcast"\n' not in setup
+
+
+def test_migration_extends_the_exclusion_before_any_deploy_of_the_feed_service():
+    body = section(RUNBOOK.read_text(encoding="utf-8"), MIGRATION)
+    first = body.index("### Migration 1:")
+    second = body.index("### Migration 2:")
+    assert EXCLUSION in body[first:second]
+    for deploy in ("gcloud run deploy", "./gcp-deploy.sh", "./pipeline-deploy.sh"):
+        assert body.index(deploy) > second, deploy
+        assert deploy not in body[:second]
+
+
+def test_pipeline_bucket_lifecycle_and_soft_delete_are_documented():
+    body = RUNBOOK.read_text(encoding="utf-8")
+    bucket = section(body, "Pipeline 2: Bucket")
+    assert '"age": 30' in bucket and "--lifecycle-file" in bucket
+    assert "2026-12-08" in bucket and "Soft Delete" in bucket
+
+
+def test_old_names_stay_only_in_the_migration():
+    """The shared names live on only where the maintainer removes them."""
+    old = re.compile(r"test/|FEED_PREFIX|linkcast-run|linkcast-(?:entry|workflow|step)(?![-\w])")
+    paths = [
+        "infra/setup.md", "infra/env.example.sh", "infra/pipeline.md", "docs/gcp-project.md",
+        "docs/core-workflow.md", "README.md", "CLAUDE.md", "config/dev.env", "config/prod.env",
+        "gcp-deploy.sh", "pipeline-deploy.sh",
+    ]
+    for name in paths:
+        body = (REPO_ROOT / name).read_text(encoding="utf-8")
+        if name == "infra/pipeline.md":
+            body = body.replace(section(body, MIGRATION), "")
+        # "pytest tests/" and "tests/app" are the test folder, not the old bucket folder.
+        body = re.sub(r"\btests/", "", body)
+        assert not old.search(body), (name, old.search(body))
+    for path in [
+        *(REPO_ROOT / "src").rglob("*.py"),
+        *(REPO_ROOT / "src").rglob("*Dockerfile"),
+        *(REPO_ROOT / "docs" / "diagrams").glob("*.svg"),
+    ]:
+        assert not old.search(path.read_text(encoding="utf-8")), path
+
+
+def test_deploy_script_accepts_the_title_line_of_the_config_files():
+    """The pipeline does not use FEED_TITLE, but must not refuse the file that holds it."""
+    code = script_code()
+    read_config = code[code.index("read_config() {") : code.index("step_account() {")]
+    skip = "[[ $line =~ ^FEED_TITLE=[A-Za-z0-9\\ ()_-]+$ ]] && continue"
+    assert read_config.index(skip) < read_config.index('die "a line of $file')
+    for env in ("dev", "prod"):
+        assert re.fullmatch(r"[A-Za-z0-9 ()_-]+", config_values(env)["FEED_TITLE"])

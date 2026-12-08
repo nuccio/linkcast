@@ -57,11 +57,11 @@ class FakeBucket:
 @pytest.fixture
 def blobs():
     return [
-        FakeBlob("test/test-episode.mp3", AUDIO, datetime(2026, 11, 1, 10, 0, tzinfo=timezone.utc)),
-        FakeBlob("test/second.mp3", b"abc", datetime(2026, 11, 2, 10, 0, tzinfo=timezone.utc)),
-        FakeBlob("test/notes.txt", b"x", datetime(2026, 11, 3, tzinfo=timezone.utc)),
-        FakeBlob("test/linkcast-cover-v1.png", COVER, datetime(2026, 11, 3, tzinfo=timezone.utc)),
-        FakeBlob("test/big.png", PNG_SIGNATURE + b"\0" * (2 * 1024 * 1024), datetime(2026, 11, 3, tzinfo=timezone.utc)),
+        FakeBlob("dev/test-episode.mp3", AUDIO, datetime(2026, 11, 1, 10, 0, tzinfo=timezone.utc)),
+        FakeBlob("dev/second.mp3", b"abc", datetime(2026, 11, 2, 10, 0, tzinfo=timezone.utc)),
+        FakeBlob("dev/notes.txt", b"x", datetime(2026, 11, 3, tzinfo=timezone.utc)),
+        FakeBlob("dev/linkcast-cover-v1.png", COVER, datetime(2026, 11, 3, tzinfo=timezone.utc)),
+        FakeBlob("dev/big.png", PNG_SIGNATURE + b"\0" * (2 * 1024 * 1024), datetime(2026, 11, 3, tzinfo=timezone.utc)),
         FakeBlob("other/outside.png", COVER, datetime(2026, 11, 3, tzinfo=timezone.utc)),
         FakeBlob("other/outside.mp3", b"x", datetime(2026, 11, 3, tzinfo=timezone.utc)),
     ]
@@ -77,6 +77,6 @@ def client(bucket):
     from linkcast.app import Config, create_app
     from linkcast.storage import AudioStorage
 
-    config = Config(feed_token=TOKEN, audio_bucket="fake-bucket")
+    config = Config(feed_token=TOKEN, audio_bucket="fake-bucket", audio_prefix="dev/", feed_title="LinkCast (dev)")
     app = create_app(config, AudioStorage(bucket, config.audio_prefix))
     return app.test_client()

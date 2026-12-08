@@ -85,6 +85,8 @@ def test_terminal_check_comes_first():
     main = text[text.index("main() {") :]
     assert main.index("step_terminal") < main.index("step_checkout")
     assert main.index("step_checkout") < main.index("step_confirm")
+    assert main.index("step_checkout") < main.index("read_config")
+    assert main.index("read_config") < main.index("step_confirm")
     assert main.index("step_confirm") < main.index("read_setup")
     assert main.index("read_setup") < main.index("step_account")
     assert main.index("step_account") < main.index("step_build")
@@ -191,7 +193,7 @@ def test_deploy_flags_and_live_maximum():
     assert "--max-instances=1" in text
     assert "--update-env-vars=" in text
     assert "--set-env-vars" not in script_text()
-    assert "--set-secrets=FEED_TOKEN=feed-token:latest" in text
+    assert '--set-secrets="FEED_TOKEN=feed-token-${ENVIRONMENT}:latest"' in text
     assert "--min-instances=0" in text
     assert "--memory=512Mi --cpu=1 --cpu-throttling" in text
     assert "autoscaling.knative.dev/maxScale" in text
@@ -381,3 +383,40 @@ def test_every_long_gcloud_call_is_preceded_by_a_progress_line():
             ), line
     assert found >= 4
     assert "Total time:" in code()
+
+
+def test_script_takes_dev_or_prod_and_refuses_anything_else():
+    terminal = function_body("step_terminal")
+    assert '[[ ${1:-} == "dev" || ${1:-} == "prod" ]] || die "$USAGE"' in terminal
+    assert 'USAGE="usage: ./gcp-deploy.sh dev|prod"' in code()
+    main = code()[code().index("main() {") :]
+    assert 'step_terminal "$@"' in main
+    assert 'read_config "$1"' in main
+    assert 'exec bash "$root/gcp-deploy.sh" "$@"' in function_body("step_checkout")
+
+
+def test_deploy_names_the_service_account_secret_and_folder_of_the_environment():
+    text = code()
+    assert 'SERVICE="linkcast-feed-${ENVIRONMENT}"' in text
+    assert 'SA="linkcast-feed-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com"' in text
+    assert 'gcloud run deploy "$SERVICE"' in text
+    assert '--service-account="$SA"' in text
+    assert "AUDIO_PREFIX=${ENVIRONMENT}/,FEED_TITLE=${FEED_TITLE}" in text
+    assert '--secret="feed-token-${ENVIRONMENT}"' in text
+    assert not re.search(r"gcloud run (deploy|services \w+) linkcast\b", text)
+    for old in ("test/", "linkcast-run", "--secret=feed-token "):
+        assert old not in script_text()
+
+
+def test_title_is_read_from_the_config_of_the_environment_as_data():
+    body = function_body("read_config")
+    assert 'config/$1.env' in body
+    assert "FEED_TITLE" in body and "BASH_REMATCH" in body
+    assert not re.search(r"\b(source|eval)\b", body)
+    pattern = re.search(r"=~ \^FEED_TITLE=\((\[.*?\]\+)\)\$", body)
+    assert pattern, "FEED_TITLE is matched by a closed set of characters"
+    for env, title in (("dev", "LinkCast (dev)"), ("prod", "LinkCast")):
+        config = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
+        assert f"\nFEED_TITLE={title}\n" in config
+    # The title is inside a comma-separated list of variables: no comma allowed.
+    assert "," not in pattern.group(1)

@@ -51,48 +51,38 @@ class FeedBucket:
         ]
 
 
-def context():
-    bucket = FakeBucket({f"dev/mp3/{LINK_ID}.mp3": MP3})
-    return StepContext(LINK_ID, "dev", bucket, f"dev/mp3/{LINK_ID}.mp3", "https://x.example/a", "")
+def context(env="dev"):
+    bucket = FakeBucket({f"{env}/mp3/{LINK_ID}.mp3": MP3})
+    return StepContext(LINK_ID, env, bucket, f"{env}/mp3/{LINK_ID}.mp3", "https://x.example/a", "")
 
 
-def test_episode_is_copied_to_the_feed_prefix():
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_episode_is_copied_to_the_folder_of_its_environment(env):
     feed_bucket = FeedBucket()
-    out = feed.run(context(), feed_bucket, "test")
-    assert feed_bucket.objects == {f"test/{LINK_ID}.mp3": MP3}
-    assert feed_bucket.content_types[f"test/{LINK_ID}.mp3"] == "audio/mpeg"
-    assert out == f"test/{LINK_ID}.mp3".encode("utf-8")
+    out = feed.run(context(env), feed_bucket)
+    assert feed_bucket.objects == {f"{env}/{LINK_ID}.mp3": MP3}
+    assert feed_bucket.content_types[f"{env}/{LINK_ID}.mp3"] == "audio/mpeg"
+    assert out == f"{env}/{LINK_ID}.mp3".encode("utf-8")
 
 
 def test_published_name_is_listed_by_the_feed_service():
     feed_bucket = FeedBucket()
-    feed.run(context(), feed_bucket, "test")
-    episodes = AudioStorage(feed_bucket, "test/").list_episodes()
+    feed.run(context(), feed_bucket)
+    episodes = AudioStorage(feed_bucket, "dev/").list_episodes()
     assert [e.name for e in episodes] == [LINK_ID]
 
 
 def test_storage_failure_is_a_step_error():
     with pytest.raises(feed.StepError) as error:
-        feed.run(context(), FeedBucket(google_exceptions.ServiceUnavailable("x")), "test")
+        feed.run(context(), FeedBucket(google_exceptions.ServiceUnavailable("x")))
     assert error.value.status == 503
 
 
-def test_feed_prefix_with_a_slash_is_refused(monkeypatch):
-    monkeypatch.setenv("ENVIRONMENT", "dev")
-    monkeypatch.setenv("MOCK_STEPS", "")
-    monkeypatch.setenv("PIPELINE_BUCKET", "b")
-    monkeypatch.setenv("FEED_BUCKET", "f")
-    monkeypatch.setenv("FEED_PREFIX", "test/")
-    with pytest.raises(RuntimeError, match="FEED_PREFIX"):
-        feed.create_app(FakeBucket(), FeedBucket())
-
-
-def test_real_feed_requires_its_variables(monkeypatch):
+def test_real_feed_requires_the_feed_bucket(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "dev")
     monkeypatch.setenv("MOCK_STEPS", "")
     monkeypatch.setenv("PIPELINE_BUCKET", "b")
     monkeypatch.delenv("FEED_BUCKET", raising=False)
-    monkeypatch.delenv("FEED_PREFIX", raising=False)
     with pytest.raises(RuntimeError, match="FEED_BUCKET"):
         feed.create_app(FakeBucket())
 
@@ -102,7 +92,6 @@ def test_real_step_publishes_through_the_app(monkeypatch):
     monkeypatch.setenv("MOCK_STEPS", "")
     monkeypatch.setenv("PIPELINE_BUCKET", "b")
     monkeypatch.setenv("FEED_BUCKET", "f")
-    monkeypatch.setenv("FEED_PREFIX", "test")
     bucket = FakeBucket(
         {f"dev/mp3/{LINK_ID}.mp3": MP3, f"dev/request/{LINK_ID}.txt": "https://x.example/a"}
     )
@@ -113,4 +102,4 @@ def test_real_step_publishes_through_the_app(monkeypatch):
     )
     assert response.status_code == 200
     assert response.get_json() == {"output": f"dev/feed/{LINK_ID}.txt"}
-    assert f"test/{LINK_ID}.mp3" in feed_bucket.objects
+    assert f"dev/{LINK_ID}.mp3" in feed_bucket.objects
