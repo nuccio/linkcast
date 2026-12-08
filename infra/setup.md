@@ -1,6 +1,8 @@
 # Runbook: GCP project and Castamatic test
 
-This runbook sets up the LinkCast infrastructure of issue #1 and proves that the privacy model (feed token in the address, private bucket) works in Castamatic. **The maintainer runs it by hand**, from the Google Cloud console and from Cloud Shell. Sessions never run any of it.
+This runbook sets up the LinkCast infrastructure of issue #1 and proves that the privacy model (feed token in the address, private bucket) works in Castamatic. **The maintainer runs it by hand**, from the Google Cloud console and from a shell. Sessions never run any of it.
+
+**Where the commands run.** In a shell logged in with `gcloud` as the owner of the project: Cloud Shell, or the owner's own terminal (one where `AGENT_ROLE` is empty). It needs the Google Cloud SDK with `gcloud` (its `gcloud storage` commands replace `gsutil`) and `bq`, plus `jq`, and the variables of `setup.sh` loaded (see "Before you start"); step 9 also uses Docker. Cloud Shell has all of these tools.
 
 ![Architecture of #1](../docs/diagrams/issue-1-architecture.svg)
 
@@ -17,7 +19,7 @@ Nothing real is written in this repository, which is public. Every command uses 
 | `BUCKET_NAME` | A globally unique bucket name you choose (used in step 5) |
 | `IMAGE` | The full name of the container image of step 9; derived from `REGION` and `PROJECT_ID` |
 
-Two more values are read from GCP into the shell and are never written in a file: `FEED_TOKEN` (step 7) and `SERVICE_URL` (step 10). In a new Cloud Shell session, go back to the checkout and load the variables again, then repeat the two read lines you need:
+Two more values are read from GCP into the shell and are never written in a file: `FEED_TOKEN` (step 7) and `SERVICE_URL` (step 10). In a new shell session, go back to the checkout and load the variables again, then repeat the two read lines you need:
 
 ```bash
 cd linkcast && source setup.sh
@@ -40,7 +42,7 @@ Every deployed resource of an environment ends in `-dev` or `-prod`, and its fil
 
 ## Before you start
 
-In Cloud Shell, clone `main`, make your local copy of the variables file, fill it in, load it and open the project:
+In the shell, clone `main`, make your local copy of the variables file, fill it in, load it and open the project:
 
 ```bash
 git clone https://github.com/nuccio/linkcast.git && cd linkcast
@@ -151,7 +153,7 @@ Expected: the `(default)` database is created in Native mode and stays empty. Th
 
 ## Step 7: Secret with the feed token
 
-Make the token in Cloud Shell and store it directly, without printing it. **The replication policy of a secret cannot be changed after the secret is created: choose now.** The default is automatic replication (what the first setup used):
+Make the token in the shell and store it directly, without printing it. **The replication policy of a secret cannot be changed after the secret is created: choose now.** The default is automatic replication (what the first setup used):
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" \
@@ -174,7 +176,7 @@ gcloud secrets add-iam-policy-binding feed-token-dev \
   --role="roles/secretmanager.secretAccessor"
 ```
 
-Expected: `Created secret [feed-token-dev].`, `Created version [1] of the secret [feed-token-dev].`, then the policy listing the binding. To use the token in steps 11 and 12 read it into a shell variable of the same Cloud Shell session, never into a file or a message:
+Expected: `Created secret [feed-token-dev].`, `Created version [1] of the secret [feed-token-dev].`, then the policy listing the binding. To use the token in steps 11 and 12 read it into a shell variable of the same shell session, never into a file or a message:
 
 ```bash
 FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token-dev)
@@ -205,7 +207,7 @@ gcloud artifacts repositories create linkcast \
   --repository-format=docker --location="$REGION"
 ```
 
-Expected: `Created repository [linkcast].` Now add a cleanup policy that keeps the last 2 images. A `Keep` policy alone deletes nothing, so the file has a `Delete` policy for everything else next to it. Create `~/cleanup.json` in Cloud Shell (your home directory, outside the repository):
+Expected: `Created repository [linkcast].` Now add a cleanup policy that keeps the last 2 images. A `Keep` policy alone deletes nothing, so the file has a `Delete` policy for everything else next to it. Create `~/cleanup.json` in the shell (your home directory, outside the repository):
 
 ```bash
 cat > "$HOME/cleanup.json" <<'EOF'
@@ -229,7 +231,7 @@ gcloud artifacts repositories set-cleanup-policies linkcast \
   --location="$REGION" --policy="$HOME/cleanup.json" --no-dry-run
 ```
 
-Expected: the command prints the two policies (`keep-last-2` and `delete-others`) now set on the repository; any image beyond the 2 most recent is deleted. Then build and push the image with Docker in Cloud Shell (it uses your own login and adds no IAM):
+Expected: the command prints the two policies (`keep-last-2` and `delete-others`) now set on the repository; any image beyond the 2 most recent is deleted. Then build and push the image with Docker in the shell (it uses your own login and adds no IAM):
 
 ```bash
 gcloud auth configure-docker "${REGION}-docker.pkg.dev"
@@ -315,7 +317,7 @@ Keep the address in a shell variable of the same session:
 SERVICE_URL=$(gcloud run services describe linkcast-feed-dev --region="$REGION" --format='value(status.url)')
 ```
 
-## Step 11: Checks from Cloud Shell
+## Step 11: Checks from the shell
 
 Run each check and compare with the expected status:
 
@@ -361,11 +363,11 @@ Also check that the request log is not recording the token: in Logging, the log 
 
 ## Step 12: Castamatic test (PA16)
 
-Done on the iPhone. The full address is `<SERVICE_URL>/feed/<FEED_TOKEN>/feed.xml`; send it to the phone by a private channel you trust and do not post it anywhere. Do not send it through apps that fetch link previews on their servers.
+Done on the iPhone. The full address is `<SERVICE_URL>/feed/<FEED_TOKEN>/feed.xml`; send it to the phone by a private channel you trust and do not post it anywhere. Do not send it through apps that fetch link previews on their servers. If you print the address in a terminal on the Mac, the token stays in the scrollback, so close the window afterwards.
 
 1. **Subscribe with the token in the address.** In Castamatic add a podcast by address and paste the full address. Expected: the show "LinkCast (dev)" appears with one episode and with its cover.
 2. **Download with the same token.** Download the test episode and play it to the end. Expected: it downloads and plays; the service's log shows `episode` requests answered 200 or 206.
-3. **Refresh in the background.** In Cloud Shell upload a second copy under another name, without deploying:
+3. **Refresh in the background.** In the shell upload a second copy under another name, without deploying:
 
    ```bash
    gcloud storage cp "gs://$BUCKET_NAME/dev/test-episode.mp3" "gs://$BUCKET_NAME/dev/test-episode-2.mp3"
@@ -377,7 +379,7 @@ Done on the iPhone. The full address is `<SERVICE_URL>/feed/<FEED_TOKEN>/feed.xm
    gcloud storage rm "gs://$BUCKET_NAME/dev/test-episode-2.mp3"
    ```
 
-4. **The token is required.** From Safari on the iPhone or from Cloud Shell, the feed and the MP3 with a wrong token and without a token answer 404 (the checks of step 11).
+4. **The token is required.** From Safari on the iPhone or from the shell, the feed and the MP3 with a wrong token and without a token answer 404 (the checks of step 11).
 5. **Who fetches the feed.** The user agents in the service's own log, for the `feed` requests and for the `file` requests of the cover, tell whether the refresh and the artwork come from the iPhone or from Castamatic's own servers (an app may fetch the artwork from its own servers). If it comes from their servers, the token leaves your devices: record this and decide whether it is acceptable.
 
 ### Recording the outcome
@@ -415,7 +417,7 @@ The argument is the environment, `dev` or `prod`; anything else is refused. The 
 What it needs:
 
 - The Google Cloud CLI (`gcloud`), `git` and `curl` installed on the Mac. Installing the CLI is not a login.
-- `setup.sh` in the checkout root, with the same values as in Cloud Shell (the script reads it as data and never runs it).
+- `setup.sh` in the checkout root, with the same values as for the steps above (the script reads it as data and never runs it).
 - A clean checkout: the script brings it to the latest `main` and refuses to run with local changes.
 - An active gcloud account in your own terminal, and no application default credentials.
 
@@ -424,7 +426,7 @@ What it does and prints: the steps run in this order: `terminal` (refuses to run
 If it fails:
 
 - It names the step that failed. After the `account` step, on every failure it keeps a log folder outside the repository and prints its path (the last lines). Read the log, then delete the folder: it can contain the project id and the service address.
-- If the `cleanup` step failed, finish it by hand on the Mac, in the same terminal, because the commands need the login. The commands of step 9 do not fit the Mac as written (they assume Cloud Shell), so use these. Load the variables, then disable Cloud Build and delete its bucket. The disable is needed only if the script enabled the API (it was not enabled before the run). Of the two `gcloud storage rm` commands one prints an error, because only one of the two bucket name forms exists; that is fine:
+- If the `cleanup` step failed, finish it by hand on the Mac, in the same terminal, because the commands need the login. The commands of step 9 do not fit here as written (they rely on the project set in the shell and on the API list of that step), so use these. Load the variables, then disable Cloud Build and delete its bucket. The disable is needed only if the script enabled the API (it was not enabled before the run). Of the two `gcloud storage rm` commands one prints an error, because only one of the two bucket name forms exists; that is fine:
 
   ```bash
   source setup.sh

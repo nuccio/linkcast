@@ -26,7 +26,7 @@ STEPS = [
     "Upload the test episode and the cover",
     "Artifact Registry and image",
     "Deploy the service",
-    "Checks from Cloud Shell",
+    "Checks from the shell",
     "Castamatic test (PA16)",
 ]
 
@@ -85,6 +85,25 @@ def test_every_step_is_present_and_in_order():
     found = [h for h in headings(text(RUNBOOK)) if h.startswith("Step ")]
     expected = [f"Step {n}: {title}" for n, title in enumerate(STEPS, start=1)]
     assert found == expected
+
+
+def test_runbooks_name_a_shell_and_its_prerequisites():
+    for path in (RUNBOOK, REPO_ROOT / "infra" / "pipeline.md"):
+        body = text(path)
+        lowered = body.lower()
+        for phrase in ("in cloud shell", "from cloud shell", "cloud shell session"):
+            assert phrase not in lowered, f"{path.name}: {phrase}"
+        start = body.split("\n## ", 1)[0]
+        for needle in (
+            "logged in with `gcloud`",
+            "Cloud Shell, or the owner's own terminal",
+            "`AGENT_ROLE` is empty",
+            "Google Cloud SDK",
+            "`bq`",
+            "`jq`",
+            "`setup.sh` loaded",
+        ):
+            assert needle in start, f"{path.name}: {needle}"
 
 
 def test_logging_exclusion_comes_before_the_first_deploy():

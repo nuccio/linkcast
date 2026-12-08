@@ -2,7 +2,7 @@
 
 - A GCP project named **LinkCast** exists on the maintainer's personal account.
 - It was created on 2026-11-22, by hand, from the Google Cloud console.
-- Only the maintainer administers it, from the console or Cloud Shell.
+- Only the maintainer administers it, from the console or a shell logged in with `gcloud` (Cloud Shell or their own terminal).
 - The project id is kept by the maintainer and is not written in this repository, which is public.
 
 ## Names per environment (#143)
