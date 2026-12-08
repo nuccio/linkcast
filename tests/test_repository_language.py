@@ -24,6 +24,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 EXCEPTIONS = {
     # This file holds the word list.
     "tests/test_repository_language.py",
+    # A real digest in Italian, the sample of the format send-digest.sh reads.
+    "scripts/digests/2026-12-07.md",
 }
 
 # Files that are still Italian and wait for their translation.
