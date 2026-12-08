@@ -166,7 +166,7 @@ Checks of the skeleton:
 - [ ] In the console, the Firestore document of the link has `status` `processed` and `stage` `feed`.
 - [ ] A link with `mock_reject` in its URL has only the `request/` and `outcome/` files, and no step rows. Its rows are `register` `rejected` and `finish` `rejected`, and its `status` is `rejected`.
 - [ ] A link with `?mock_fail=translation:permanent` in its URL has files up to `extraction/`, plus `outcome/`, which says it failed at `translation`. It has a `failed` row for `translation`, and its `status` is `failed`.
-- [ ] Each step service has the limits of `config/dev.env`, maximum instances 1 and concurrency 1:
+- [ ] Each step service has the limits of `config/dev.env`, maximum instances 1 and concurrency 8:
 
   ```bash
   gcloud run services describe linkcast-step-extraction-dev --region="$REGION" --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale",spec.template.spec.containerConcurrency)'
