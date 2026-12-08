@@ -367,7 +367,7 @@ def test_dev_config_runs_real_steps():
     values = config_values("dev")
     assert values["MOCK_STEPS"] == ""
     assert values["STEP_TIMEOUT_SECONDS"] == "540"
-    assert values["TTS_VOICE"] == "it-IT-Wavenet-A"
+    assert values["TTS_VOICE"] == "it-IT-Chirp3-HD-Sadachbia"
     assert values["FEED_PREFIX"] == "test"
     assert values["DAILY_EPISODE_LIMIT"] == "50"
 

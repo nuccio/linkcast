@@ -58,3 +58,9 @@ def test_mixed_text_preserves_words_and_limit():
     chunks = chunk_text(text, 300)
     assert all(len(c.encode("utf-8")) <= 300 for c in chunks)
     assert _words(chunks) == text.split()
+
+
+def test_speech_chunk_fits_the_request_limit_of_chirp3_hd():
+    # "Total bytes per request" is 5,000, with no separate size for Chirp 3: HD:
+    # https://docs.cloud.google.com/text-to-speech/quotas
+    assert TTS_CHUNK_BYTES <= 5000
