@@ -1,6 +1,6 @@
 # Runbook: the pipeline (walking skeleton of #111)
 
-This runbook creates what the walking skeleton of the core workflow needs in the GCP project, deploys the `dev` environment and checks it. The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from Cloud Shell and, for the deploy, from Terminal.app on the Mac. Sessions never run any of it.
+This runbook creates what the walking skeleton of the core workflow needs in the GCP project, deploys the `dev` environment and checks it. A project set up before every service and account carried its environment is moved first, once, with [Migration of the dev names](#migration-of-the-dev-names). The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from Cloud Shell and, for the deploy, from Terminal.app on the Mac. Sessions never run any of it.
 
 It uses the variables of [setup.md](setup.md) and one more, `PIPELINE_BUCKET`: a globally unique bucket name you choose, added to your local `setup.sh` (see `infra/env.example.sh`). Three values are read from GCP into the shell and never written in a file: `ENTRY_URL`, `API_SECRET` and `EXECUTION`. Nothing real is written in this repository. In a new Cloud Shell session:
 
@@ -29,6 +29,23 @@ gcloud storage buckets create "gs://$PIPELINE_BUCKET" \
 
 Expected: a `Creating` line with your bucket name. The bucket is private. Its files are named `<environment>/<folder>/<link id>.txt`.
 
+Its files are working files, so a lifecycle rule deletes each object 30 days after it was created. The maintainer set it by hand on 2026-12-08; on a new project set it the same way:
+
+```bash
+cat > "$HOME/lifecycle.json" <<'EOF'
+{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 30}}]}
+EOF
+gcloud storage buckets update "gs://$PIPELINE_BUCKET" --lifecycle-file="$HOME/lifecycle.json"
+```
+
+The bucket also keeps the Soft Delete protection that Cloud Storage turns on for a new bucket (7 days unless changed): an object deleted by the rule or by hand can still be restored in that window, and is still billed during it. Check both:
+
+```bash
+gcloud storage buckets describe "gs://$PIPELINE_BUCKET" --format='yaml(lifecycle_config,soft_delete_policy)'
+```
+
+Expected: one `Delete` rule with `age: 30`, and the soft delete policy with its retention.
+
 ## Pipeline 3: BigQuery dataset and table
 
 ```bash
@@ -40,41 +57,47 @@ Expected: `Dataset ... successfully created` and `Table ... successfully created
 
 ## Pipeline 4: Service accounts and IAM
 
-Three accounts, no keys:
+Three accounts for each environment, no keys. The commands are for `dev`; for `prod`, the same with `prod` in place of `dev` everywhere:
 
 ```bash
-gcloud iam service-accounts create linkcast-entry --display-name="LinkCast entry function"
-gcloud iam service-accounts create linkcast-workflow --display-name="LinkCast workflow"
-gcloud iam service-accounts create linkcast-step --display-name="LinkCast pipeline steps"
+gcloud iam service-accounts create linkcast-entry-dev --display-name="LinkCast entry function (dev)"
+gcloud iam service-accounts create linkcast-workflow-dev --display-name="LinkCast workflow (dev)"
+gcloud iam service-accounts create linkcast-step-dev --display-name="LinkCast pipeline steps (dev)"
 ```
 
 The grants, and nothing else:
 
 ```bash
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/workflows.invoker"
+  --member="serviceAccount:linkcast-entry-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/workflows.invoker" --condition=None
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/datastore.user"
+  --member="serviceAccount:linkcast-entry-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/datastore.user" --condition=None
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/datastore.user"
+  --member="serviceAccount:linkcast-workflow-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/datastore.user" --condition=None
 gcloud storage buckets add-iam-policy-binding "gs://$PIPELINE_BUCKET" \
-  --member="serviceAccount:linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/storage.objectUser"
+  --member="serviceAccount:linkcast-workflow-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/storage.objectUser" \
+  --condition="title=linkcast-dev-folder,expression=resource.name.startsWith('projects/_/buckets/$PIPELINE_BUCKET/objects/dev/')"
 gcloud storage buckets add-iam-policy-binding "gs://$PIPELINE_BUCKET" \
-  --member="serviceAccount:linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/storage.objectUser"
+  --member="serviceAccount:linkcast-step-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/storage.objectUser" \
+  --condition="title=linkcast-dev-folder,expression=resource.name.startsWith('projects/_/buckets/$PIPELINE_BUCKET/objects/dev/')"
 ```
 
-Expected: the updated policies list each binding. The entry needs `roles/datastore.user` for the daily counter of #14 (`daily_limits/<environment>-<YYYY-MM-DD>` in Firestore). If the pipeline was set up before #14, run that one grant once, before the next deploy.
+Expected: the updated policies list each binding, the storage ones with their condition. The entry needs `roles/datastore.user` for the daily counter of #14 (`daily_limits/<environment>-<YYYY-MM-DD>` in Firestore).
+
+What the storage condition allows: reading, writing and deleting the objects under `dev/`, nothing else. It gives no listing of the bucket (Cloud Storage checks `storage.objects.list` on the bucket, which the expression does not match): the steps and the workflow never list, and the check that a file `exists()` is a read of that object.
+
+Firestore and BigQuery permissions are **not** limited per environment: the accounts of `dev` can read and write the documents and the rows of `prod`, which are told apart only by the `environment` field and the counter prefix. Limiting them needs a separate database or dataset.
 
 The `bq` CLI cannot set dataset permissions in this project (it fails with "This feature requires allowlisting"), so grant the role on the dataset `linkcast` in the Google Cloud console:
 
 1. Open BigQuery, then Explorer, expand the project and select the dataset `linkcast`.
 2. Click Sharing, then Permissions, then Add principal.
-3. Principal: `linkcast-workflow@<PROJECT_ID>.iam.gserviceaccount.com`.
+3. Principal: `linkcast-workflow-dev@<PROJECT_ID>.iam.gserviceaccount.com`.
 4. Role: BigQuery Data Editor.
 5. Click Save.
 
@@ -84,7 +107,7 @@ Check:
 bq show --format=prettyjson "${PROJECT_ID}:linkcast"
 ```
 
-Expected: an entry in `access` for `linkcast-workflow@...` with role `WRITER` (or `roles/bigquery.dataEditor`).
+Expected: an entry in `access` for `linkcast-workflow-dev@...` with role `WRITER` (or `roles/bigquery.dataEditor`).
 
 The role `roles/run.invoker` of the workflow account on each step service is granted in "Pipeline 6", after the first deploy creates the services.
 
@@ -96,7 +119,7 @@ The entry is public and checks a token itself (D19). One secret per environment,
 gcloud services enable secretmanager.googleapis.com
 openssl rand -base64 32 | tr -d '\n' | gcloud secrets create linkcast-api-secret-dev --data-file=- --replication-policy=automatic
 gcloud secrets add-iam-policy-binding linkcast-api-secret-dev \
-  --member="serviceAccount:linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --member="serviceAccount:linkcast-entry-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/secretmanager.secretAccessor"
 ```
 
@@ -122,14 +145,14 @@ After the first deploy, once:
 for step in extraction translation audio mp3 feed; do
   gcloud run services add-iam-policy-binding "linkcast-step-$step-dev" \
     --region="$REGION" \
-    --member="serviceAccount:linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" \
+    --member="serviceAccount:linkcast-workflow-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
     --role="roles/run.invoker"
 done
 ```
 
-Expected: the updated policy of each service. Nobody else can call the steps.
+Expected: the updated policy of each service. Nobody else can call the steps. The only services open to `allUsers` are `linkcast-entry-<env>` and `linkcast-feed-<env>`.
 
-The entry is the one public service. `pipeline-deploy.sh` deploys it with `--allow-unauthenticated`; check that the invoker `allUsers` is on it, and add it if an organisation policy stopped the deploy from doing so:
+The entry is the one public service of the pipeline. `pipeline-deploy.sh` deploys it with `--allow-unauthenticated`; check that the invoker `allUsers` is on it, and add it if an organisation policy stopped the deploy from doing so:
 
 ```bash
 gcloud run services add-iam-policy-binding linkcast-entry-dev \
@@ -213,25 +236,26 @@ Checks of the skeleton:
 
 ## Pipeline 8: Real steps (first round)
 
-Issue #134 makes the five steps real in `dev` (`MOCK_STEPS` is empty in `config/dev.env`; `prod` keeps the mocks). The extraction downloads the page and takes its text, the translation uses Cloud Translation, the audio and mp3 steps use Cloud Text-to-Speech, and the feed step copies the episode into the feed bucket of [setup.md](setup.md) as `<FEED_PREFIX>/<link id>.mp3`, which the feed service lists. The steps need two more APIs and two more grants for `linkcast-step`. Text-to-Speech needs no IAM role. `$BUCKET_NAME` is the feed bucket of `setup.sh`; `pipeline-deploy.sh` reads it as data and passes it to the steps as `FEED_BUCKET`.
+Issue #134 makes the five steps real in `dev` (`MOCK_STEPS` is empty in `config/dev.env`; `prod` keeps the mocks). The extraction downloads the page and takes its text, the translation uses Cloud Translation, the audio and mp3 steps use Cloud Text-to-Speech, and the feed step copies the episode into the feed bucket of [setup.md](setup.md) as `<environment>/<link id>.mp3`, which the feed service of that environment lists. The steps need two more APIs and two more grants for `linkcast-step-<env>`. Text-to-Speech needs no IAM role. `$BUCKET_NAME` is the feed bucket of `setup.sh`; `pipeline-deploy.sh` reads it as data and passes it to the steps as `FEED_BUCKET`.
 
 From Cloud Shell, once, before the deploy:
 
 ```bash
 gcloud services enable translate.googleapis.com texttospeech.googleapis.com
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/cloudtranslate.user"
+  --member="serviceAccount:linkcast-step-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/cloudtranslate.user" --condition=None
 gcloud storage buckets add-iam-policy-binding "gs://$BUCKET_NAME" \
-  --member="serviceAccount:linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/storage.objectUser"
+  --member="serviceAccount:linkcast-step-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/storage.objectUser" \
+  --condition="title=linkcast-dev-folder,expression=resource.name.startsWith('projects/_/buckets/$BUCKET_NAME/objects/dev/')"
 ```
 
-Expected: the two APIs enabled and the updated policies with both bindings. The last grant lets the feed step write the episode in the feed bucket; the account has no other role on it.
+Expected: the two APIs enabled and the updated policies with both bindings. The last grant lets the feed step write the episode under `dev/` of the feed bucket, without listing it; the account has no other role on it.
 
 Cost, a rough estimate to confirm on the price list (#10): about 0.45 USD for an article of 2,000 words. The worst case is about 20 USD a day, with the dev limit of 50 links, which the maintainer decided to keep. The budget alerts of [setup.md](setup.md#step-1-budget-with-alerts) stay the second safety net.
 
-Redeploy the steps, on the Mac, in your own terminal as in "Pipeline 5". The step services now get `FEED_BUCKET`, `FEED_PREFIX`, `TTS_VOICE` and `GOOGLE_CLOUD_PROJECT` and a request timeout of 600 seconds (a step stops itself at `STEP_TIMEOUT_SECONDS`, 540 in dev):
+Redeploy the steps, on the Mac, in your own terminal as in "Pipeline 5". The step services now get `FEED_BUCKET`, `TTS_VOICE` and `GOOGLE_CLOUD_PROJECT` and a request timeout of 600 seconds (a step stops itself at `STEP_TIMEOUT_SECONDS`, 540 in dev):
 
 ```bash
 ./pipeline-deploy.sh dev
@@ -251,10 +275,10 @@ Expected: `202` and the execution id. Within a few minutes:
   gcloud storage ls "gs://$PIPELINE_BUCKET/dev/**"
   ```
 
-- [ ] The feed bucket has `test/<link id>.mp3` (the value of `FEED_PREFIX`), and the episode is in the podcast app after the feed refreshes:
+- [ ] The feed bucket has `dev/<link id>.mp3`, and the episode is in the podcast app after the feed refreshes:
 
   ```bash
-  gcloud storage ls "gs://$BUCKET_NAME/test/"
+  gcloud storage ls "gs://$BUCKET_NAME/dev/"
   ```
 
 - [ ] The episode plays past the brief clip to the end, and seeking works in the podcast app. If it does not, note it on issue #134: the joined MP3 pieces may carry headers that confuse players.
@@ -265,9 +289,267 @@ Expected: `202` and the execution id. Within a few minutes:
 
 The daily digest sends its links to the entry with `scripts/send-link.sh`, which needs the API secret and the address of the entry on the Mac. [digest-sender.md](digest-sender.md) sets it up.
 
+## Migration of the dev names
+
+Run once, by hand, on a project that has the service `linkcast`, the secret `feed-token`, the accounts `linkcast-run`, `linkcast-entry`, `linkcast-workflow` and `linkcast-step`, and the episodes under `test/`. A new project skips this section. Run it top to bottom, and stop at the first check that fails: nothing old is deleted before the last step, so until then the old feed address keeps working.
+
+Choose a moment when no link is being sent (pause the scheduled digest task), from the first step to the end of the check. Cloud Shell runs the `gcloud` commands; the two deploy scripts run in Terminal.app on the Mac. In Cloud Shell, take the latest `main` and load the variables:
+
+```bash
+cd linkcast && git pull --ff-only && source setup.sh
+gcloud config set project "$PROJECT_ID"
+gcloud config set run/region "$REGION"
+: "${PROJECT_ID:?}" "${REGION:?}" "${BUCKET_NAME:?}" "${PIPELINE_BUCKET:?}"
+```
+
+The `SA` line that an older `setup.sh` has is not used any more; you may delete it.
+
+### Migration 1: Extend the logging exclusion
+
+**Before anything is deployed**, or the request log records the feed token of the new service. In the console: Logging, Logs Router, edit the `_Default` sink, and replace the filter of the exclusion `linkcast-request-log`. This line prints the new filter, for your terminal only:
+
+```bash
+printf '%s\n' 'resource.type="cloud_run_revision"' 'resource.labels.service_name=("linkcast" OR "linkcast-feed-dev" OR "linkcast-feed-prod")' "logName=\"projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests\""
+```
+
+Check: the exclusion is listed on the `_Default` sink, enabled, with the three service names. Refresh the show in the podcast app: the log `run.googleapis.com/requests` of the service `linkcast` shows no new entry.
+
+### Migration 2: Create feed-token-dev
+
+The new secret has the value of the old one, so the token of the feed address does not change. It is piped, never printed. If `feed-token` is replicated in the region only, add `--replication-policy=user-managed --locations="$REGION"` to the first command:
+
+```bash
+gcloud secrets versions access latest --secret=feed-token | gcloud secrets create feed-token-dev --data-file=-
+```
+
+Check: this prints `same` and nothing of the token.
+
+```bash
+cmp -s <(gcloud secrets versions access latest --secret=feed-token) <(gcloud secrets versions access latest --secret=feed-token-dev) && echo same || echo DIFFERENT
+```
+
+### Migration 3: Create the dev accounts and grants
+
+```bash
+gcloud iam service-accounts create linkcast-feed-dev --display-name="LinkCast feed service (dev)"
+gcloud iam service-accounts create linkcast-entry-dev --display-name="LinkCast entry function (dev)"
+gcloud iam service-accounts create linkcast-workflow-dev --display-name="LinkCast workflow (dev)"
+gcloud iam service-accounts create linkcast-step-dev --display-name="LinkCast pipeline steps (dev)"
+```
+
+A new account can take a minute to be known: if a grant says it does not exist, wait and run it again. The feed service and its token:
+
+```bash
+gcloud secrets add-iam-policy-binding feed-token-dev \
+  --member="serviceAccount:linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/secretmanager.secretAccessor"
+gcloud storage buckets add-iam-policy-binding "gs://$BUCKET_NAME" \
+  --member="serviceAccount:linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/storage.objectViewer" \
+  --condition="title=linkcast-feed-dev,expression=resource.type == 'storage.googleapis.com/Bucket' || resource.name.startsWith('projects/_/buckets/$BUCKET_NAME/objects/dev/')"
+```
+
+The project roles and the API secret:
+
+```bash
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:linkcast-entry-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/workflows.invoker" --condition=None
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:linkcast-entry-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/datastore.user" --condition=None
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:linkcast-workflow-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/datastore.user" --condition=None
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:linkcast-step-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/cloudtranslate.user" --condition=None
+gcloud secrets add-iam-policy-binding linkcast-api-secret-dev \
+  --member="serviceAccount:linkcast-entry-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/secretmanager.secretAccessor"
+```
+
+The folders of the buckets:
+
+```bash
+gcloud storage buckets add-iam-policy-binding "gs://$PIPELINE_BUCKET" \
+  --member="serviceAccount:linkcast-workflow-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/storage.objectUser" \
+  --condition="title=linkcast-dev-folder,expression=resource.name.startsWith('projects/_/buckets/$PIPELINE_BUCKET/objects/dev/')"
+gcloud storage buckets add-iam-policy-binding "gs://$PIPELINE_BUCKET" \
+  --member="serviceAccount:linkcast-step-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/storage.objectUser" \
+  --condition="title=linkcast-dev-folder,expression=resource.name.startsWith('projects/_/buckets/$PIPELINE_BUCKET/objects/dev/')"
+gcloud storage buckets add-iam-policy-binding "gs://$BUCKET_NAME" \
+  --member="serviceAccount:linkcast-step-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/storage.objectUser" \
+  --condition="title=linkcast-dev-folder,expression=resource.name.startsWith('projects/_/buckets/$BUCKET_NAME/objects/dev/')"
+```
+
+The workflow calls the five step services that already exist:
+
+```bash
+for step in extraction translation audio mp3 feed; do
+  gcloud run services add-iam-policy-binding "linkcast-step-$step-dev" \
+    --region="$REGION" \
+    --member="serviceAccount:linkcast-workflow-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+    --role="roles/run.invoker"
+done
+```
+
+Last, in the console, BigQuery Data Editor on the dataset `linkcast` for `linkcast-workflow-dev@<PROJECT_ID>.iam.gserviceaccount.com`, as in "Pipeline 4".
+
+Check: the two bucket policies show the new bindings, each with its condition, and the dataset lists `linkcast-workflow-dev`.
+
+```bash
+gcloud storage buckets get-iam-policy "gs://$BUCKET_NAME"
+gcloud storage buckets get-iam-policy "gs://$PIPELINE_BUCKET"
+bq show --format=prettyjson "${PROJECT_ID}:linkcast"
+```
+
+### Migration 4: Copy test/ to dev/
+
+```bash
+gcloud storage cp "gs://$BUCKET_NAME/test/*" "gs://$BUCKET_NAME/dev/"
+```
+
+A copy is a new object: in the new feed every old episode carries the date of the copy.
+
+Check: the two listings have the same file names, `test-episode.mp3` and the cover among them.
+
+```bash
+gcloud storage ls "gs://$BUCKET_NAME/test/"
+gcloud storage ls "gs://$BUCKET_NAME/dev/"
+```
+
+### Migration 5: Deploy the pipeline and linkcast-feed-dev
+
+On the Mac, from the checkout:
+
+```bash
+./pipeline-deploy.sh dev
+```
+
+Then create the feed service in Cloud Shell, from the image the old service runs. This creates it public, which `gcp-deploy.sh` does not do. First see whether the old service sets `COVER_FILE`:
+
+```bash
+gcloud run services describe linkcast --region="$REGION" --format='value(spec.template.spec.containers[0].env)'
+```
+
+If it does, add `,COVER_FILE=` and that name inside the quotes of `--set-env-vars` below.
+
+```bash
+IMAGE=$(gcloud run services describe linkcast --region="$REGION" --format='value(spec.template.spec.containers[0].image)')
+gcloud run deploy linkcast-feed-dev \
+  --image="$IMAGE" \
+  --region="$REGION" \
+  --service-account="linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --set-env-vars="AUDIO_BUCKET=$BUCKET_NAME,AUDIO_PREFIX=dev/,FEED_TITLE=LinkCast (dev)" \
+  --set-secrets=FEED_TOKEN=feed-token-dev:latest \
+  --min-instances=0 --max-instances=1 \
+  --memory=512Mi --cpu=1 --cpu-throttling \
+  --allow-unauthenticated
+```
+
+Then, on the Mac, deploy the new code to it. The script runs the checks of step 11 of [setup.md](setup.md#step-11-checks-from-cloud-shell) against the new service:
+
+```bash
+./gcp-deploy.sh dev
+```
+
+Check: `pipeline-deploy.sh` ends with `Deployed environment: dev`; `gcp-deploy.sh` prints `check ok` on every line and the new revision.
+
+### Migration 6: Check
+
+In Cloud Shell:
+
+```bash
+SERVICE_URL=$(gcloud run services describe linkcast-feed-dev --region="$REGION" --format='value(status.url)')
+FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token-dev)
+curl -s "$SERVICE_URL/feed/$FEED_TOKEN/feed.xml" | grep -c '<title>LinkCast (dev)</title>'
+```
+
+Then send one real link from the Mac, as in "Pipeline 8":
+
+```bash
+scripts/send-link.sh "https://example.com/an-article" "A short brief"
+```
+
+Check: the `grep` prints `1`. Within a few minutes the new episode is under `dev/` in the feed bucket, its files are under `dev/` in the pipeline bucket, and `outcome/` says `processed`. The log `run.googleapis.com/requests` of `linkcast-feed-dev` has no entry.
+
+```bash
+gcloud storage ls "gs://$BUCKET_NAME/dev/"
+gcloud storage ls "gs://$PIPELINE_BUCKET/dev/outcome/"
+```
+
+### Migration 7: Subscribe the podcast app
+
+The address changes (new service), the token does not. Print the new address in Cloud Shell (it holds the token: for your screen only, never pasted on GitHub or in a chat), send it to the phone by a private channel and subscribe, as in step 12 of [setup.md](setup.md#step-12-castamatic-test-pa16):
+
+```bash
+printf '%s\n' "$SERVICE_URL/feed/$FEED_TOKEN/feed.xml"
+```
+
+Check: the show "LinkCast (dev)" has its cover, the old episodes and the new one, and one downloads and plays. Then remove the old subscription.
+
+### Migration 8: Delete the old resources
+
+Only after the checks of the steps 6 and 7 pass. Compare `test/` with `dev/` once more: copy anything that is only in `test/`.
+
+```bash
+gcloud storage ls "gs://$BUCKET_NAME/test/"
+gcloud storage ls "gs://$BUCKET_NAME/dev/"
+```
+
+The old service and its secret (the bindings of a secret go with it):
+
+```bash
+gcloud run services delete linkcast --region="$REGION"
+gcloud secrets delete feed-token
+```
+
+The bindings of the old accounts, removed before the accounts so that none stays in a policy as a deleted account. A line that answers that the binding was not found is fine (the Firestore role of `linkcast-run` was optional):
+
+```bash
+gcloud storage buckets remove-iam-policy-binding "gs://$BUCKET_NAME" --member="serviceAccount:linkcast-run@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectViewer --all
+gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:linkcast-run@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/datastore.user --condition=None
+gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/workflows.invoker --condition=None
+gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/datastore.user --condition=None
+gcloud secrets remove-iam-policy-binding linkcast-api-secret-dev --member="serviceAccount:linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/secretmanager.secretAccessor
+gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/datastore.user --condition=None
+gcloud storage buckets remove-iam-policy-binding "gs://$PIPELINE_BUCKET" --member="serviceAccount:linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser --all
+for step in extraction translation audio mp3 feed; do
+  gcloud run services remove-iam-policy-binding "linkcast-step-$step-dev" --region="$REGION" --member="serviceAccount:linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/run.invoker
+done
+gcloud storage buckets remove-iam-policy-binding "gs://$PIPELINE_BUCKET" --member="serviceAccount:linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser --all
+gcloud storage buckets remove-iam-policy-binding "gs://$BUCKET_NAME" --member="serviceAccount:linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser --all
+gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/cloudtranslate.user --condition=None
+```
+
+In the console, remove `linkcast-workflow@<PROJECT_ID>.iam.gserviceaccount.com` (without `-dev`) from the permissions of the dataset `linkcast`. If you created `linkcast-api-secret-prod` before this migration, remove the binding of `linkcast-entry` from it too, and grant `linkcast-entry-prod` when you set up `prod`. Then the accounts and the old folder:
+
+```bash
+gcloud iam service-accounts delete "linkcast-run@${PROJECT_ID}.iam.gserviceaccount.com"
+gcloud iam service-accounts delete "linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com"
+gcloud iam service-accounts delete "linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com"
+gcloud iam service-accounts delete "linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com"
+gcloud storage rm --recursive "gs://${BUCKET_NAME:?}/test/"
+```
+
+The `linkcast` name in the Logging exclusion matches nothing any more; leaving it does no harm.
+
+Check: the first list has no service `linkcast`, the second no secret `feed-token`, the third none of the four old accounts, the last no `test/`; and a link sent now still ends as an episode.
+
+```bash
+gcloud run services list --region="$REGION"
+gcloud secrets list
+gcloud iam service-accounts list
+gcloud storage ls "gs://$BUCKET_NAME/"
+```
+
 ## Pipeline teardown
 
-Only if you want to remove the skeleton:
+Only if you want to remove the skeleton. The lines are for `dev`; if `prod` was set up, run the ones that name `dev` again with `prod`:
 
 ```bash
 for step in extraction translation audio mp3 feed; do
@@ -279,12 +561,15 @@ bq rm -r -f --dataset "${PROJECT_ID}:linkcast"
 gcloud storage rm --recursive "gs://${PIPELINE_BUCKET:?}"
 gcloud artifacts repositories delete cloud-run-source-deploy --location="$REGION" --quiet
 gcloud secrets delete linkcast-api-secret-dev --quiet
-gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/cloudtranslate.user
-gcloud storage buckets remove-iam-policy-binding "gs://$BUCKET_NAME" --member="serviceAccount:linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser
+gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:linkcast-entry-dev@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/workflows.invoker --condition=None
+gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:linkcast-entry-dev@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/datastore.user --condition=None
+gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:linkcast-workflow-dev@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/datastore.user --condition=None
+gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:linkcast-step-dev@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/cloudtranslate.user --condition=None
+gcloud storage buckets remove-iam-policy-binding "gs://$BUCKET_NAME" --member="serviceAccount:linkcast-step-dev@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser --all
 gcloud services disable translate.googleapis.com texttospeech.googleapis.com
-gcloud iam service-accounts delete "linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
-gcloud iam service-accounts delete "linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
-gcloud iam service-accounts delete "linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
+gcloud iam service-accounts delete "linkcast-entry-dev@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
+gcloud iam service-accounts delete "linkcast-workflow-dev@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
+gcloud iam service-accounts delete "linkcast-step-dev@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
 ```
 
 The Firestore documents of the collection `links` are deleted from the console.

@@ -38,7 +38,7 @@ PLACEHOLDERS = {
     "<FEED_TOKEN>",
 }
 
-VARIABLES = {"PROJECT_ID", "REGION", "BUCKET_NAME", "SA", "IMAGE", "PIPELINE_BUCKET"}
+VARIABLES = {"PROJECT_ID", "REGION", "BUCKET_NAME", "IMAGE", "PIPELINE_BUCKET"}
 READ_VALUES = {"FEED_TOKEN", "SERVICE_URL", "HOME"}
 
 # The forms of the shell variables that stand for an identifier, with or
@@ -121,7 +121,7 @@ def test_cover_upload_and_checks():
     ).group(1)
     upload = (
         'gcloud storage cp assets/cover-art/linkcast-cover-3000.png '
-        f'"gs://$BUCKET_NAME/test/{default}"'
+        f'"gs://$BUCKET_NAME/dev/{default}"'
     )
     assert upload in step8
     assert (REPO_ROOT / "assets" / "cover-art" / "linkcast-cover-3000.png").exists()
@@ -208,7 +208,7 @@ def test_runbook_holds_the_pieces_of_the_first_run():
     assert "printf '%s\\n'" in body
 
 
-def test_env_example_has_the_six_variables_and_placeholders_only():
+def test_env_example_has_the_five_variables_and_placeholders_only():
     body = text(ENV_EXAMPLE)
     assert identifier_problems(body) == []
     exports = dict(re.findall(r'^export (\w+)="([^"]*)"$', body, flags=re.MULTILINE))
@@ -216,7 +216,6 @@ def test_env_example_has_the_six_variables_and_placeholders_only():
     assert exports["PROJECT_ID"] == "<PROJECT_ID>"
     assert exports["BUCKET_NAME"] == "<BUCKET_NAME>"
     assert exports["PIPELINE_BUCKET"] == "<PIPELINE_BUCKET>"
-    assert "${PROJECT_ID}" in exports["SA"]
     assert "${PROJECT_ID}" in exports["IMAGE"] and "${REGION}" in exports["IMAGE"]
     assert "FEED_TOKEN" not in re.sub(r"#.*", "", body)
     assert "SERVICE_URL" not in re.sub(r"#.*", "", body)
@@ -349,3 +348,29 @@ def test_runbooks_brace_variables_before_a_colon():
     for path in (REPO_ROOT / "infra" / "pipeline.md", RUNBOOK):
         for number, line in enumerate(text(path).splitlines(), start=1):
             assert not pattern.search(line), f"{path.name}:{number}: {line}"
+
+
+def test_runbook_uses_the_names_of_the_dev_environment():
+    body = text(RUNBOOK)
+    step = {
+        int(n): part
+        for n, part in re.findall(
+            r"^## Step (\d+):(.*?)(?=^## )", body, flags=re.MULTILINE | re.DOTALL
+        )
+    }
+    assert "service-accounts create linkcast-feed-dev" in step[4]
+    assert "gcloud secrets create feed-token-dev" in step[7]
+    assert "serviceAccount:linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com" in step[7]
+    assert '"gs://$BUCKET_NAME/dev/test-episode.mp3"' in step[8]
+    for needle in (
+        "gcloud run deploy linkcast-feed-dev",
+        '--service-account="linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com"',
+        "AUDIO_PREFIX=dev/,FEED_TITLE=LinkCast (dev)",
+        "--set-secrets=FEED_TOKEN=feed-token-dev:latest",
+        "--allow-unauthenticated",
+    ):
+        assert needle in step[10], needle
+    assert "LinkCast (dev)" in step[12]
+    # The feed service has no Firestore role until a feed reads Firestore (#13).
+    assert "projects add-iam-policy-binding" not in step[6]
+    assert "./gcp-deploy.sh dev" in body

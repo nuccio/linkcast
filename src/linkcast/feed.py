@@ -9,7 +9,6 @@ from linkcast.storage import DEFAULT_COVER_FILE, Episode
 ITUNES_NS = "http://www.itunes.com/dtds/podcast-1.0.dtd"
 ET.register_namespace("itunes", ITUNES_NS)
 
-FEED_TITLE = "LinkCast (test)"
 FEED_DESCRIPTION = "Private test feed of LinkCast."
 
 
@@ -17,6 +16,7 @@ def build_feed(
     episodes: Iterable[Episode],
     base_url: str,
     token: str,
+    title: str,
     cover_file: str = DEFAULT_COVER_FILE,
 ) -> bytes:
     """Build the RSS document.
@@ -26,7 +26,7 @@ def build_feed(
     """
     rss = ET.Element("rss", {"version": "2.0"})
     channel = ET.SubElement(rss, "channel")
-    ET.SubElement(channel, "title").text = FEED_TITLE
+    ET.SubElement(channel, "title").text = title
     ET.SubElement(channel, "description").text = FEED_DESCRIPTION
     ET.SubElement(channel, "language").text = "it"
     ET.SubElement(channel, f"{{{ITUNES_NS}}}block").text = "Yes"

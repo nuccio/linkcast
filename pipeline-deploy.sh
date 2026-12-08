@@ -299,7 +299,9 @@ read_config() {
   [[ -f $file ]] || die "$file not found"
   while IFS= read -r line || [[ -n $line ]]; do
     [[ -z $line || $line == \#* ]] && continue
-    if [[ $line =~ ^(ENVIRONMENT|MOCK_STEPS|STEP_MAX_RETRIES|STEP_TIMEOUT_SECONDS|STEP_RETRY_WAIT_SECONDS|STEP_MAX_INSTANCES|STEP_CONCURRENCY|DAILY_EPISODE_LIMIT|TTS_VOICE|FEED_PREFIX)=([A-Za-z0-9,_-]*)$ ]]; then
+    # The channel title belongs to the feed service: gcp-deploy.sh reads it.
+    [[ $line =~ ^FEED_TITLE=[A-Za-z0-9\ ()_-]+$ ]] && continue
+    if [[ $line =~ ^(ENVIRONMENT|MOCK_STEPS|STEP_MAX_RETRIES|STEP_TIMEOUT_SECONDS|STEP_RETRY_WAIT_SECONDS|STEP_MAX_INSTANCES|STEP_CONCURRENCY|DAILY_EPISODE_LIMIT|TTS_VOICE)=([A-Za-z0-9,_-]*)$ ]]; then
       name=${BASH_REMATCH[1]}
       value=${BASH_REMATCH[2]}
       printf -v "$name" '%s' "$value"
@@ -309,7 +311,7 @@ read_config() {
   done <"$file"
   [[ $ENVIRONMENT == "$1" ]] || die "ENVIRONMENT in $file is not $1"
   local required
-  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE FEED_PREFIX; do
+  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE; do
     [[ -n ${!required} ]] || die "$required is missing in $file"
   done
   [[ $DAILY_EPISODE_LIMIT =~ ^[1-9][0-9]*$ ]] || die "DAILY_EPISODE_LIMIT in $file is not a positive integer"
@@ -402,9 +404,9 @@ step_deploy() {
     gcloud run deploy "linkcast-step-${step}-${ENVIRONMENT}" \
       --image="${IMAGE_REPO}/linkcast-step-${step}:${COMMIT}" \
       --region="$REGION" --project "$PROJECT_ID" \
-      --service-account="linkcast-step@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --service-account="linkcast-step-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com" \
       --no-allow-unauthenticated \
-      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@MOCK_STEPS=${MOCK_STEPS}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@FEED_PREFIX=${FEED_PREFIX}@TTS_VOICE=${TTS_VOICE}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}" \
+      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@MOCK_STEPS=${MOCK_STEPS}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@TTS_VOICE=${TTS_VOICE}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}" \
       --timeout=600 \
       --min-instances=0 --max-instances="$STEP_MAX_INSTANCES" --concurrency="$STEP_CONCURRENCY" \
       --memory=512Mi --cpu=1 --cpu-throttling \
@@ -437,7 +439,7 @@ step_deploy() {
     gcloud workflows deploy "linkcast-episode-${ENVIRONMENT}" \
       --source="$SRC/src/linkcast/pipeline/workflow.yaml" \
       --location="$REGION" --project "$PROJECT_ID" \
-      --service-account="linkcast-workflow@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --service-account="linkcast-workflow-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com" \
       --set-env-vars="ENVIRONMENT=${ENVIRONMENT},PIPELINE_BUCKET=${PIPELINE_BUCKET},STEP_MAX_RETRIES=${STEP_MAX_RETRIES},STEP_TIMEOUT_SECONDS=${STEP_TIMEOUT_SECONDS},STEP_RETRY_WAIT_SECONDS=${STEP_RETRY_WAIT_SECONDS},STEP_URL_EXTRACTION=${STEP_URL_EXTRACTION},STEP_URL_TRANSLATION=${STEP_URL_TRANSLATION},STEP_URL_AUDIO=${STEP_URL_AUDIO},STEP_URL_MP3=${STEP_URL_MP3},STEP_URL_FEED=${STEP_URL_FEED}" \
       </dev/null >"$LOGDIR/deploy-workflow.log" 2>&1 || die "the deploy of the workflow failed"
     progress_done
@@ -455,7 +457,7 @@ step_deploy() {
     gcloud run deploy "linkcast-entry-${ENVIRONMENT}" \
       --source "$SRC/src/linkcast/pipeline/entry" --function entry --base-image python313 \
       --region="$REGION" --project "$PROJECT_ID" \
-      --service-account="linkcast-entry@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --service-account="linkcast-entry-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com" \
       --allow-unauthenticated \
       --set-secrets="API_SECRET=linkcast-api-secret-${ENVIRONMENT}:latest" \
       --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT},ENVIRONMENT=${ENVIRONMENT},DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}" \

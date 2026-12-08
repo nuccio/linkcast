@@ -20,7 +20,8 @@ from linkcast.token import token_matches, validate_token
 
 logger = logging.getLogger("linkcast")
 
-DEFAULT_PREFIX = "test/"
+# The folder of an environment in the bucket: the service reads one of them only.
+AUDIO_PREFIXES = ("dev/", "prod/")
 DEFAULT_PORT = 8080
 # The route names of the request log and of the error log: one list, so they agree.
 ROUTES = ("feed", "episode", "file")
@@ -30,7 +31,8 @@ ROUTES = ("feed", "episode", "file")
 class Config:
     feed_token: str
     audio_bucket: str
-    audio_prefix: str = DEFAULT_PREFIX
+    audio_prefix: str
+    feed_title: str
     port: int = DEFAULT_PORT
     cover_file: str = DEFAULT_COVER_FILE
 
@@ -40,9 +42,12 @@ class Config:
         bucket = environ.get("AUDIO_BUCKET", "")
         if not bucket:
             raise ValueError("AUDIO_BUCKET is required")
-        prefix = environ.get("AUDIO_PREFIX") or DEFAULT_PREFIX
-        if not prefix.endswith("/"):
-            prefix += "/"
+        prefix = environ.get("AUDIO_PREFIX", "")
+        if prefix not in AUDIO_PREFIXES:
+            raise ValueError("AUDIO_PREFIX is required and must be dev/ or prod/")
+        title = environ.get("FEED_TITLE", "").strip()
+        if not title:
+            raise ValueError("FEED_TITLE is required")
         cover_file = environ.get("COVER_FILE", DEFAULT_COVER_FILE)
         if file_content_type(cover_file) is None:
             raise ValueError("COVER_FILE must be a plain file name ending in .png")
@@ -50,6 +55,7 @@ class Config:
             feed_token=validate_token(environ.get("FEED_TOKEN")),
             audio_bucket=bucket,
             audio_prefix=prefix,
+            feed_title=title,
             port=int(environ.get("PORT") or DEFAULT_PORT),
             cover_file=cover_file,
         )
@@ -142,7 +148,11 @@ def create_app(config: Config | None = None, storage: AudioStorage | None = None
         if not authorized(token):
             return _not_found()
         body = build_feed(
-            storage.list_episodes(), f"https://{request.host}", token, config.cover_file
+            storage.list_episodes(),
+            f"https://{request.host}",
+            token,
+            config.feed_title,
+            config.cover_file,
         )
         return Response(body, mimetype="application/rss+xml")
 

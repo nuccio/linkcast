@@ -4,12 +4,18 @@ from xml.etree import ElementTree as ET
 from linkcast.feed import ITUNES_NS, build_feed
 from linkcast.storage import Episode
 
+TITLE = "LinkCast (dev)"
+
+
+def feed_xml(episodes, **options):
+    return build_feed(episodes, "https://example.test", "TOKEN", TITLE, **options)
+
 
 def test_feed_content():
     episodes = [Episode("one", 123, datetime(2026, 11, 1, 10, 0, tzinfo=timezone.utc))]
-    root = ET.fromstring(build_feed(episodes, "https://example.test", "TOKEN"))
+    root = ET.fromstring(feed_xml(episodes))
     channel = root.find("channel")
-    assert channel.find("title").text == "LinkCast (test)"
+    assert channel.find("title").text == TITLE
     assert channel.find(f"{{{ITUNES_NS}}}block").text == "Yes"
     item = channel.find("item")
     assert item.find("title").text == "one"
@@ -21,7 +27,7 @@ def test_feed_content():
 
 
 def test_empty_feed_is_valid():
-    root = ET.fromstring(build_feed([], "https://example.test", "TOKEN"))
+    root = ET.fromstring(feed_xml([]))
     assert root.find("channel").findall("item") == []
 
 
@@ -31,7 +37,7 @@ def _images(xml: bytes):
 
 
 def test_channel_has_one_itunes_image_and_no_rss_image():
-    channel, images = _images(build_feed([], "https://example.test", "TOKEN"))
+    channel, images = _images(feed_xml([]))
     assert [i.get("href") for i in images] == [
         "https://example.test/feed/TOKEN/linkcast-cover-v1.png"
     ]
@@ -39,7 +45,7 @@ def test_channel_has_one_itunes_image_and_no_rss_image():
 
 
 def test_custom_cover_name_is_used():
-    xml = build_feed([], "https://example.test", "TOKEN", cover_file="linkcast-cover-v2.png")
+    xml = feed_xml([], cover_file="linkcast-cover-v2.png")
     _, images = _images(xml)
     assert [i.get("href") for i in images] == [
         "https://example.test/feed/TOKEN/linkcast-cover-v2.png"
@@ -48,5 +54,5 @@ def test_custom_cover_name_is_used():
 
 def test_feed_with_episodes_has_the_image_too():
     episodes = [Episode("one", 1, datetime(2026, 11, 1, tzinfo=timezone.utc))]
-    _, images = _images(build_feed(episodes, "https://example.test", "TOKEN"))
+    _, images = _images(feed_xml(episodes))
     assert len(images) == 1

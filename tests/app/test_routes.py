@@ -126,8 +126,8 @@ def test_wrong_token_does_not_touch_the_bucket(bucket):
         def get_size(self, name):
             raise AssertionError("bucket read without a valid token")
 
-    config = Config(feed_token=TOKEN, audio_bucket="b")
-    client = create_app(config, Exploding(bucket, "test/")).test_client()
+    config = Config(feed_token=TOKEN, audio_bucket="b", audio_prefix="dev/", feed_title="LinkCast (dev)")
+    client = create_app(config, Exploding(bucket, "dev/")).test_client()
     assert client.get("/feed/x/feed.xml").status_code == 404
     assert client.get("/feed/x/episodes/test-episode.mp3").status_code == 404
 
@@ -161,8 +161,8 @@ def _client_with(bucket, **attrs):
     from linkcast.storage import AudioStorage
 
     cls = type("Broken", (AudioStorage,), attrs)
-    config = Config(feed_token=TOKEN, audio_bucket="b")
-    return create_app(config, cls(bucket, "test/")).test_client()
+    config = Config(feed_token=TOKEN, audio_bucket="b", audio_prefix="dev/", feed_title="LinkCast (dev)")
+    return create_app(config, cls(bucket, "dev/")).test_client()
 
 
 def _boom(*_args, **_kwargs):
@@ -259,7 +259,7 @@ def test_gunicorn_error_log_redacts_the_encoded_token(caplog):
     from linkcast.storage import AudioStorage
 
     token = "a b/c+d" + "x" * 30
-    create_app(Config(feed_token=token, audio_bucket="b"), AudioStorage(None, "test/"))
+    create_app(Config(feed_token=token, audio_bucket="b", audio_prefix="dev/", feed_title="LinkCast (dev)"), AudioStorage(None, "dev/"))
     gunicorn_error = logging.getLogger("gunicorn.error")
     caplog.set_level(logging.INFO, logger="gunicorn.error")
     gunicorn_error.error("seen %s and %s", token, quote(token, safe=""))
@@ -341,7 +341,7 @@ def test_file_route_failures_give_the_same_404(client, bucket, path):
     assert dict(response.headers) == dict(reference.headers)
     # Nothing outside the prefix or of another type is ever read.
     assert not [r for r in bucket.reads if r[0] == "list" or r[1] in (
-        "test/notes.txt", "test/..png", "test/a..b.png", "other/outside.png",
+        "dev/notes.txt", "dev/..png", "dev/a..b.png", "other/outside.png",
     )]
 
 
@@ -394,7 +394,7 @@ def test_cover_read_error_logs_route_and_exception_type_only(bucket, caplog):
 def test_cover_setting_defaults_and_is_validated():
     from linkcast.app import Config
 
-    base = {"FEED_TOKEN": TOKEN, "AUDIO_BUCKET": "b"}
+    base = {"FEED_TOKEN": TOKEN, "AUDIO_BUCKET": "b", "AUDIO_PREFIX": "dev/", "FEED_TITLE": "T"}
     assert Config.from_env(base).cover_file == "linkcast-cover-v1.png"
     assert Config.from_env({**base, "COVER_FILE": "linkcast-cover-v2.png"}).cover_file == (
         "linkcast-cover-v2.png"
@@ -404,11 +404,16 @@ def test_cover_setting_defaults_and_is_validated():
             Config.from_env({**base, "COVER_FILE": bad})
 
 
+def test_feed_carries_the_configured_title(client):
+    channel = ET.fromstring(client.get(FEED).data).find("channel")
+    assert channel.find("title").text == "LinkCast (dev)"
+
+
 def test_feed_uses_the_configured_cover(bucket):
     from linkcast.app import Config, create_app
     from linkcast.storage import AudioStorage
 
-    config = Config(feed_token=TOKEN, audio_bucket="b", cover_file="linkcast-cover-v2.png")
-    client = create_app(config, AudioStorage(bucket, "test/")).test_client()
+    config = Config(feed_token=TOKEN, audio_bucket="b", audio_prefix="dev/", feed_title="LinkCast (dev)", cover_file="linkcast-cover-v2.png")
+    client = create_app(config, AudioStorage(bucket, "dev/")).test_client()
     body = client.get(FEED, base_url="http://svc.example.test").get_data(as_text=True)
     assert f'href="https://svc.example.test/feed/{TOKEN}/linkcast-cover-v2.png"' in body

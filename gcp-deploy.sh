@@ -3,6 +3,7 @@
 # with Cloud Build, deploys it, runs the checks of step 11 of infra/setup.md and
 # cleans up. Run only by the maintainer, from their own terminal; see "Updating
 # the service" in infra/setup.md.
+# Usage: ./gcp-deploy.sh dev|prod
 #
 # The script never logs in or out. It prints step names, statuses, exit codes,
 # API names, the image tag (the commit) and the revision name, and nothing else.
@@ -30,6 +31,10 @@ PROJECT_ID=""
 REGION=""
 BUCKET_NAME=""
 SA=""
+ENVIRONMENT=""
+SERVICE=""
+FEED_TITLE=""
+USAGE="usage: ./gcp-deploy.sh dev|prod"
 IMAGE_REPO=""
 COMMIT=""
 SERVICE_URL=""
@@ -134,14 +139,15 @@ step_terminal() {
   for tool in git curl gcloud; do
     type -P "$tool" >/dev/null 2>&1 || die "missing tool: $tool"
   done
+  [[ ${1:-} == "dev" || ${1:-} == "prod" ]] || die "$USAGE"
 }
 
 step_confirm() {
   # Asked in the copy that actually runs, after the pull and the re-exec; the
   # marker of the pull never skips it.
   STEP="confirm"
-  say "This run will: read setup.sh as data, build the image of this commit"
-  say "with Cloud Build, deploy the service with --max-instances=1, run the checks,"
+  say "This run will: read setup.sh and config/${ENVIRONMENT}.env as data, build the image of this commit"
+  say "with Cloud Build, deploy the service ${SERVICE} with --max-instances=1, run the checks,"
   say "then disable Cloud Build and delete its bucket. It never logs in or out of gcloud."
   local answer=""
   printf 'Type deploy to continue: '
@@ -170,10 +176,26 @@ step_checkout() {
   exec bash "$root/gcp-deploy.sh" "$@"
 }
 
+read_config() {
+  # Reads the channel title from config/<environment>.env as data. The title goes
+  # into a comma-separated list of variables, so only these characters pass.
+  STEP="config"
+  local file="config/$1.env" line
+  ENVIRONMENT=$1
+  SERVICE="linkcast-feed-${ENVIRONMENT}"
+  [[ -f $file ]] || die "$file not found"
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line =~ ^FEED_TITLE=([A-Za-z0-9\ ()_-]+)$ ]]; then
+      FEED_TITLE=${BASH_REMATCH[1]}
+    fi
+  done <"$file"
+  [[ -n $FEED_TITLE ]] || die "FEED_TITLE is missing or has an invalid form in $file"
+}
+
 read_setup() {
   # Reads setup.sh as data: only exact export lines, never sourced or executed.
   STEP="variables"
-  local file="setup.sh" line name value seen_sa=0 seen_image=0
+  local file="setup.sh" line name value seen_image=0
   [[ -f $file ]] || die "setup.sh not found in the checkout root"
   while IFS= read -r line || [[ -n $line ]]; do
     if [[ $line =~ ^export\ (PROJECT_ID|REGION|BUCKET_NAME)=\"([^\"]*)\"$ ]]; then
@@ -184,8 +206,6 @@ read_setup() {
         REGION) [[ $value =~ ^[a-z]+-[a-z]+[0-9]+$ ]] || die "REGION in setup.sh has an invalid form"; REGION=$value ;;
         BUCKET_NAME) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "BUCKET_NAME in setup.sh has an invalid form"; BUCKET_NAME=$value ;;
       esac
-    elif [[ $line =~ ^export\ SA=\"linkcast-run@\$\{PROJECT_ID\}\.iam\.gserviceaccount\.com\"$ ]]; then
-      seen_sa=1
     elif [[ $line =~ ^export\ IMAGE=\"\$\{REGION\}-docker\.pkg\.dev/\$\{PROJECT_ID\}/linkcast/linkcast:[A-Za-z0-9._-]+\"$ ]]; then
       seen_image=1
     fi
@@ -193,9 +213,8 @@ read_setup() {
   [[ -n $PROJECT_ID ]] || die "PROJECT_ID is missing or empty in setup.sh"
   [[ -n $REGION ]] || die "REGION is missing or empty in setup.sh"
   [[ -n $BUCKET_NAME ]] || die "BUCKET_NAME is missing or empty in setup.sh"
-  (( seen_sa )) || die "the SA line of setup.sh is missing or not the one of infra/env.example.sh"
   (( seen_image )) || die "the IMAGE line of setup.sh is missing or not the one of infra/env.example.sh"
-  SA="linkcast-run@${PROJECT_ID}.iam.gserviceaccount.com"
+  SA="linkcast-feed-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com"
   IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast"
 }
 
@@ -249,21 +268,21 @@ step_build() {
 
 step_deploy() {
   STEP="deploy"
-  progress "Deploying the service linkcast (usually 1-2 minutes)..."
+  progress "Deploying the service ${SERVICE} (usually 1-2 minutes)..."
   say "log: $LOGDIR/deploy.log"
-  gcloud run deploy linkcast \
+  gcloud run deploy "$SERVICE" \
     --image="${IMAGE_REPO}:${COMMIT}" \
     --region="$REGION" --project "$PROJECT_ID" \
     --service-account="$SA" \
-    --update-env-vars="AUDIO_BUCKET=${BUCKET_NAME},AUDIO_PREFIX=test/" \
-    --set-secrets=FEED_TOKEN=feed-token:latest \
+    --update-env-vars="AUDIO_BUCKET=${BUCKET_NAME},AUDIO_PREFIX=${ENVIRONMENT}/,FEED_TITLE=${FEED_TITLE}" \
+    --set-secrets="FEED_TOKEN=feed-token-${ENVIRONMENT}:latest" \
     --min-instances=0 --max-instances=1 \
     --memory=512Mi --cpu=1 --cpu-throttling \
     </dev/null >"$LOGDIR/deploy.log" 2>&1 || die "the deploy failed"
   progress_done
   local max
   progress "Reading the live maximum of instances (a few seconds)..."
-  max=$(gcloud run services describe linkcast --region "$REGION" --project "$PROJECT_ID" \
+  max=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
     --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale")' 2>/dev/null) \
     || die "could not read the live maximum of instances"
   [[ $max == "1" ]] || die "the live maximum of instances is not 1"
@@ -287,12 +306,12 @@ step_checks() {
   STEP="checks"
   local cover env_text
   progress "Running the checks (about 30 seconds)..."
-  SERVICE_URL=$(gcloud run services describe linkcast --region "$REGION" --project "$PROJECT_ID" \
+  SERVICE_URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
     --format='value(status.url)' 2>/dev/null) || die "could not read the service address"
-  FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token --project "$PROJECT_ID" 2>/dev/null) \
+  FEED_TOKEN=$(gcloud secrets versions access latest --secret="feed-token-${ENVIRONMENT}" --project "$PROJECT_ID" 2>/dev/null) \
     || die "could not read the feed token"
   [[ -n $SERVICE_URL && -n $FEED_TOKEN ]] || die "the service address or the feed token is empty"
-  env_text=$(gcloud run services describe linkcast --region "$REGION" --project "$PROJECT_ID" \
+  env_text=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
     --format='value(spec.template.spec.containers[0].env)' 2>/dev/null) || die "could not read the live environment"
   cover=$(grep -o "'name': 'COVER_FILE', 'value': '[^']*'" <<<"$env_text" | sed "s/.*'value': '//; s/'\$//" || true)
   cover=${cover:-linkcast-cover-v1.png}
@@ -336,7 +355,7 @@ step_result() {
   STEP="result"
   local revision
   progress "Reading the deployed revision (a few seconds)..."
-  revision=$(gcloud run services describe linkcast --region "$REGION" --project "$PROJECT_ID" \
+  revision=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
     --format='value(status.latestReadyRevisionName)' 2>/dev/null) || revision="unknown"
   progress_done
   say "Deployed revision: $revision"
@@ -348,8 +367,9 @@ main() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
   trap 'exit 129' HUP
-  step_terminal
+  step_terminal "$@"
   step_checkout "$@"
+  read_config "$1"
   step_confirm
   read_setup
   step_account
