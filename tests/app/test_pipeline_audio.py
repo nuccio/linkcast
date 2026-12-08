@@ -9,7 +9,7 @@ from linkcast.pipeline.text import TTS_CHUNK_BYTES
 from pipeline_fakes import LINK_ID, FakeBucket, FakeTTS
 
 URL = "https://example.com/story"
-VOICE = "it-IT-Wavenet-A"
+VOICE = "it-IT-Chirp3-HD-Sadachbia"
 
 
 def context(objects, source, brief="my brief"):
