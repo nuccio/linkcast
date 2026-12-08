@@ -38,7 +38,7 @@ The pipeline reads the variables of `config/dev.env` or `config/prod.env` (the s
 | `ENVIRONMENT` | `dev` or `prod`: the root folder in the pipeline bucket, the suffix of the deployed services and the prefix of the daily counter. |
 | `MOCK_STEPS` | The steps that run as mocks, separated by commas. A step not listed runs its real code (empty in `dev`). A real step reads `<env>/request/<link id>.txt`, writes `<env>/<step>/<link id>.txt` (`.mp3` for audio and mp3) and returns an existing output without calling an API. |
 | `GOOGLE_CLOUD_PROJECT` | Project of Cloud Translation (translation step). Set by `pipeline-deploy.sh`. |
-| `TTS_VOICE` | Voice of Cloud Text-to-Speech (audio and mp3 steps), `it-IT-Wavenet-A`; in `config/`. |
+| `TTS_VOICE` | Voice of Cloud Text-to-Speech (audio and mp3 steps), `it-IT-Chirp3-HD-Sadachbia`; in `config/`. |
 | `FEED_BUCKET`, `FEED_PREFIX` | The feed bucket (`BUCKET_NAME` of `setup.sh`) and the folder (`test`, no slash) where the feed step publishes `<link id>.mp3`. |
 | `STEP_MAX_RETRIES` | Retries of a transient error of a step, set in the workflow. |
 | `STEP_TIMEOUT_SECONDS` | The wait for one call of a step, set in the workflow (540 in dev; the step services have a Cloud Run timeout of 600). |
