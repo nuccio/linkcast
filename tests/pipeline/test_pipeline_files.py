@@ -127,7 +127,8 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
         values = dict(re.findall(r"^([A-Z_]+)=(\S*)$", text, flags=re.MULTILINE))
         assert list(values) == names
         assert values["ENVIRONMENT"] == env
-        assert values["STEP_MAX_INSTANCES"] == values["STEP_CONCURRENCY"] == "1"
+        assert values["STEP_MAX_INSTANCES"] == "1"
+        assert values["STEP_CONCURRENCY"] == {"dev": "8", "prod": "1"}[env]
         assert values["STEP_RETRY_WAIT_SECONDS"] == "5"
         assert values["DAILY_EPISODE_LIMIT"] == limits[env]
         assert runbook.identifier_problems(text) == []
@@ -404,3 +405,13 @@ def test_files_are_written_as_raw_text():
     assert "params: [bucket, name, content]" in text
     assert "body: '${text.encode(content)}'" in text
     assert "body: '${text}'" not in text
+
+
+def test_step_concurrency_fits_the_threads_of_every_step_image():
+    """A request beyond the gunicorn threads would wait inside the instance."""
+    for env in ("dev", "prod"):
+        text = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
+        concurrency = int(re.search(r"^STEP_CONCURRENCY=(\d+)$", text, flags=re.MULTILINE).group(1))
+        for dockerfile in (REPO_ROOT / "src" / "linkcast" / "pipeline" / "dockerfiles").glob("*.Dockerfile"):
+            threads = int(re.search(r"--threads (\d+)", dockerfile.read_text(encoding="utf-8")).group(1))
+            assert concurrency <= threads, (env, dockerfile.name)
