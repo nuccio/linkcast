@@ -31,6 +31,7 @@ The service runs in the container built from `Dockerfile` (gunicorn, `linkcast.a
 - `gcp-deploy.sh`, `tests/test_gcp_deploy.py`: the script the maintainer runs by hand on the Mac to rebuild with Cloud Build and redeploy the feed service, and its test, which reads the text of the script and never runs it.
 - `pipeline-deploy.sh`: the script the maintainer runs by hand on the Mac to deploy one environment of the pipeline (`dev` or `prod`); `infra/pipeline.md` is its runbook.
 - `scripts/send-link.sh`: the script the digest task calls to send one link and its brief to `POST /links` of `linkcast-entry-<env>` with the API secret from `~/.config/linkcast/`; `infra/digest-sender.md` is its runbook (run by the maintainer by hand, never by a session); `tests/app/test_send_link.py` runs it against a local fake server, `tests/test_digest_runbook.py` checks the runbook.
+- `scripts/send-digest.sh`: the script the maintainer runs by hand to send every link of a digest Markdown file through `send-link.sh` (`--dry-run` lists them); `scripts/digests/2026-12-07.md` is the sample of the format, in Italian (an exception of `tests/test_repository_language.py`); `tests/app/test_send_digest.py` runs it against a local fake server.
 - `Dockerfile`, `.dockerignore`, `pyproject.toml`, `uv.lock`, `.env.example`: container and dependencies of the service.
 - `.github/`: CI (`workflows/tests.yml`), Dependabot, `CODEOWNERS`.
 
