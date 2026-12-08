@@ -23,7 +23,7 @@ main:
           - input: '${environment + "/request/" + link_id + ".txt"}'
     - write_request:
         call: put_file
-        args: {bucket: '${bucket}', name: '${input}', text: '${request_line}'}
+        args: {bucket: '${bucket}', name: '${input}', content: '${request_line}'}
     - create_document:
         call: googleapis.firestore.v1.projects.databases.documents.createDocument
         args:
@@ -255,7 +255,7 @@ finish:
             error: {mapValue: {fields: {step: {stringValue: '${error_step}'}, kind: {stringValue: '${kind}'}, reason: {stringValue: '${reason}'}}}}
     - outcome_file:
         call: put_file
-        args: {bucket: '${bucket}', name: '${environment + "/outcome/" + link_id + ".txt"}', text: '${text}'}
+        args: {bucket: '${bucket}', name: '${environment + "/outcome/" + link_id + ".txt"}', content: '${text}'}
     - register_row:
         switch:
           - condition: '${status == "rejected"}'
@@ -268,7 +268,7 @@ finish:
         args: {project: '${project}', environment: '${environment}', execution: '${execution}', link_id: '${link_id}', step: finish, event: '${status}', attempt: 1, error: '${reason}'}
 
 put_file:
-  params: [bucket, name, text]
+  params: [bucket, name, content]
   steps:
     - insert:
         call: googleapis.storage.v1.objects.insert
@@ -276,7 +276,10 @@ put_file:
           bucket: '${bucket}'
           name: '${name}'
           uploadType: media
-          body: '${text}'
+          # Bytes are uploaded as they are; a string would be stored JSON-encoded,
+          # with quotes around it. The parameter is not named `text`, which would
+          # hide the text module of the standard library.
+          body: '${text.encode(content)}'
 
 patch_link:
   params: [project, link_id, mask, fields]

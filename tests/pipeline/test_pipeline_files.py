@@ -396,3 +396,11 @@ def test_step_images_allow_long_requests():
 def test_config_is_read_before_the_confirmation():
     main = SCRIPT.read_text(encoding="utf-8").split("main() {")[1]
     assert main.index("read_config") < main.index("step_confirm")
+
+
+def test_files_are_written_as_raw_text():
+    """A string body of objects.insert is stored JSON-encoded, with quotes."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "params: [bucket, name, content]" in text
+    assert "body: '${text.encode(content)}'" in text
+    assert "body: '${text}'" not in text
