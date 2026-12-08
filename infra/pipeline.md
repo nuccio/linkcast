@@ -1,8 +1,10 @@
 # Runbook: the pipeline (walking skeleton of #111)
 
-This runbook creates what the walking skeleton of the core workflow needs in the GCP project, deploys the `dev` environment and checks it. A project set up before every service and account carried its environment is moved first, once, with [Migration of the dev names](#migration-of-the-dev-names). The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from Cloud Shell and, for the deploy, from Terminal.app on the Mac. Sessions never run any of it.
+This runbook creates what the walking skeleton of the core workflow needs in the GCP project, deploys the `dev` environment and checks it. A project set up before every service and account carried its environment is moved first, once, with [Migration of the dev names](#migration-of-the-dev-names). The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from a shell and, for the deploy, from Terminal.app on the Mac. Sessions never run any of it.
 
-It uses the variables of [setup.md](setup.md) and one more, `PIPELINE_BUCKET`: a globally unique bucket name you choose, added to your local `setup.sh` (see `infra/env.example.sh`). Three values are read from GCP into the shell and never written in a file: `ENTRY_URL`, `API_SECRET` and `EXECUTION`. Nothing real is written in this repository. In a new Cloud Shell session:
+**Where the commands run.** In a shell logged in with `gcloud` as the owner of the project: Cloud Shell, or the owner's own terminal (one where `AGENT_ROLE` is empty). It needs the Google Cloud SDK with `gcloud` (its `gcloud storage` commands replace `gsutil`) and `bq`, plus `jq`, and the variables of `setup.sh` loaded. Cloud Shell has all of these tools. The deploy scripts need the checkout and run in Terminal.app on the Mac.
+
+It uses the variables of [setup.md](setup.md) and one more, `PIPELINE_BUCKET`: a globally unique bucket name you choose, added to your local `setup.sh` (see `infra/env.example.sh`). Three values are read from GCP into the shell and never written in a file: `ENTRY_URL`, `API_SECRET` and `EXECUTION`. Nothing real is written in this repository. In a new shell session:
 
 ```bash
 cd linkcast && source setup.sh
@@ -113,7 +115,7 @@ The role `roles/run.invoker` of the workflow account on each step service is gra
 
 ### The API secret (#3)
 
-The entry is public and checks a token itself (D19). One secret per environment, `linkcast-api-secret-dev` and `linkcast-api-secret-prod`, in Secret Manager. Generate it in Cloud Shell without printing it, and do this before the deploy, which reads it:
+The entry is public and checks a token itself (D19). One secret per environment, `linkcast-api-secret-dev` and `linkcast-api-secret-prod`, in Secret Manager. Generate it in the shell without printing it, and do this before the deploy, which reads it:
 
 ```bash
 gcloud services enable secretmanager.googleapis.com
@@ -161,7 +163,7 @@ gcloud run services add-iam-policy-binding linkcast-entry-dev \
 
 Expected: the updated policy with `allUsers` as `roles/run.invoker`. Without the token the function answers `401`, so a public address alone starts nothing.
 
-## Pipeline 7: Checks from Cloud Shell
+## Pipeline 7: Checks from the shell
 
 These checks apply to a deployment whose steps are all in `MOCK_STEPS` (`prod`, or `dev` with `MOCK_STEPS` set to all five steps): the short example page, the mock lines in the `feed/` file and `mock_fail` only work with mock code. The real run of `dev` is checked in "Pipeline 8".
 
@@ -173,7 +175,7 @@ API_SECRET=$(gcloud secrets versions access latest --secret=linkcast-api-secret-
 curl -s -X POST -H "Authorization: Bearer $API_SECRET" -H "Content-Type: application/json" -d '{"url":"https://example.com/skeleton","brief":"Skeleton test"}' "$ENTRY_URL/links"
 ```
 
-The secret stays in the shell variable: do not echo it, and close the Cloud Shell session when you have finished.
+The secret stays in the shell variable: do not echo it, and close the shell session when you have finished.
 
 Expected: `{"execution":"<execution id>"}` with status `202`. Set `EXECUTION` to that id, then:
 
@@ -229,7 +231,7 @@ Checks of the skeleton:
   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $API_SECRET" -H "Content-Type: application/json" -d '{"url":"https://example.com/token","brief":"New token"}' "$ENTRY_URL/links"
   ```
 
-  Expected: `401`, then `202`. Run the deploy from Terminal.app on the Mac, not from Cloud Shell; `1` is the number of the version you disable. The entry reads the secret at start, so a redeploy is what makes it take the new version.
+  Expected: `401`, then `202`. Run the deploy from Terminal.app on the Mac; `1` is the number of the version you disable. The entry reads the secret at start, so a redeploy is what makes it take the new version.
 - [ ] The budget with alerts of step 1 of [setup.md](setup.md#step-1-budget-with-alerts) exists (V4): it is the second safety net behind the daily limit.
 - [ ] Three links sent at once all end as `processed`. Some step rows may show a transient `failed` (`429`, step busy) followed by a `done`.
 - [ ] A link with `?mock_fail=audio:transient` has, for `audio`, a `started` and a `failed` (transient) row for attempt 1, then `started` and `done` for attempt 2. The run ends as `processed`.
@@ -238,7 +240,7 @@ Checks of the skeleton:
 
 Issue #134 makes the five steps real in `dev` (`MOCK_STEPS` is empty in `config/dev.env`; `prod` keeps the mocks). The extraction downloads the page and takes its text, the translation uses Cloud Translation, the audio and mp3 steps use Cloud Text-to-Speech, and the feed step copies the episode into the feed bucket of [setup.md](setup.md) as `<environment>/<link id>.mp3`, which the feed service of that environment lists. The steps need two more APIs and two more grants for `linkcast-step-<env>`. Text-to-Speech needs no IAM role. `$BUCKET_NAME` is the feed bucket of `setup.sh`; `pipeline-deploy.sh` reads it as data and passes it to the steps as `FEED_BUCKET`.
 
-From Cloud Shell, once, before the deploy:
+From the shell, once, before the deploy:
 
 ```bash
 gcloud services enable translate.googleapis.com texttospeech.googleapis.com
@@ -293,7 +295,7 @@ The daily digest sends its links to the entry with `scripts/send-link.sh`, which
 
 Run once, by hand, on a project that has the service `linkcast`, the secret `feed-token`, the accounts `linkcast-run`, `linkcast-entry`, `linkcast-workflow` and `linkcast-step`, and the episodes under `test/`. A new project skips this section. Run it top to bottom, and stop at the first check that fails: nothing old is deleted before the last step, so until then the old feed address keeps working.
 
-Choose a moment when no link is being sent (pause the scheduled digest task), from the first step to the end of the check. Cloud Shell runs the `gcloud` commands; the two deploy scripts run in Terminal.app on the Mac. In Cloud Shell, take the latest `main` and load the variables:
+Choose a moment when no link is being sent (pause the scheduled digest task), from the first step to the end of the check. The `gcloud` commands run in the shell; the two deploy scripts run in Terminal.app on the Mac. In the shell, take the latest `main` and load the variables:
 
 ```bash
 cd linkcast && git pull --ff-only && source setup.sh
@@ -430,7 +432,7 @@ On the Mac, from the checkout:
 ./pipeline-deploy.sh dev
 ```
 
-Then create the feed service in Cloud Shell, from the image the old service runs. This creates it public, which `gcp-deploy.sh` does not do. The first command shows whether the old service set a cover file name; the deploy carries it over only when it was set, otherwise the service uses the default `linkcast-cover-v1.png`, and `gcp-deploy.sh dev` afterwards keeps it (it uses `--update-env-vars`) and checks that the cover answers with the right token.
+Then create the feed service in the shell, from the image the old service runs. This creates it public, which `gcp-deploy.sh` does not do. The first command shows whether the old service set a cover file name; the deploy carries it over only when it was set, otherwise the service uses the default `linkcast-cover-v1.png`, and `gcp-deploy.sh dev` afterwards keeps it (it uses `--update-env-vars`) and checks that the cover answers with the right token.
 
 ```bash
 COVER=$(gcloud run services describe linkcast --region="$REGION" --format=json | jq -r '.spec.template.spec.containers[0].env[]? | select(.name=="COVER_FILE") | .value'); echo "COVER_FILE: ${COVER:-not set, default linkcast-cover-v1.png}"
@@ -449,7 +451,7 @@ gcloud run deploy linkcast-feed-dev \
   --allow-unauthenticated
 ```
 
-Then, on the Mac, deploy the new code to it. The script runs the checks of step 11 of [setup.md](setup.md#step-11-checks-from-cloud-shell) against the new service:
+Then, on the Mac, deploy the new code to it. The script runs the checks of step 11 of [setup.md](setup.md#step-11-checks-from-the-shell) against the new service:
 
 ```bash
 ./gcp-deploy.sh dev
@@ -459,7 +461,7 @@ Check: `pipeline-deploy.sh` ends with `Deployed environment: dev`; `gcp-deploy.s
 
 ### Migration 6: Check
 
-In Cloud Shell:
+In the shell:
 
 ```bash
 SERVICE_URL=$(gcloud run services describe linkcast-feed-dev --region="$REGION" --format='value(status.url)')
@@ -482,7 +484,7 @@ gcloud storage ls "gs://$PIPELINE_BUCKET/dev/outcome/"
 
 ### Migration 7: Subscribe the podcast app
 
-The address changes (new service), the token does not. Print the new address in Cloud Shell (it holds the token: for your screen only, never pasted on GitHub or in a chat), send it to the phone by a private channel and subscribe, as in step 12 of [setup.md](setup.md#step-12-castamatic-test-pa16):
+The address changes (new service), the token does not. Print the new address in the shell (it holds the token: for your screen only, never pasted on GitHub or in a chat), send it to the phone by a private channel and subscribe, as in step 12 of [setup.md](setup.md#step-12-castamatic-test-pa16). In a terminal on the Mac the token stays in the scrollback, so close the window afterwards:
 
 ```bash
 printf '%s\n' "$SERVICE_URL/feed/$FEED_TOKEN/feed.xml"
