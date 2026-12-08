@@ -54,18 +54,22 @@ def test_robots_missing_is_allowed():
     assert extraction.robots_allows(http, URL) is True
 
 
-def test_robots_server_error_is_transient():
+def test_robots_server_error_is_allowed():
     http = FakeHttp({URL: page("article.html"), ROBOTS: (503, b"", "text/plain")})
-    with pytest.raises(StepError) as error:
-        extraction.robots_allows(http, URL)
-    assert (error.value.status, error.value.reason) == (503, "robots.txt unavailable")
+    assert extraction.robots_allows(http, URL) is True
 
 
-def test_robots_timeout_is_transient():
+def test_robots_timeout_is_allowed():
     http = FakeHttp({ROBOTS: "timeout"})
-    with pytest.raises(StepError) as error:
-        extraction.robots_allows(http, URL)
-    assert error.value.status == 503
+    assert extraction.robots_allows(http, URL) is True
+
+
+def test_unreachable_robots_still_extracts_the_page(caplog):
+    http = FakeHttp({URL: page("article.html"), ROBOTS: "timeout"})
+    title, _ = extraction.extract(http, URL)
+    assert title == "The Warehouse That Taught a Village"
+    assert URL in http.requests
+    assert "robots.txt of example.com unavailable" in caplog.text
 
 
 def test_paywalled_page_is_refused():

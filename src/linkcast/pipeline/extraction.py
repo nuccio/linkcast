@@ -5,6 +5,7 @@ the request line, the title and the text. Static HTML only: no browser.
 """
 
 import json
+import logging
 import os
 import re
 import urllib.robotparser
@@ -21,6 +22,7 @@ USER_AGENT = "LinkCast/0.1 (private podcast feed)"
 MAX_PAGE_BYTES = 5 * 1024 * 1024
 MIN_WORDS = 150
 MAX_CHARS = 60000
+logger = logging.getLogger(__name__)
 JSON_LD = re.compile(
     r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", re.IGNORECASE | re.DOTALL
 )
@@ -41,17 +43,32 @@ def fetch(http, url: str) -> tuple[int, bytes, str]:
 
 
 def robots_allows(http, url: str) -> bool:
-    """Whether robots.txt of the host of the URL lets LinkCast fetch it."""
+    """Whether robots.txt of the host of the URL lets LinkCast fetch it.
+
+    Only an explicit rule refuses the page. A robots.txt that is missing, or
+    that cannot be read (timeout, network error, 5xx), lets the fetch go on:
+    LinkCast fetches one page the maintainer chose, not a crawl.
+    """
     parts = urlsplit(url)
     robots_url = f"{parts.scheme}://{parts.netloc}/robots.txt"
     try:
         response = http.get(robots_url)
-    except httpx.HTTPError:
-        raise StepError(503, "robots.txt unavailable") from None
+    except httpx.HTTPError as exc:
+        logger.warning(
+            "robots.txt of %s unavailable (%s), fetching anyway",
+            parts.hostname,
+            type(exc).__name__,
+        )
+        return True
     if 400 <= response.status_code < 500:
         return True
     if response.status_code >= 500:
-        raise StepError(503, "robots.txt unavailable")
+        logger.warning(
+            "robots.txt of %s unavailable (%s), fetching anyway",
+            parts.hostname,
+            response.status_code,
+        )
+        return True
     parser = urllib.robotparser.RobotFileParser()
     parser.parse(response.text.splitlines())
     return parser.can_fetch(USER_AGENT, url)
