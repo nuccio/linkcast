@@ -218,3 +218,223 @@ def test_notion_errors_are_typed(error, transient):
         notion_for(fake).children("b")
     assert raised.value.transient is transient
     assert raised.value.status == (None if error == "timeout" else error)
+
+
+# --- Task 2: the executions, once, within the cap -------------------------------
+
+
+def settings(max_items=5):
+    return reader.Settings(
+        environment="dev", workflow=WORKFLOW, token=TOKEN, parent=PARENT,
+        prefix=PREFIX, max_items=max_items, version=VERSION,
+    )
+
+
+@pytest.fixture
+def store(monkeypatch):
+    """The Firestore records, faked: document id -> record."""
+    records = {}
+
+    def load(document):
+        return records.get(document)
+
+    def save(document, record):
+        records[document] = {**record, "items": [dict(i) for i in record["items"]]}
+
+    monkeypatch.setattr(reader, "load_record", load)
+    monkeypatch.setattr(reader, "save_record", save)
+    return records
+
+
+@pytest.fixture
+def started(monkeypatch):
+    """The executions started, faked: URLs in ``failing`` raise."""
+    calls = []
+    failing = set()
+
+    def fake(workflow, argument):
+        if argument["url"] in failing:
+            raise RuntimeError("workflows unavailable")
+        calls.append((workflow, argument))
+        return f"exec-{len(calls)}"
+
+    monkeypatch.setattr(reader, "start_execution", fake)
+    fake.calls, fake.failing = calls, failing
+    return fake
+
+
+def items(count, start=1, form=child_item):
+    return [form(f"i{n}", f"https://a.example/{n}", f"Brief number {n}.") for n in range(start, start + count)]
+
+
+def run(fake, max_items=5, now=NOW):
+    return reader.run(settings(max_items), notion_for(fake), now)
+
+
+def summary(found=0, started=0, skipped=0, not_sent=0, failed=0, already=0, page="page-today"):
+    return {"page": page, "found": found, "started": started, "skipped": skipped,
+            "not_sent": not_sent, "failed": failed, "already": already}
+
+
+def test_starts_one_execution_per_item_with_url_and_brief(store, started):
+    body, status = run(digest(items(2) + items(1, start=3, form=inline_item)))
+    assert (body, status) == (summary(found=3, started=3), 200)
+    assert started.calls == [
+        (WORKFLOW, {"url": f"https://a.example/{n}", "brief": f"Brief number {n}."}) for n in (1, 2, 3)
+    ]
+    record = store["dev-2026-12-10"]
+    assert record["page"] == "page-today" and record["max_items"] == 5
+    assert [i["execution"] for i in record["items"]] == ["exec-1", "exec-2", "exec-3"]
+
+
+def test_no_page_today_starts_nothing_and_answers_200(store, started, caplog):
+    caplog.set_level(logging.INFO)
+    fake = digest([], pages=[child_page("old", f"{PREFIX} old", "2026-12-09T06:46:00.000Z")])
+    assert run(fake) == (summary(page=None), 200)
+    assert started.calls == [] and store == {}
+    assert "no digest page" in caplog.text
+
+
+def test_two_pages_today_logs_a_warning_and_reads_the_newest(store, started, caplog):
+    fake = digest(items(1), pages=[
+        child_page("page-early", f"{PREFIX} early", "2026-12-10T06:00:00.000Z"),
+        child_page("page-today", f"{PREFIX} late", "2026-12-10T06:46:00.000Z"),
+    ])
+    assert run(fake)[0]["page"] == "page-today"
+    assert any(r.levelno == logging.WARNING and "2 digest pages" in r.getMessage() for r in caplog.records)
+
+
+def test_invalid_item_is_skipped_and_recorded(store, started):
+    bad = (item("bad", [text("No link", bold=True), text("\nBrief")]), None)
+    body, status = run(digest(items(1) + [bad] + items(1, start=2)))
+    assert (body, status) == (summary(found=3, started=2, skipped=1), 200)
+    assert {"url": None, "error": "invalid item"} in store["dev-2026-12-10"]["items"]
+
+
+def test_cap_is_per_day(store, started):
+    body, _ = run(digest(items(7)))
+    assert body == summary(found=7, started=5, not_sent=2)
+    errors = [i.get("error") for i in store["dev-2026-12-10"]["items"]]
+    assert errors.count("not sent: digest limit") == 2
+
+
+def test_rerun_after_partial_run_starts_only_the_missing(store, started):
+    started.failing.update({"https://a.example/3", "https://a.example/4"})
+    assert run(digest(items(4)))[0] == summary(found=4, started=2, failed=2)
+    started.failing.clear()
+    assert run(digest(items(4)))[0] == summary(found=4, started=2, already=2)
+    assert [c[1]["url"] for c in started.calls] == [f"https://a.example/{n}" for n in (1, 2, 3, 4)]
+
+
+def test_rerun_on_a_capped_day_starts_only_up_to_the_cap(store, started):
+    run(digest(items(3)))
+    body, _ = run(digest(items(6)))
+    assert body == summary(found=6, started=2, not_sent=1, already=3)
+    assert len(started.calls) == 5
+
+
+def test_rerun_after_full_run_starts_nothing(store, started):
+    run(digest(items(3)))
+    assert run(digest(items(3)))[0] == summary(found=3, already=3)
+    assert len(started.calls) == 3
+
+
+def test_failed_start_is_recorded_and_the_next_items_go_on(store, started):
+    started.failing.add("https://a.example/1")
+    body, status = run(digest(items(3)))
+    assert (body, status) == (summary(found=3, started=2, failed=1), 200)
+    first = store["dev-2026-12-10"]["items"][0]
+    assert first == {"url": "https://a.example/1", "error": "not started: RuntimeError"}
+
+
+def test_notion_401_is_a_configuration_error(store, started, caplog):
+    fake = FakeNotion({}, errors={PARENT: 401})
+    assert run(fake) == ({"error": "notion configuration error"}, 500)
+    assert started.calls == []
+    assert "configuration error" in caplog.text and "401" in caplog.text
+
+
+@pytest.mark.parametrize("error", [503, 429, "timeout"])
+def test_notion_unavailable_answers_503(store, started, error):
+    fake = digest(items(2))
+    fake.errors["page-today"] = error
+    assert run(fake) == ({"error": "notion is not available"}, 503)
+    assert started.calls == []
+
+
+def test_firestore_failure_answers_503_and_starts_nothing(monkeypatch, started):
+    def broken(document):
+        raise RuntimeError("firestore unavailable")
+
+    monkeypatch.setattr(reader, "load_record", broken)
+    assert run(digest(items(2))) == ({"error": "could not read the import record"}, 503)
+    assert started.calls == []
+
+
+def test_record_is_saved_after_each_start(store, started, monkeypatch):
+    saves = []
+    save = reader.save_record
+    monkeypatch.setattr(reader, "save_record", lambda d, r: (saves.append(len(r["items"])), save(d, r)))
+    run(digest(items(3)))
+    assert saves[:3] == [1, 2, 3]
+
+
+def test_record_holds_no_brief(store, started):
+    run(digest(items(2)))
+    assert "Brief number" not in repr(store)
+
+
+def test_logs_hold_no_token_no_brief_no_url(store, started, caplog):
+    caplog.set_level(logging.DEBUG)
+    started.failing.add("https://a.example/2")
+    run(digest(items(3)))
+    run(FakeNotion({}, errors={PARENT: 401}))
+    assert TOKEN not in caplog.text
+    assert "Brief number" not in caplog.text
+    assert "a.example" not in caplog.text
+    assert "page-today" in caplog.text and "exec-1" in caplog.text
+
+
+ENVIRON = {
+    "ENVIRONMENT": "dev", "WORKFLOW": WORKFLOW, "NOTION_TOKEN": TOKEN,
+    "DIGEST_PARENT_PAGE_ID": PARENT, "DIGEST_TITLE_PREFIX": PREFIX,
+    "DIGEST_MAX_ITEMS": "5", "NOTION_VERSION": VERSION,
+}
+
+
+def test_settings_read_every_variable():
+    assert reader.settings(ENVIRON) == settings()
+
+
+@pytest.mark.parametrize("name", sorted(ENVIRON))
+def test_settings_refuse_each_missing_variable_without_its_value(name):
+    environ = {k: v for k, v in ENVIRON.items() if k != name}
+    with pytest.raises(RuntimeError) as raised:
+        reader.settings(environ)
+    assert name in str(raised.value) and TOKEN not in str(raised.value)
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "five", "", "05"])
+def test_max_items_must_be_a_positive_integer(value):
+    with pytest.raises(RuntimeError):
+        reader.settings({**ENVIRON, "DIGEST_MAX_ITEMS": value})
+
+
+def test_environment_must_be_dev_or_prod():
+    with pytest.raises(RuntimeError):
+        reader.settings({**ENVIRON, "ENVIRONMENT": "test"})
+
+
+def test_the_function_refuses_to_start_without_the_token(monkeypatch):
+    monkeypatch.delenv("NOTION_TOKEN")
+    try:
+        with pytest.raises(RuntimeError):
+            importlib.reload(reader)
+    finally:
+        monkeypatch.undo()
+        importlib.reload(reader)
+
+
+def test_record_id_is_the_day_in_rome():
+    late = datetime(2026, 12, 10, 23, 30, tzinfo=timezone.utc)
+    assert reader.record_id("prod", late) == "prod-2026-12-11"

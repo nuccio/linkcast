@@ -20,6 +20,13 @@ COVER = PNG_SIGNATURE + b"cover-bytes"
 os.environ.setdefault("ENVIRONMENT", "dev")
 os.environ.setdefault("DAILY_EPISODE_LIMIT", "50")
 os.environ.setdefault("API_SECRET", "test-secret-value")
+# The digest reader reads these at import and refuses to start without them.
+os.environ.setdefault("WORKFLOW", "projects/p/locations/l/workflows/linkcast-episode-dev")
+os.environ.setdefault("NOTION_TOKEN", "secret-notion-token-value")
+os.environ.setdefault("DIGEST_PARENT_PAGE_ID", "parent0000000000000000000000000a")
+os.environ.setdefault("DIGEST_TITLE_PREFIX", "Digest test —")
+os.environ.setdefault("DIGEST_MAX_ITEMS", "5")
+os.environ.setdefault("NOTION_VERSION", "2022-06-28")
 
 if importlib.util.find_spec("flask") is None:
     collect_ignore_glob = ["test_*.py"]
