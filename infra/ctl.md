@@ -1,8 +1,50 @@
-# Runbook: resetting one environment (linkcast-ctl)
+# Runbook: the control tool (linkcast-ctl)
 
-`linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover. **The maintainer runs it by hand**, from the checkout on the Mac. Sessions never run it against the real project.
+`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover. **The maintainer runs it by hand**, from the checkout on the Mac. Sessions never run it against the real project.
 
-**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `setup.sh` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME`. It uses your Application Default Credentials.
+**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `setup.sh` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME`. `reset` uses your Application Default Credentials; `start`, `stop` and `status` need only `PROJECT_ID` and `REGION`, and call `gcloud` with your own login.
+
+## Opening and closing the public services
+
+`stop` closes the two public services of one environment, the entry function `linkcast-entry-<env>` and the feed service `linkcast-feed-<env>`, by setting their ingress to `internal`: the podcast app can no longer refresh the feed and `scripts/send-link.sh` gets an error. `start` sets the ingress back to `all`. `status` shows, for each of the two, open or closed, its URL and the revisions serving traffic. They use `gcloud run services update --ingress=...` and `gcloud run services describe`; they never touch the steps or the workflow, nor the other environment. Cloud Run already scales to zero: this is about the open public addresses, not cost.
+
+A service is **closed** only when its ingress is exactly `internal`. Any other value, or one that cannot be read, counts as open; `reset` uses the same rule.
+
+1. Load the variables:
+
+   ```bash
+   cd linkcast && source setup.sh
+   ```
+
+2. See where the two services are:
+
+   ```bash
+   ./linkcast-ctl.sh status --env dev
+   ```
+
+   Expected, per service: `linkcast-entry-dev: open (ingress all)` or `closed (ingress internal)`, then its `URL:` and `serving:` lines (revision names and traffic percentages). If gcloud fails, the line says `open (the ingress could not be read: ...)` and the command ends with an error.
+
+3. Close them:
+
+   ```bash
+   ./linkcast-ctl.sh stop --env dev
+   ```
+
+   It lists the two services and asks you to type the environment name. Type `dev` to close them; anything else prints `Aborted: nothing changed.` Expected: `linkcast-entry-dev: ingress internal` and `linkcast-feed-dev: ingress internal`.
+
+4. Open them again, with no question asked:
+
+   ```bash
+   ./linkcast-ctl.sh start --env dev
+   ```
+
+   Expected: `linkcast-entry-dev: ingress all` and `linkcast-feed-dev: ingress all`.
+
+For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on one service, the tool names it, still tries the other one and ends with an error: run `status`, then the same command again.
+
+**Deploys.** Run `start` before a deploy with `gcp-deploy.sh` or `pipeline-deploy.sh`: their checks call the public URLs. A redeploy may also set the ingress back to what the deploy command says, so after a deploy run `status`, and `stop` again if you want the services closed.
+
+**Check (acceptance run on `dev`).** After `stop`, from outside the project the feed URL and `POST /links` of the entry are refused, and `status` says `closed` for both; after `start`, both answer again.
 
 ## What each part deletes
 
@@ -18,9 +60,9 @@ It never deletes the cover, `test-episode.mp3`, any object outside `<env>/`, or 
 
 ## Before you start: the entry must be closed
 
-The tool reads the ingress of the entry function `linkcast-entry-<env>` with `gcloud run services describe`, and refuses to delete anything unless it is `internal`: while the entry accepts external traffic, a new link could be written during the reset. An ingress that cannot be read counts as open. Close the entry first with `linkcast-ctl stop --env <env>`, from the issue of the start, stop and status commands. Until that command exists, the entry is deployed with ingress `all` and the real run refuses on both environments; the dry run still works and says so.
+The tool reads the ingress of the entry function `linkcast-entry-<env>` with `gcloud run services describe`, and refuses to delete anything unless it is `internal`: while the entry accepts external traffic, a new link could be written during the reset. An ingress that cannot be read counts as open. Close the entry first with `linkcast-ctl stop --env <env>` (see above), and open it again with `linkcast-ctl start --env <env>` when the reset is done. The dry run works while the entry is open and says that a real run would be refused.
 
-## Steps
+## Reset steps
 
 1. Load the variables and log in for the client libraries:
 

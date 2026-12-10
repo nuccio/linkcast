@@ -1,4 +1,7 @@
-"""The maintainer's control tool: ``python -m linkcast.ctl reset <part> --env dev|prod``.
+"""The maintainer's control tool for one LinkCast environment.
+
+``python -m linkcast.ctl reset <part> --env dev|prod [--dry-run]`` and
+``python -m linkcast.ctl start|stop|status --env dev|prod``.
 
 ``reset`` brings one environment back to a clean state, by parts:
 
@@ -18,7 +21,18 @@ environment and uses Application Default Credentials. Runbook: ``infra/ctl.md``.
 The Google client libraries are imported only when the real clients are built,
 so the tests run with fakes and without the ``ctl`` dependency group. It never
 prints the fields of a document, so never the text of an article.
+
+``stop`` sets the ingress of the two public services, ``linkcast-entry-<env>``
+and ``linkcast-feed-<env>``, to ``internal`` after the maintainer types the
+environment name; ``start`` sets it back to ``all`` with no question;
+``status`` shows, for each of the two, open or closed, its URL and the
+revisions serving traffic. They call ``gcloud run services`` only, never touch
+the steps or the workflow, and need only ``PROJECT_ID`` and ``REGION``. Open or
+closed comes from one rule, ``is_open``, which ``reset`` uses too: closed only
+when the ingress is exactly ``internal``.
 """
+
+import json
 
 import argparse
 import os
@@ -31,17 +45,18 @@ ENVIRONMENTS = ("dev", "prod")
 PARTS = ("limits", "work", "episodes", "history")
 ALL_ORDER = ("episodes", "work", "history", "limits")
 VARIABLES = ("PROJECT_ID", "REGION", "PIPELINE_BUCKET", "BUCKET_NAME")
+SERVICE_VARIABLES = ("PROJECT_ID", "REGION")
+SERVICE_COMMANDS = ("start", "stop", "status")
+INGRESS_ANNOTATION = "run.googleapis.com/ingress"
 TEST_EPISODE = "test-episode.mp3"
 SHOWN = 20
-INGRESS_FORMAT = 'value(metadata.annotations."run.googleapis.com/ingress")'
-
 
 @dataclass
 class Config:
     project: str
     region: str
-    pipeline_bucket: str
-    feed_bucket: str
+    pipeline_bucket: str = ""
+    feed_bucket: str = ""
 
 
 @dataclass
@@ -65,8 +80,8 @@ class ConfigError(Exception):
     pass
 
 
-def load_config(environ) -> Config:
-    missing = [name for name in VARIABLES if not environ.get(name)]
+def load_config(environ, names=VARIABLES) -> Config:
+    missing = [name for name in names if not environ.get(name)]
     if missing:
         raise ConfigError(
             f"missing environment variables: {', '.join(missing)} (run `source setup.sh` first)"
@@ -74,8 +89,8 @@ def load_config(environ) -> Config:
     return Config(
         project=environ["PROJECT_ID"],
         region=environ["REGION"],
-        pipeline_bucket=environ["PIPELINE_BUCKET"],
-        feed_bucket=environ["BUCKET_NAME"],
+        pipeline_bucket=environ.get("PIPELINE_BUCKET", ""),
+        feed_bucket=environ.get("BUCKET_NAME", ""),
     )
 
 
@@ -100,19 +115,144 @@ def build_real_clients(config: Config) -> Clients:
     )
 
 
-def entry_is_open(env: str, config: Config, run) -> bool:
-    """True unless the ingress of linkcast-entry-<env> is read as ``internal``."""
+# --- the public services ---------------------------------------------------------
+
+
+def services(env: str) -> tuple[str, str]:
+    return (f"linkcast-entry-{env}", f"linkcast-feed-{env}")
+
+
+def gcloud(run, argv):
+    """Run gcloud; a missing gcloud is reported like a failed one."""
+    try:
+        return run(argv, capture_output=True, text=True, check=False)
+    except OSError as error:
+        return subprocess.CompletedProcess(argv, 127, "", str(error))
+
+
+def last_line(text: str) -> str:
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    return lines[-1] if lines else "no error message"
+
+
+def describe(service: str, config: Config, run) -> tuple[dict | None, str]:
+    """The service as ``gcloud run services describe`` gives it (read only).
+
+    Returns ``(description, "")``, or ``(None, reason)`` when it cannot be read.
+    """
     argv = [
-        "gcloud", "run", "services", "describe", f"linkcast-entry-{env}",
+        "gcloud", "run", "services", "describe", service,
         "--region", config.region,
         "--project", config.project,
-        f"--format={INGRESS_FORMAT}",
+        "--format=json",
     ]
+    result = gcloud(run, argv)
+    if result.returncode != 0:
+        return None, last_line(result.stderr)
     try:
-        result = run(argv, capture_output=True, text=True, check=False)
-    except OSError:
-        return True
-    return result.returncode != 0 or result.stdout.strip() != "internal"
+        description = json.loads(result.stdout)
+    except ValueError:
+        return None, "gcloud did not return JSON"
+    if not isinstance(description, dict):
+        return None, "gcloud did not return a service"
+    return description, ""
+
+
+def ingress_of(description: dict | None) -> str | None:
+    if description is None:
+        return None
+    annotations = (description.get("metadata") or {}).get("annotations") or {}
+    value = annotations.get(INGRESS_ANNOTATION)
+    return value if isinstance(value, str) else None
+
+
+def is_open(description: dict | None) -> bool:
+    """The one open/closed rule: closed only when the ingress is exactly ``internal``.
+
+    Any other value, a missing one, or a service that could not be read is open.
+    """
+    return ingress_of(description) != "internal"
+
+
+def entry_is_open(env: str, config: Config, run) -> bool:
+    """True unless the ingress of linkcast-entry-<env> is read as ``internal``."""
+    description, _ = describe(f"linkcast-entry-{env}", config, run)
+    return is_open(description)
+
+
+def serving_revisions(description: dict) -> str:
+    status = description.get("status") or {}
+    serving = [
+        f"{entry.get('revisionName') or status.get('latestReadyRevisionName') or '?'} ({entry['percent']}%)"
+        for entry in status.get("traffic") or []
+        if isinstance(entry, dict) and entry.get("percent")
+    ]
+    return ", ".join(serving) if serving else "none found"
+
+
+def status(args, config: Config, run) -> int:
+    unreadable = False
+    for service in services(args.env):
+        description, reason = describe(service, config, run)
+        if description is None:
+            unreadable = True
+            print(f"{service}: open (the ingress could not be read: {reason})")
+            continue
+        ingress = ingress_of(description) or "not set"
+        state = "open" if is_open(description) else "closed"
+        print(f"{service}: {state} (ingress {ingress})")
+        print(f"  URL: {(description.get('status') or {}).get('url') or 'none'}")
+        print(f"  serving: {serving_revisions(description)}")
+    return 1 if unreadable else 0
+
+
+def set_ingress(env: str, ingress: str, config: Config, run) -> int:
+    """Set the ingress of both services; a failure on one does not skip the other."""
+    failed = []
+    for service in services(env):
+        argv = [
+            "gcloud", "run", "services", "update", service,
+            f"--ingress={ingress}",
+            "--region", config.region,
+            "--project", config.project,
+            "--quiet",
+        ]
+        result = gcloud(run, argv)
+        if result.returncode != 0:
+            failed.append(service)
+            print(
+                f"{service}: failed to set the ingress to {ingress} ({last_line(result.stderr)})",
+                file=sys.stderr,
+            )
+        else:
+            print(f"{service}: ingress {ingress}")
+    if failed:
+        print(
+            f"Not done for {', '.join(failed)}. Run `linkcast-ctl status --env {env}` to see "
+            "where each service is, then run the same command again.",
+            file=sys.stderr,
+        )
+        return 1
+    return 0
+
+
+def stop(args, config: Config, run, ask) -> int:
+    env = args.env
+    print(f"Stop of {env} in project {config.project} sets the ingress to internal for:")
+    for service in services(env):
+        print(f"  {service}")
+    try:
+        answer = ask(f"Type the environment name ({env}) to close the services above: ")
+    except EOFError:
+        answer = ""
+    if answer.strip() != env:
+        print("Aborted: nothing changed.")
+        return 1
+    return set_ingress(env, "internal", config, run)
+
+
+def start(args, config: Config, run) -> int:
+    return set_ingress(args.env, "all", config, run)
 
 
 # --- the parts -----------------------------------------------------------------
@@ -226,6 +366,13 @@ def parse_args(argv):
     reset.add_argument("part", choices=(*PARTS, "all"))
     reset.add_argument("--env", required=True, choices=ENVIRONMENTS)
     reset.add_argument("--dry-run", action="store_true", help="print what would be deleted and stop")
+    for name, help_text in (
+        ("start", "open the two public services (ingress all)"),
+        ("stop", "close the two public services (ingress internal), after a confirmation"),
+        ("status", "show whether the two public services are open, their URL and revisions"),
+    ):
+        command = commands.add_parser(name, help=help_text)
+        command.add_argument("--env", required=True, choices=ENVIRONMENTS)
     return parser.parse_args(argv)
 
 
@@ -285,11 +432,18 @@ def reset(args, config: Config, build_clients, run, ask) -> int:
 
 def main(argv=None, environ=None, build_clients=build_real_clients, run=subprocess.run, ask=input) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    names = SERVICE_VARIABLES if args.command in SERVICE_COMMANDS else VARIABLES
     try:
-        config = load_config(os.environ if environ is None else environ)
+        config = load_config(os.environ if environ is None else environ, names)
     except ConfigError as error:
         print(f"linkcast-ctl: {error}", file=sys.stderr)
         return 2
+    if args.command == "start":
+        return start(args, config, run)
+    if args.command == "stop":
+        return stop(args, config, run, ask)
+    if args.command == "status":
+        return status(args, config, run)
     return reset(args, config, build_clients, run, ask)
 
 
