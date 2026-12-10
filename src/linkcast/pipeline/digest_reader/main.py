@@ -43,6 +43,13 @@ IMPORTS = "digest_imports"
 INVALID = "invalid item"
 OVER_CAP = "not sent: digest limit"
 
+# Without a handler Python drops every line under WARNING, and the INFO lines
+# (page id, execution ids, the summary) are what the runbook checks. httpx logs
+# every request at INFO: keep it quiet.
+logging.basicConfig(level=logging.INFO)
+logging.getLogger().setLevel(logging.INFO)
+logging.getLogger("httpx").setLevel(logging.WARNING)
+
 
 class NotionError(Exception):
     """A failed call to Notion; ``status`` is None for a timeout or no connection."""
@@ -77,7 +84,10 @@ class Notion:
                 raise NotionError(None) from error
             if response.status_code != 200:
                 raise NotionError(response.status_code)
-            body = response.json()
+            try:
+                body = response.json()
+            except ValueError as error:  # a proxy or error page: try again later
+                raise NotionError(None) from error
             results.extend(body.get("results") or [])
             cursor = body.get("next_cursor")
             if not body.get("has_more") or not cursor:

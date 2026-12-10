@@ -438,3 +438,25 @@ def test_the_function_refuses_to_start_without_the_token(monkeypatch):
 def test_record_id_is_the_day_in_rome():
     late = datetime(2026, 12, 10, 23, 30, tzinfo=timezone.utc)
     assert reader.record_id("prod", late) == "prod-2026-12-11"
+
+
+# --- review fixes ----------------------------------------------------------------
+
+
+def test_info_lines_reach_cloud_logging_and_httpx_stays_quiet():
+    importlib.reload(reader)
+    root = logging.getLogger()
+    assert root.getEffectiveLevel() <= logging.INFO
+    assert root.handlers, "with no handler, Python drops every line under WARNING"
+    assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
+
+
+def test_notion_body_that_is_not_json_is_transient(store, started):
+    def html(request):
+        return httpx.Response(200, text="<html>proxy error</html>")
+
+    with pytest.raises(reader.NotionError) as raised:
+        notion_for(html).children("b")
+    assert raised.value.transient is True
+    assert run(html) == ({"error": "notion is not available"}, 503)
+    assert started.calls == []

@@ -9,6 +9,7 @@ What the function answers, and logs (never the token, a brief, a URL or the text
 - `200` with the counts `found`, `started`, `skipped` (invalid item), `not_sent` (over the cap), `failed` (the execution did not start), `already` (started by an earlier run); with no page today, `200` and nothing started.
 - `503` when Notion answers `429` or `5xx`, times out, or the record cannot be read: run the job again by hand.
 - `500` for a Notion `401`, `403` or `404`, logged as a configuration error: check the token and that the integration is connected to the parent page.
+- Any other `500` (an error while saving the record, after an execution started): run `./linkcast-ctl.sh digest show` and list the executions before running the job again, since the last execution started may not be in the record and would start again.
 
 ## Reader 1: Preconditions
 
