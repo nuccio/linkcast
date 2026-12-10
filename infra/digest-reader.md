@@ -35,13 +35,13 @@ gcloud services enable cloudscheduler.googleapis.com secretmanager.googleapis.co
    export DIGEST_TITLE_PREFIX="<DIGEST_TITLE_PREFIX>"
    ```
 
-   - `DIGEST_PARENT_PAGE_ID`: on the parent page, open Share, then Copy link. The id is the last 32 letters and digits of the link, before any `?`: take only those, with or without dashes, never the whole link.
+   - `DIGEST_PARENT_PAGE_ID`: on the parent page, open Share, then Copy link. The id is the last 32 letters and digits of the link, before any `?`: take only those, in lowercase, either as they are or in the form 8-4-4-4-12 with dashes, never the whole link.
    - `DIGEST_TITLE_PREFIX`: the start of the title that every digest page shares, copied from a digest page as Notion shows it, up to the date (the date changes every day and is left out). It must not hold `"` or `@`.
 
    `pipeline-deploy.sh` reads `setup.sh` as data and takes only lines of the exact form `export NAME="value"`: one line each, double quotes, no space around `=`, no comment after the value. It reports it as missing when a line has another form (single quotes, no quotes, a trailing comment). Check both lines without printing the values:
 
    ```bash
-   grep -cE '^export DIGEST_PARENT_PAGE_ID="[0-9a-f-]{32,36}"$' setup.sh
+   grep -cE '^export DIGEST_PARENT_PAGE_ID="([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"$' setup.sh
    grep -cE '^export DIGEST_TITLE_PREFIX="[^"@]+"$' setup.sh
    ```
 
