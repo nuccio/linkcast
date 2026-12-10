@@ -1,10 +1,11 @@
-"""Tests of ``linkcast.ctl``, the maintainer's reset tool, with fake clients.
+"""Tests of ``linkcast.ctl``, the maintainer's control tool, with fake clients.
 
 Nothing here touches the network or the real GCP project: the Cloud Storage,
 Firestore and BigQuery clients and the ``gcloud`` runner are fakes.
 """
 
 import importlib.util
+import json
 import os
 import re
 import stat
@@ -153,13 +154,32 @@ def field_filter(field, op, value):
     return (field, op, value)
 
 
+def describe_json(service, ingress):
+    return json.dumps(
+        {
+            "metadata": {"name": service, "annotations": {"run.googleapis.com/ingress": ingress}},
+            "status": {
+                "url": f"https://{service}-abc.a.run.app",
+                "latestReadyRevisionName": f"{service}-00007-xyz",
+                "traffic": [
+                    {"revisionName": f"{service}-00007-xyz", "percent": 90, "latestRevision": True},
+                    {"revisionName": f"{service}-00006-old", "percent": 10},
+                    {"revisionName": f"{service}-00005-tag", "tag": "test"},
+                ],
+            },
+        }
+    )
+
+
 class World:
     def __init__(self):
         self.storage = FakeStorage()
         self.firestore = FakeFirestore()
         self.bigquery = FakeBigQuery()
-        self.ingress = "internal"
-        self.gcloud_fails = False
+        self.ingress = "internal"  # what describe returns for every service
+        self.gcloud_fails = False  # every gcloud call fails
+        self.describe_raw = None  # stdout of describe instead of the JSON
+        self.update_fails = set()  # services whose update fails
         self.gcloud_calls = []
         self.answers = []
         self.prompts = []
@@ -179,7 +199,17 @@ class World:
         self.gcloud_calls.append(argv)
         if self.gcloud_fails:
             return subprocess.CompletedProcess(argv, 1, "", "ERROR: denied")
-        return subprocess.CompletedProcess(argv, 0, self.ingress + "\n", "")
+        service = argv[4]
+        if argv[3] == "update":
+            if service in self.update_fails:
+                return subprocess.CompletedProcess(argv, 1, "", "Deploying...\nERROR: permission denied")
+            return subprocess.CompletedProcess(argv, 0, "", "Done.")
+        if self.describe_raw is not None:
+            return subprocess.CompletedProcess(argv, 0, self.describe_raw, "")
+        return subprocess.CompletedProcess(argv, 0, describe_json(service, self.ingress), "")
+
+    def updates(self):
+        return [argv for argv in self.gcloud_calls if argv[3] == "update"]
 
     def ask(self, prompt):
         self.prompts.append(prompt)
@@ -462,7 +492,8 @@ def test_proceeds_when_ingress_is_internal(world):
     assert argv[:5] == ["gcloud", "run", "services", "describe", "linkcast-entry-dev"]
     assert "--region" in argv and argv[argv.index("--region") + 1] == "europe-west1"
     assert "--project" in argv and argv[argv.index("--project") + 1] == "proj-x"
-    assert 'run.googleapis.com/ingress' in " ".join(argv)
+    assert "--format=json" in argv
+    assert all(call[3] == "describe" for call in world.gcloud_calls)
 
 
 def test_prod_checks_the_prod_entry(world):
@@ -537,7 +568,9 @@ def test_other_failure_names_the_part(world, capsys):
         ["reset", "all", "--env", "test"],
         ["reset", "all"],
         ["reset", "everything", "--env", "dev"],
-        ["start", "--env", "dev"],
+        ["start", "--env", "test"],
+        ["stop"],
+        ["status", "--env", "dev", "--dry-run"],
         [],
     ],
 )
@@ -586,6 +619,7 @@ def test_wrapper_is_executable_and_runs_the_module():
     assert "uv run --group ctl" in body
     assert "python -m linkcast.ctl" in body
     assert '"$@"' in body
+    assert "start|stop|status --env dev|prod" in body
 
 
 def test_ctl_group_holds_the_two_clients_and_not_the_defaults():
@@ -609,8 +643,16 @@ def test_runbook_covers_the_steps_and_has_no_identifiers():
         "streaming buffer",
         "linkcast-ctl stop --env",
         "test-episode.mp3",
+        "./linkcast-ctl.sh stop --env dev",
+        "./linkcast-ctl.sh start --env dev",
+        "./linkcast-ctl.sh status --env dev",
+        "Aborted: nothing changed.",
+        "gcp-deploy.sh",
+        "pipeline-deploy.sh",
+        "exactly `internal`",
     ):
         assert needle in body, needle
+    assert "Until that command exists" not in body
     spec = importlib.util.spec_from_file_location(
         "infra_runbook_checks", REPO_ROOT / "tests" / "test_infra_runbook.py"
     )
@@ -619,3 +661,178 @@ def test_runbook_covers_the_steps_and_has_no_identifiers():
     assert checks.identifier_problems(body) == []
     used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", body))
     assert used <= {"PROJECT_ID", "REGION", "PIPELINE_BUCKET", "BUCKET_NAME"}, used
+
+
+# --- start, stop and status ------------------------------------------------------
+
+SERVICE_ENVIRON = {"PROJECT_ID": "proj-x", "REGION": "europe-west1"}
+
+
+def update_argv(service, ingress):
+    return [
+        "gcloud", "run", "services", "update", service,
+        f"--ingress={ingress}",
+        "--region", "europe-west1",
+        "--project", "proj-x",
+        "--quiet",
+    ]
+
+
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_stop_confirmed_closes_the_two_services_of_the_env(world, env, capsys):
+    world.answers = [env]
+    assert world.main("stop", "--env", env) == 0
+    assert world.gcloud_calls == [
+        update_argv(f"linkcast-entry-{env}", "internal"),
+        update_argv(f"linkcast-feed-{env}", "internal"),
+    ]
+    assert len(world.prompts) == 1 and env in world.prompts[0]
+    out = capsys.readouterr().out
+    assert out.index(f"linkcast-feed-{env}") < out.index(f"linkcast-entry-{env}: ingress internal")
+
+
+@pytest.mark.parametrize("answer", ["", "prod", "yes", "DEV"])
+def test_stop_aborted_changes_nothing(world, answer, capsys):
+    world.answers = [answer]
+    assert world.main("stop", "--env", "dev") != 0
+    assert world.gcloud_calls == []
+    assert "Aborted: nothing changed." in capsys.readouterr().out
+
+
+def test_stop_end_of_input_changes_nothing(world):
+    def eof(prompt):
+        raise EOFError
+
+    world.ask = eof
+    assert world.main("stop", "--env", "dev") != 0
+    assert world.gcloud_calls == []
+
+
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_start_opens_the_two_services_without_a_question(world, env):
+    assert world.main("start", "--env", env) == 0
+    assert world.prompts == []
+    assert world.gcloud_calls == [
+        update_argv(f"linkcast-entry-{env}", "all"),
+        update_argv(f"linkcast-feed-{env}", "all"),
+    ]
+
+
+def test_service_commands_never_touch_steps_or_the_workflow(world):
+    world.answers = ["dev"]
+    world.main("stop", "--env", "dev")
+    world.main("start", "--env", "dev")
+    world.main("status", "--env", "dev")
+    touched = {argv[4] for argv in world.gcloud_calls}
+    assert touched == {"linkcast-entry-dev", "linkcast-feed-dev"}
+    assert all(argv[:3] == ["gcloud", "run", "services"] for argv in world.gcloud_calls)
+    assert world.built == 0
+
+
+@pytest.mark.parametrize("command", ["start", "stop"])
+def test_update_failure_names_the_service_and_still_tries_the_other(world, command, capsys):
+    world.update_fails = {"linkcast-entry-dev"}
+    world.answers = ["dev"]
+    assert world.main(command, "--env", "dev") != 0
+    assert [argv[4] for argv in world.updates()] == ["linkcast-entry-dev", "linkcast-feed-dev"]
+    captured = capsys.readouterr()
+    assert "linkcast-entry-dev: failed" in captured.err
+    assert "permission denied" in captured.err
+    assert "linkcast-ctl status --env dev" in captured.err
+    assert "linkcast-feed-dev: ingress" in captured.out
+
+
+def test_update_with_gcloud_missing_fails_cleanly(world, capsys):
+    def missing(argv, **kwargs):
+        raise FileNotFoundError("gcloud")
+
+    world.run = missing
+    assert world.main("start", "--env", "dev") != 0
+    err = capsys.readouterr().err
+    assert "linkcast-entry-dev: failed" in err and "linkcast-feed-dev: failed" in err
+
+
+def test_status_closed(world, capsys):
+    world.ingress = "internal"
+    assert world.main("status", "--env", "dev") == 0
+    out = capsys.readouterr().out
+    assert "linkcast-entry-dev: closed (ingress internal)" in out
+    assert "linkcast-feed-dev: closed (ingress internal)" in out
+    assert "URL: https://linkcast-feed-dev-abc.a.run.app" in out
+    assert "serving: linkcast-entry-dev-00007-xyz (90%), linkcast-entry-dev-00006-old (10%)" in out
+    assert "00005-tag" not in out
+    assert world.prompts == []
+    assert all(argv[3] == "describe" for argv in world.gcloud_calls)
+    assert [argv[4] for argv in world.gcloud_calls] == ["linkcast-entry-dev", "linkcast-feed-dev"]
+
+
+@pytest.mark.parametrize("ingress", ["all", "internal-and-cloud-load-balancing", ""])
+def test_status_open(world, ingress, capsys):
+    world.ingress = ingress
+    assert world.main("status", "--env", "prod") == 0
+    out = capsys.readouterr().out
+    assert "linkcast-entry-prod: open" in out
+    assert "linkcast-feed-prod: open" in out
+
+
+@pytest.mark.parametrize("raw", ["not json", "[]"])
+def test_status_unreadable_output_is_open(world, raw, capsys):
+    world.describe_raw = raw
+    assert world.main("status", "--env", "dev") != 0
+    out = capsys.readouterr().out
+    assert "linkcast-entry-dev: open (the ingress could not be read" in out
+
+
+def test_status_gcloud_error_is_open_and_says_so(world, capsys):
+    world.gcloud_fails = True
+    assert world.main("status", "--env", "dev") != 0
+    out = capsys.readouterr().out
+    assert "linkcast-entry-dev: open (the ingress could not be read: ERROR: denied)" in out
+    assert "linkcast-feed-dev: open (the ingress could not be read" in out
+
+
+@pytest.mark.parametrize(
+    "description, expected",
+    [
+        ({"metadata": {"annotations": {"run.googleapis.com/ingress": "internal"}}}, False),
+        ({"metadata": {"annotations": {"run.googleapis.com/ingress": "all"}}}, True),
+        ({"metadata": {"annotations": {"run.googleapis.com/ingress": " internal"}}}, True),
+        ({"metadata": {"annotations": {}}}, True),
+        ({}, True),
+        (None, True),
+    ],
+)
+def test_is_open_rule(description, expected):
+    assert ctl.is_open(description) is expected
+
+
+def test_reset_and_status_share_the_open_rule(world, monkeypatch, capsys):
+    seen = []
+    real = ctl.is_open
+
+    def spy(description):
+        seen.append(description is not None)
+        return real(description)
+
+    monkeypatch.setattr(ctl, "is_open", spy)
+    world.answers = ["dev"]
+    world.main("reset", "limits", "--env", "dev", "--dry-run")
+    assert len(seen) == 1
+    world.main("status", "--env", "dev")
+    assert len(seen) == 3
+
+
+@pytest.mark.parametrize("command", ["start", "stop", "status"])
+def test_service_commands_need_only_project_and_region(world, command):
+    world.answers = ["dev"]
+    assert world.main(command, "--env", "dev", environ=SERVICE_ENVIRON) == 0
+
+
+@pytest.mark.parametrize("command", ["start", "stop", "status"])
+@pytest.mark.parametrize("missing", ["PROJECT_ID", "REGION"])
+def test_service_commands_name_missing_variables(world, command, missing, capsys):
+    environ = {k: v for k, v in SERVICE_ENVIRON.items() if k != missing}
+    world.answers = ["dev"]
+    assert world.main(command, "--env", "dev", environ=environ) == 2
+    assert missing in capsys.readouterr().err
+    assert world.gcloud_calls == []
