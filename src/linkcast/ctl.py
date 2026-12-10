@@ -1,7 +1,8 @@
 """The maintainer's control tool for one LinkCast environment.
 
-``python -m linkcast.ctl reset <part> --env dev|prod [--dry-run]`` and
-``python -m linkcast.ctl start|stop|status --env dev|prod``.
+``python -m linkcast.ctl reset <part> --env dev|prod [--dry-run]``,
+``python -m linkcast.ctl start|stop|status --env dev|prod`` and
+``python -m linkcast.ctl digest show --env dev|prod [--date YYYY-MM-DD]``.
 
 ``reset`` brings one environment back to a clean state, by parts:
 
@@ -10,7 +11,9 @@
 - ``episodes``: every ``.mp3`` under ``gs://$BUCKET_NAME/<env>/`` except
   ``test-episode.mp3``, then the Firestore ``links`` with ``environment == <env>``;
 - ``history``: the BigQuery rows of ``linkcast.step_runs`` with ``environment = <env>``;
-- ``all``: ``episodes``, ``work``, ``history``, ``limits``, in this order.
+- ``digest``: the Firestore documents ``digest_imports/<env>-*``, the records
+  of the digest reader (#151): the reader may then start that day's items again;
+- ``all``: ``episodes``, ``work``, ``history``, ``digest``, ``limits``, in this order.
 
 It prints what it will delete, then asks the maintainer to type the environment
 name; ``--dry-run`` prints and stops. It refuses to delete while the entry
@@ -30,23 +33,33 @@ revisions serving traffic. They call ``gcloud run services`` only, never touch
 the steps or the workflow, and need only ``PROJECT_ID`` and ``REGION``. Open or
 closed comes from one rule, ``is_open``, which ``reset`` uses too: closed only
 when the ingress is exactly ``internal``.
+
+``digest show`` prints the record of one day of the digest reader (default:
+today in Europe/Rome): the page id, how many executions were started out of
+the cap, and per item its execution id or its error; never a URL. It needs
+only ``PROJECT_ID``.
 """
 
 import json
 
 import argparse
 import os
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 import subprocess
 import sys
 from dataclasses import dataclass
 from typing import Any, Callable
 
 ENVIRONMENTS = ("dev", "prod")
-PARTS = ("limits", "work", "episodes", "history")
-ALL_ORDER = ("episodes", "work", "history", "limits")
+PARTS = ("limits", "work", "episodes", "history", "digest")
+ALL_ORDER = ("episodes", "work", "history", "digest", "limits")
 VARIABLES = ("PROJECT_ID", "REGION", "PIPELINE_BUCKET", "BUCKET_NAME")
 SERVICE_VARIABLES = ("PROJECT_ID", "REGION")
 SERVICE_COMMANDS = ("start", "stop", "status")
+DIGEST_VARIABLES = ("PROJECT_ID",)
+DIGEST_IMPORTS = "digest_imports"
+ROME = ZoneInfo("Europe/Rome")
 INGRESS_ANNOTATION = "run.googleapis.com/ingress"
 TEST_EPISODE = "test-episode.mp3"
 SHOWN = 20
@@ -88,7 +101,7 @@ def load_config(environ, names=VARIABLES) -> Config:
         )
     return Config(
         project=environ["PROJECT_ID"],
-        region=environ["REGION"],
+        region=environ.get("REGION", ""),
         pipeline_bucket=environ.get("PIPELINE_BUCKET", ""),
         feed_bucket=environ.get("BUCKET_NAME", ""),
     )
@@ -276,6 +289,16 @@ def plan_limits(env: str, config: Config, clients: Clients) -> Plan:
     return Plan("limits", [("Firestore documents of daily_limits", len(names), names)], delete_all(refs))
 
 
+def plan_digest(env: str, config: Config, clients: Clients) -> Plan:
+    refs = [
+        ref
+        for ref in clients.firestore.collection(DIGEST_IMPORTS).list_documents()
+        if ref.id.startswith(f"{env}-")
+    ]
+    names = [ref.id for ref in refs]
+    return Plan("digest", [(f"Firestore documents of {DIGEST_IMPORTS}", len(names), names)], delete_all(refs))
+
+
 def plan_work(env: str, config: Config, clients: Clients) -> Plan:
     prefix = f"{env}/"
     blobs = [
@@ -339,6 +362,7 @@ PLANNERS = {
     "work": plan_work,
     "episodes": plan_episodes,
     "history": plan_history,
+    "digest": plan_digest,
 }
 
 
@@ -373,7 +397,37 @@ def parse_args(argv):
     ):
         command = commands.add_parser(name, help=help_text)
         command.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    digest = commands.add_parser("digest", help="the records of the digest reader")
+    digest_commands = digest.add_subparsers(dest="digest_command", required=True)
+    show = digest_commands.add_parser("show", help="show the record of one day (no URLs)")
+    show.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    show.add_argument("--date", type=date.fromisoformat, help="the day, YYYY-MM-DD (default: today in Rome)")
     return parser.parse_args(argv)
+
+
+def today_in_rome() -> date:
+    return datetime.now(ROME).date()
+
+
+def digest_show(args, config: Config, build_clients, today) -> int:
+    document = f"{args.env}-{(args.date or today()):%Y-%m-%d}"
+    clients = build_clients(config)
+    snapshot = clients.firestore.collection(DIGEST_IMPORTS).document(document).get()
+    if not snapshot.exists:
+        print(f"{DIGEST_IMPORTS}: no record for {document} (the reader did not run that day, or found no page).")
+        return 0
+    record = snapshot.to_dict()
+    items = record.get("items") or []
+    started = sum(1 for item in items if item.get("execution"))
+    print(f"{DIGEST_IMPORTS}/{document}: page {record.get('page')}, "
+          f"started {started} of {record.get('max_items')}")
+    # Only the execution id or the error of each item: never its URL.
+    for number, item in enumerate(items, 1):
+        if item.get("execution"):
+            print(f"  item {number}: execution {item['execution']}")
+        else:
+            print(f"  item {number}: {item.get('error') or 'no outcome'}")
+    return 0
 
 
 def reset(args, config: Config, build_clients, run, ask) -> int:
@@ -430,9 +484,14 @@ def reset(args, config: Config, build_clients, run, ask) -> int:
     return 0
 
 
-def main(argv=None, environ=None, build_clients=build_real_clients, run=subprocess.run, ask=input) -> int:
+def main(
+    argv=None, environ=None, build_clients=build_real_clients, run=subprocess.run, ask=input, today=today_in_rome
+) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
-    names = SERVICE_VARIABLES if args.command in SERVICE_COMMANDS else VARIABLES
+    if args.command == "digest":
+        names = DIGEST_VARIABLES
+    else:
+        names = SERVICE_VARIABLES if args.command in SERVICE_COMMANDS else VARIABLES
     try:
         config = load_config(os.environ if environ is None else environ, names)
     except ConfigError as error:
@@ -444,6 +503,8 @@ def main(argv=None, environ=None, build_clients=build_real_clients, run=subproce
         return stop(args, config, run, ask)
     if args.command == "status":
         return status(args, config, run)
+    if args.command == "digest":
+        return digest_show(args, config, build_clients, today)
     return reset(args, config, build_clients, run, ask)
 
 
