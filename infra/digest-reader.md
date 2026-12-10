@@ -15,7 +15,7 @@ What the function answers, and logs (never the token, a brief, a URL or the text
 
 - [ ] #14 is deployed in `dev` (the entry and the workflow work).
 - [ ] The budget of the project is raised as Decision 2 of #151 says, or `DIGEST_MAX_ITEMS` is lowered: at about 0.45 USD per article, 5 items a day are about 68 USD a month.
-- [ ] `setup.sh` has the two exports of the reader, `DIGEST_PARENT_PAGE_ID` (the id of the parent page, from its Notion link) and `DIGEST_TITLE_PREFIX` (the start of the title of every digest page), as in `infra/env.example.sh`, and is sourced: `source setup.sh` from the repository root.
+- [ ] `setup.sh` is sourced: `source setup.sh` from the repository root. Its two values of the reader, `DIGEST_PARENT_PAGE_ID` and `DIGEST_TITLE_PREFIX`, are written in Reader 2, before the deploy.
 - [ ] `gcloud` is logged in as the owner.
 - [ ] The Cloud Scheduler and Secret Manager APIs are enabled:
 
@@ -28,7 +28,25 @@ gcloud services enable cloudscheduler.googleapis.com secretmanager.googleapis.co
 1. In Notion, open Settings, then Connections, then Develop or manage integrations, and create an internal integration named `LinkCast digest reader (dev)`.
 2. Capabilities: tick **Read content** only. Leave update content, insert content, comments and user information unticked. Save.
 3. Open the parent page of the digest, then the `...` menu, then Connections, and add the integration. Connect it to that page only: the digest pages are its children, so they are shared with it.
-4. Copy the Internal Integration Secret and store it without printing it: paste it at the silent prompt of `read`, then press Enter.
+4. Write the two values of the reader in your local `setup.sh`, below the other exports, as two lines exactly like these, then run `source setup.sh` again:
+
+   ```text
+   export DIGEST_PARENT_PAGE_ID="<DIGEST_PARENT_PAGE_ID>"
+   export DIGEST_TITLE_PREFIX="<DIGEST_TITLE_PREFIX>"
+   ```
+
+   - `DIGEST_PARENT_PAGE_ID`: on the parent page, open Share, then Copy link. The id is the last 32 letters and digits of the link, before any `?`: take only those, with or without dashes, never the whole link.
+   - `DIGEST_TITLE_PREFIX`: the start of the title that every digest page shares, copied from a digest page as Notion shows it, up to the date (the date changes every day and is left out). It must not hold `"` or `@`.
+
+   `pipeline-deploy.sh` reads `setup.sh` as data and takes only lines of the exact form `export NAME="value"`: one line each, double quotes, no space around `=`, no comment after the value. It reports it as missing when a line has another form (single quotes, no quotes, a trailing comment). Check both lines without printing the values:
+
+   ```bash
+   grep -cE '^export DIGEST_PARENT_PAGE_ID="[0-9a-f-]{32,36}"$' setup.sh
+   grep -cE '^export DIGEST_TITLE_PREFIX="[^"@]+"$' setup.sh
+   ```
+
+   Expected: `1` and `1`. A `0` means the line is missing or has another form: write it again as above.
+5. Copy the Internal Integration Secret and store it without printing it: paste it at the silent prompt of `read`, then press Enter.
 
 ```bash
 read -rs NOTION_TOKEN_VALUE
