@@ -14,6 +14,7 @@ python3 -m pip install pytest             # test dependencies of the repository 
 python3 -m pytest tests                   # repository checks, from the repository root
 uv sync --frozen                          # service dependencies from uv.lock (Python 3.13)
 uv run pytest tests/app                   # service and pipeline tests, from the repository root
+uv lock --check                           # uv.lock matches pyproject.toml
 ```
 
 The service runs in the container built from `Dockerfile` (gunicorn, `linkcast.app:create_app()`); it needs `FEED_TOKEN` and `AUDIO_BUCKET`, see `.env.example`. Sessions never run it against the real GCP project. The jobs in `.github/workflows/tests.yml` are `Repository checks` (`python -m pytest tests`) and `Service tests` (`uv sync --frozen`, `uv run pytest tests/app`). No linter yet.
@@ -32,6 +33,7 @@ The service runs in the container built from `Dockerfile` (gunicorn, `linkcast.a
 - `pipeline-deploy.sh`: the script the maintainer runs by hand on the Mac to deploy one environment of the pipeline (`dev` or `prod`); `infra/pipeline.md` is its runbook.
 - `scripts/send-link.sh`: the script the digest task calls to send one link and its brief to `POST /links` of `linkcast-entry-<env>` with the API secret from `~/.config/linkcast/`; `infra/digest-sender.md` is its runbook (run by the maintainer by hand, never by a session); `tests/app/test_send_link.py` runs it against a local fake server, `tests/test_digest_runbook.py` checks the runbook.
 - `scripts/send-digest.sh`: the script the maintainer runs by hand to send every link of a digest Markdown file through `send-link.sh` (`--dry-run` lists them); `scripts/digests/2026-12-07.md` is the sample of the format, in Italian (an exception of `tests/test_repository_language.py`); `tests/app/test_send_digest.py` runs it against a local fake server.
+- `linkcast-ctl.sh`, `src/linkcast/ctl.py`: the control tool the maintainer runs by hand, `reset limits|work|episodes|history|all --env dev|prod [--dry-run]`, run with `uv run --group ctl` (the `ctl` dependency group, `google-cloud-firestore` and `google-cloud-bigquery`, is not in the service image); `infra/ctl.md` is its runbook; `tests/app/test_ctl.py` tests it with fake clients and checks the runbook.
 - `Dockerfile`, `.dockerignore`, `pyproject.toml`, `uv.lock`, `.env.example`: container and dependencies of the service.
 - `.github/`: CI (`workflows/tests.yml`), Dependabot, `CODEOWNERS`.
 

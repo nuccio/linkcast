@@ -1,0 +1,621 @@
+"""Tests of ``linkcast.ctl``, the maintainer's reset tool, with fake clients.
+
+Nothing here touches the network or the real GCP project: the Cloud Storage,
+Firestore and BigQuery clients and the ``gcloud`` runner are fakes.
+"""
+
+import importlib.util
+import os
+import re
+import stat
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from linkcast import ctl
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+RUNBOOK = REPO_ROOT / "infra" / "ctl.md"
+WRAPPER = REPO_ROOT / "linkcast-ctl.sh"
+
+ENVIRON = {
+    "PROJECT_ID": "proj-x",
+    "REGION": "europe-west1",
+    "PIPELINE_BUCKET": "pipe-b",
+    "BUCKET_NAME": "feed-b",
+}
+
+FEED_OBJECTS = {
+    "dev/cover.png",
+    "dev/test-episode.mp3",
+    "dev/a1.mp3",
+    "dev/a2.mp3",
+    "dev/notes.txt",
+    "prod/cover.png",
+    "prod/test-episode.mp3",
+    "prod/p1.mp3",
+    "cover.png",
+    "test-episode.mp3",
+    "x.mp3",
+}
+PIPELINE_OBJECTS = {
+    "dev/request/a1.txt",
+    "dev/audio/a1.mp3",
+    "dev/extraction/a1.txt",
+    "prod/request/p1.txt",
+    "prod/audio/p1.mp3",
+    "development/x.txt",
+}
+LIMITS = {"dev-2026-12-09", "dev-2026-12-10", "prod-2026-12-10", "devx-2026-12-10"}
+LINKS = {"a1": "dev", "a2": "dev", "p1": "prod"}
+ROWS = ["dev", "dev", "dev", "prod", "prod"]
+
+
+# --- fakes -----------------------------------------------------------------
+
+
+class FakeBlob:
+    def __init__(self, store, bucket, name):
+        self.store, self.bucket, self.name = store, bucket, name
+
+    def delete(self):
+        self.store.objects[self.bucket].remove(self.name)
+        self.store.log.append(("gcs", self.bucket, self.name))
+
+
+class FakeStorage:
+    def __init__(self):
+        self.objects = {"feed-b": set(FEED_OBJECTS), "pipe-b": set(PIPELINE_OBJECTS)}
+        self.log = []
+
+    def list_blobs(self, bucket, prefix=""):
+        return [
+            FakeBlob(self, bucket, n)
+            for n in sorted(self.objects[bucket])
+            if n.startswith(prefix)
+        ]
+
+
+class FakeRef:
+    def __init__(self, db, collection, doc_id):
+        self.db, self.collection, self.id = db, collection, doc_id
+
+    def delete(self):
+        self.db.docs[self.collection].pop(self.id)
+        self.db.log.append(("firestore", self.collection, self.id))
+
+
+class FakeSnapshot:
+    def __init__(self, ref):
+        self.id, self.reference = ref.id, ref
+
+
+class FakeQuery:
+    def __init__(self, db, collection, filters=(), fields=None):
+        self.db, self.collection, self.filters, self.fields = db, collection, filters, fields
+
+    def where(self, *, filter):
+        return FakeQuery(self.db, self.collection, (*self.filters, filter), self.fields)
+
+    def select(self, fields):
+        return FakeQuery(self.db, self.collection, self.filters, list(fields))
+
+    def stream(self):
+        self.db.selects.append(self.fields)
+        for doc_id, data in sorted(self.db.docs[self.collection].items()):
+            if all(op == "==" and data.get(f) == v for f, op, v in self.filters):
+                yield FakeSnapshot(FakeRef(self.db, self.collection, doc_id))
+
+    def list_documents(self):
+        return [FakeRef(self.db, self.collection, d) for d in sorted(self.db.docs[self.collection])]
+
+
+class FakeFirestore:
+    def __init__(self):
+        self.docs = {
+            "daily_limits": {d: {"count": 1} for d in LIMITS},
+            "links": {
+                d: {"environment": e, "url": "https://x", "brief": "secret article text"}
+                for d, e in LINKS.items()
+            },
+        }
+        self.log = []
+        self.selects = []
+
+    def collection(self, name):
+        return FakeQuery(self, name)
+
+
+class FakeBigQuery:
+    def __init__(self):
+        self.rows = list(ROWS)
+        self.calls = []
+        self.log = []
+        self.delete_error = None
+
+    def __call__(self, sql, env):
+        self.calls.append((sql, env))
+        assert "@env" in sql
+        assert "'dev'" not in sql and '"dev"' not in sql
+        if sql.startswith("SELECT COUNT(*)"):
+            return [(self.rows.count(env),)]
+        if sql.startswith("DELETE"):
+            if self.delete_error:
+                raise self.delete_error
+            self.rows = [r for r in self.rows if r != env]
+            self.log.append(("bigquery", env, None))
+            return []
+        raise AssertionError(sql)
+
+
+def field_filter(field, op, value):
+    return (field, op, value)
+
+
+class World:
+    def __init__(self):
+        self.storage = FakeStorage()
+        self.firestore = FakeFirestore()
+        self.bigquery = FakeBigQuery()
+        self.ingress = "internal"
+        self.gcloud_fails = False
+        self.gcloud_calls = []
+        self.answers = []
+        self.prompts = []
+        self.built = 0
+
+    def clients(self, config):
+        self.built += 1
+        assert config.project == "proj-x"
+        return ctl.Clients(
+            storage=self.storage,
+            firestore=self.firestore,
+            query=self.bigquery,
+            field_filter=field_filter,
+        )
+
+    def run(self, argv, **kwargs):
+        self.gcloud_calls.append(argv)
+        if self.gcloud_fails:
+            return subprocess.CompletedProcess(argv, 1, "", "ERROR: denied")
+        return subprocess.CompletedProcess(argv, 0, self.ingress + "\n", "")
+
+    def ask(self, prompt):
+        self.prompts.append(prompt)
+        return self.answers.pop(0) if self.answers else ""
+
+    def main(self, *argv, environ=ENVIRON):
+        return ctl.main(
+            list(argv),
+            environ=environ,
+            build_clients=self.clients,
+            run=self.run,
+            ask=self.ask,
+        )
+
+    def snapshot(self):
+        return (
+            {b: set(o) for b, o in self.storage.objects.items()},
+            {c: set(d) for c, d in self.firestore.docs.items()},
+            list(self.bigquery.rows),
+        )
+
+
+@pytest.fixture
+def world():
+    return World()
+
+
+# --- expected results ------------------------------------------------------
+
+EXPECTED_DELETED = {
+    "limits": ({}, {"daily_limits": {"dev-2026-12-09", "dev-2026-12-10"}}, 0),
+    "work": (
+        {"pipe-b": {"dev/request/a1.txt", "dev/audio/a1.mp3", "dev/extraction/a1.txt"}},
+        {},
+        0,
+    ),
+    "episodes": ({"feed-b": {"dev/a1.mp3", "dev/a2.mp3"}}, {"links": {"a1", "a2"}}, 0),
+    "history": ({}, {}, 3),
+}
+
+
+def expected_after(parts):
+    objects = {"feed-b": set(FEED_OBJECTS), "pipe-b": set(PIPELINE_OBJECTS)}
+    docs = {"daily_limits": set(LIMITS), "links": set(LINKS)}
+    rows = list(ROWS)
+    for part in parts:
+        gone_objects, gone_docs, gone_rows = EXPECTED_DELETED[part]
+        for bucket, names in gone_objects.items():
+            objects[bucket] -= names
+        for collection, ids in gone_docs.items():
+            docs[collection] -= ids
+        if gone_rows:
+            rows = [r for r in rows if r != "dev"]
+    return objects, docs, rows
+
+
+# --- the parts ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize("part", ["limits", "work", "episodes", "history"])
+def test_each_part_deletes_exactly_its_dev_items(world, part, capsys):
+    world.answers = ["dev"]
+    assert world.main("reset", part, "--env", "dev") == 0
+    assert world.snapshot() == expected_after([part])
+    out = capsys.readouterr().out
+    assert "secret article text" not in out
+    assert "https://x" not in out
+
+
+def test_all_deletes_every_dev_item_and_nothing_of_prod(world):
+    world.answers = ["dev"]
+    assert world.main("reset", "all", "--env", "dev") == 0
+    objects, docs, rows = world.snapshot()
+    assert (objects, docs, rows) == expected_after(["episodes", "work", "history", "limits"])
+    assert {"prod/cover.png", "prod/test-episode.mp3", "prod/p1.mp3"} <= objects["feed-b"]
+    assert {"prod/request/p1.txt", "prod/audio/p1.mp3"} <= objects["pipe-b"]
+    assert docs["links"] == {"p1"}
+    assert docs["daily_limits"] == {"prod-2026-12-10", "devx-2026-12-10"}
+    assert rows == ["prod", "prod"]
+
+
+def test_prod_reset_leaves_dev_untouched(world):
+    world.answers = ["prod"]
+    assert world.main("reset", "all", "--env", "prod") == 0
+    objects, docs, rows = world.snapshot()
+    assert objects["feed-b"] == FEED_OBJECTS - {"prod/p1.mp3"}
+    assert objects["pipe-b"] == PIPELINE_OBJECTS - {"prod/request/p1.txt", "prod/audio/p1.mp3"}
+    assert docs["links"] == {"a1", "a2"}
+    assert docs["daily_limits"] == LIMITS - {"prod-2026-12-10"}
+    assert rows == ["dev", "dev", "dev"]
+
+
+@pytest.mark.parametrize("part", ["limits", "work", "episodes", "history", "all"])
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_cover_and_test_episode_survive_every_part(world, part, env):
+    world.answers = [env]
+    assert world.main("reset", part, "--env", env) == 0
+    feed = world.storage.objects["feed-b"]
+    for name in ("cover.png", "test-episode.mp3"):
+        assert name in feed
+        assert f"dev/{name}" in feed
+        assert f"prod/{name}" in feed
+    assert "dev/notes.txt" in feed
+    assert "x.mp3" in feed
+
+
+def test_all_runs_episodes_work_history_limits_in_order(world):
+    world.answers = ["dev"]
+    assert world.main("reset", "all", "--env", "dev") == 0
+    kinds = []
+    for store, where, _ in world.journal:
+        if store == "gcs":
+            kind = "episode files" if where == "feed-b" else "work"
+        elif store == "firestore":
+            kind = "links" if where == "links" else "limits"
+        else:
+            kind = "history"
+        if not kinds or kinds[-1] != kind:
+            kinds.append(kind)
+    assert kinds == ["episode files", "links", "work", "history", "limits"]
+
+
+@pytest.fixture(autouse=True)
+def shared_journal(world):
+    """Make every fake append to one journal, so the order across stores is known."""
+    world.journal = []
+    for store in (world.storage, world.firestore, world.bigquery):
+        store.log = JournalList(world.journal)
+
+
+class JournalList(list):
+    def __init__(self, journal):
+        super().__init__()
+        self.journal = journal
+
+    def append(self, item):
+        super().append(item)
+        self.journal.append(item)
+
+
+def test_episode_files_go_before_link_documents(world):
+    world.answers = ["dev"]
+    assert world.main("reset", "episodes", "--env", "dev") == 0
+    kinds = [e[0] for e in world.journal]
+    assert kinds == ["gcs", "gcs", "firestore", "firestore"]
+
+
+def test_link_query_filters_by_environment_and_reads_no_article_field(world):
+    world.answers = ["dev"]
+    assert world.main("reset", "episodes", "--env", "dev") == 0
+    assert world.firestore.selects == [["environment"]]
+
+
+# --- plan, dry run, confirmation ---------------------------------------------
+
+
+def test_dry_run_prints_the_plan_deletes_nothing_and_does_not_prompt(world, capsys):
+    before = world.snapshot()
+    assert world.main("reset", "all", "--env", "dev", "--dry-run") == 0
+    assert world.snapshot() == before
+    assert world.prompts == []
+    out = capsys.readouterr().out
+    for needle in (
+        "dev/a1.mp3",
+        "dev/a2.mp3",
+        "a1",
+        "dev/request/a1.txt",
+        "dev-2026-12-09",
+        "3",
+        "proj-x.linkcast.step_runs",
+    ):
+        assert needle in out, needle
+    assert "prod/p1.mp3" not in out
+    assert "dev/test-episode.mp3" not in out
+    assert "secret article text" not in out
+    assert "Dry run" in out
+
+
+def test_plan_comes_before_the_prompt(world, capsys):
+    world.answers = ["nope"]
+    world.main("reset", "episodes", "--env", "dev")
+    out = capsys.readouterr().out
+    assert "dev/a1.mp3" in out
+    assert len(world.prompts) == 1
+    assert "dev" in world.prompts[0]
+
+
+@pytest.mark.parametrize("answer", ["", "prod", "DEV", "yes", " dev x"])
+def test_wrong_confirmation_deletes_nothing(world, answer, capsys):
+    before = world.snapshot()
+    world.answers = [answer]
+    assert world.main("reset", "all", "--env", "dev") != 0
+    assert world.snapshot() == before
+    assert "nothing deleted" in capsys.readouterr().out.lower()
+
+
+def test_confirmation_tolerates_surrounding_spaces(world):
+    world.answers = ["  dev \n"]
+    assert world.main("reset", "limits", "--env", "dev") == 0
+
+
+def test_end_of_input_at_the_prompt_deletes_nothing(world):
+    before = world.snapshot()
+
+    def eof(prompt):
+        raise EOFError
+
+    world.ask = eof
+    assert world.main("reset", "all", "--env", "dev") != 0
+    assert world.snapshot() == before
+
+
+def test_long_lists_are_truncated(world, capsys):
+    world.storage.objects["pipe-b"] = {f"dev/request/{i:03}.txt" for i in range(45)}
+    world.main("reset", "work", "--env", "dev", "--dry-run")
+    out = capsys.readouterr().out
+    assert "dev/request/019.txt" in out
+    assert "dev/request/020.txt" not in out
+    assert "... and 25 more" in out
+    assert "45" in out
+
+
+def test_nothing_to_delete_is_said(world, capsys):
+    world.answers = ["dev", "dev"]
+    world.main("reset", "limits", "--env", "dev")
+    capsys.readouterr()
+    assert world.main("reset", "limits", "--env", "dev") == 0
+    assert "0" in capsys.readouterr().out
+
+
+def test_rerun_after_all_finds_nothing_and_succeeds(world):
+    world.answers = ["dev", "dev"]
+    assert world.main("reset", "all", "--env", "dev") == 0
+    after = world.snapshot()
+    assert world.main("reset", "all", "--env", "dev") == 0
+    assert world.snapshot() == after
+
+
+# --- refusal while the entry is open -------------------------------------------
+
+
+@pytest.mark.parametrize("ingress", ["all", "", "internal-and-cloud-load-balancing"])
+def test_refuses_while_the_entry_is_open(world, ingress, capsys):
+    world.ingress = ingress
+    world.answers = ["dev"]
+    before = world.snapshot()
+    assert world.main("reset", "all", "--env", "dev") != 0
+    assert world.snapshot() == before
+    assert world.prompts == []
+    assert world.built == 0
+    err = capsys.readouterr().err
+    assert "linkcast-ctl stop --env dev" in err
+
+
+def test_refuses_when_gcloud_fails(world, capsys):
+    world.gcloud_fails = True
+    world.answers = ["dev"]
+    before = world.snapshot()
+    assert world.main("reset", "limits", "--env", "dev") != 0
+    assert world.snapshot() == before
+    assert "linkcast-ctl stop --env dev" in capsys.readouterr().err
+
+
+def test_refuses_when_gcloud_is_missing(world, capsys):
+    def missing(argv, **kwargs):
+        raise FileNotFoundError("gcloud")
+
+    world.run = missing
+    world.answers = ["dev"]
+    before = world.snapshot()
+    assert world.main("reset", "limits", "--env", "dev") != 0
+    assert world.snapshot() == before
+
+
+def test_proceeds_when_ingress_is_internal(world):
+    world.ingress = "internal"
+    world.answers = ["dev"]
+    assert world.main("reset", "limits", "--env", "dev") == 0
+    argv = world.gcloud_calls[0]
+    assert argv[:5] == ["gcloud", "run", "services", "describe", "linkcast-entry-dev"]
+    assert "--region" in argv and argv[argv.index("--region") + 1] == "europe-west1"
+    assert "--project" in argv and argv[argv.index("--project") + 1] == "proj-x"
+    assert 'run.googleapis.com/ingress' in " ".join(argv)
+
+
+def test_prod_checks_the_prod_entry(world):
+    world.answers = ["prod"]
+    world.main("reset", "limits", "--env", "prod")
+    assert world.gcloud_calls[0][4] == "linkcast-entry-prod"
+
+
+def test_dry_run_while_open_prints_the_plan_and_says_so(world, capsys):
+    world.ingress = "all"
+    before = world.snapshot()
+    world.main("reset", "all", "--env", "dev", "--dry-run")
+    assert world.snapshot() == before
+    assert world.prompts == []
+    captured = capsys.readouterr()
+    assert "dev/a1.mp3" in captured.out
+    assert "linkcast-ctl stop --env dev" in captured.out + captured.err
+
+
+# --- history --------------------------------------------------------------------
+
+
+def test_history_uses_a_query_parameter(world):
+    world.answers = ["dev"]
+    assert world.main("reset", "history", "--env", "dev") == 0
+    sqls = [sql for sql, _ in world.bigquery.calls]
+    assert all(env == "dev" for _, env in world.bigquery.calls)
+    assert any(s.startswith("SELECT COUNT(*)") for s in sqls)
+    delete = [s for s in sqls if s.startswith("DELETE")]
+    assert delete == ["DELETE FROM `proj-x.linkcast.step_runs` WHERE environment = @env"]
+
+
+def test_streaming_buffer_error_is_explained(world, capsys):
+    world.bigquery.delete_error = RuntimeError(
+        "400 UPDATE or DELETE statement over table proj-x.linkcast.step_runs "
+        "would affect rows in the streaming buffer, which is not supported"
+    )
+    world.answers = ["dev"]
+    assert world.main("reset", "history", "--env", "dev") != 0
+    err = capsys.readouterr().err
+    assert "30 minutes" in err
+    assert "retry" in err.lower()
+
+
+def test_all_stops_at_the_first_failure(world, capsys):
+    world.bigquery.delete_error = RuntimeError("streaming buffer")
+    world.answers = ["dev"]
+    assert world.main("reset", "all", "--env", "dev") != 0
+    objects, docs, rows = world.snapshot()
+    # episodes and work ran, history failed, limits did not run.
+    assert "dev/a1.mp3" not in objects["feed-b"]
+    assert not any(n.startswith("dev/") for n in objects["pipe-b"])
+    assert docs["daily_limits"] == LIMITS
+    assert "re-run" in capsys.readouterr().err.lower()
+
+
+def test_other_failure_names_the_part(world, capsys):
+    world.bigquery.delete_error = RuntimeError("403 access denied")
+    world.answers = ["dev"]
+    assert world.main("reset", "history", "--env", "dev") != 0
+    err = capsys.readouterr().err
+    assert "history" in err
+    assert "30 minutes" not in err
+
+
+# --- arguments and configuration ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["reset", "all", "--env", "test"],
+        ["reset", "all"],
+        ["reset", "everything", "--env", "dev"],
+        ["start", "--env", "dev"],
+        [],
+    ],
+)
+def test_bad_arguments_are_refused(world, argv):
+    with pytest.raises(SystemExit) as exc:
+        world.main(*argv)
+    assert exc.value.code != 0
+    assert world.gcloud_calls == []
+
+
+@pytest.mark.parametrize("missing", ["PROJECT_ID", "REGION", "PIPELINE_BUCKET", "BUCKET_NAME"])
+def test_missing_variables_are_named(world, missing, capsys):
+    environ = {k: v for k, v in ENVIRON.items() if k != missing}
+    assert world.main("reset", "all", "--env", "dev", environ=environ) != 0
+    assert missing in capsys.readouterr().err
+    assert world.gcloud_calls == []
+
+
+def test_all_missing_variables_are_named_together(world, capsys):
+    assert world.main("reset", "all", "--env", "dev", "--dry-run", environ={}) != 0
+    err = capsys.readouterr().err
+    for name in ENVIRON:
+        assert name in err
+
+
+def test_empty_variable_counts_as_missing(world, capsys):
+    environ = dict(ENVIRON, BUCKET_NAME="")
+    assert world.main("reset", "all", "--env", "dev", environ=environ) != 0
+    assert "BUCKET_NAME" in capsys.readouterr().err
+
+
+# --- module, wrapper and runbook -------------------------------------------------
+
+
+def test_module_imports_without_the_ctl_group():
+    source = (REPO_ROOT / "src" / "linkcast" / "ctl.py").read_text(encoding="utf-8")
+    top_level = [line for line in source.splitlines() if re.match(r"(from|import) ", line)]
+    assert not any("google" in line for line in top_level), top_level
+
+
+def test_wrapper_is_executable_and_runs_the_module():
+    body = WRAPPER.read_text(encoding="utf-8")
+    assert os.stat(WRAPPER).st_mode & stat.S_IXUSR
+    assert body.startswith("#!/bin/bash")
+    assert "set -euo pipefail" in body
+    assert "uv run --group ctl" in body
+    assert "python -m linkcast.ctl" in body
+    assert '"$@"' in body
+
+
+def test_ctl_group_holds_the_two_clients_and_not_the_defaults():
+    pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    group = pyproject[pyproject.index("ctl = [") :]
+    group = group[: group.index("]")]
+    assert "google-cloud-firestore" in group
+    assert "google-cloud-bigquery" in group
+    defaults = pyproject[pyproject.index("dependencies = [") :]
+    defaults = defaults[: defaults.index("]")]
+    assert "firestore" not in defaults and "bigquery" not in defaults
+
+
+def test_runbook_covers_the_steps_and_has_no_identifiers():
+    body = RUNBOOK.read_text(encoding="utf-8")
+    for needle in (
+        "source setup.sh",
+        "gcloud auth application-default login",
+        "--dry-run",
+        "./linkcast-ctl.sh reset all --env dev",
+        "streaming buffer",
+        "linkcast-ctl stop --env",
+        "test-episode.mp3",
+    ):
+        assert needle in body, needle
+    spec = importlib.util.spec_from_file_location(
+        "infra_runbook_checks", REPO_ROOT / "tests" / "test_infra_runbook.py"
+    )
+    checks = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checks)
+    assert checks.identifier_problems(body) == []
+    used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", body))
+    assert used <= {"PROJECT_ID", "REGION", "PIPELINE_BUCKET", "BUCKET_NAME"}, used

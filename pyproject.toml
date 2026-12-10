@@ -20,6 +20,11 @@ dev = [
     "functions-framework",
     "google-cloud-workflows",
 ]
+# The maintainer's control tool (linkcast-ctl.sh); not in the service image.
+ctl = [
+    "google-cloud-firestore",
+    "google-cloud-bigquery",
+]
 
 [tool.uv]
 package = false
