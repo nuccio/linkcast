@@ -9,7 +9,7 @@
 
 - Every deployed resource of an environment ends in `-dev` or `-prod`.
 - Every object path in the pipeline bucket and in the feed bucket starts with `dev/` or `prod/`.
-- The Firestore collections (`links`, `daily_limits`), the BigQuery table `linkcast.step_runs`, the two buckets and the Artifact Registry images are shared, kept apart by the `environment` field, the `<env>-` prefix of the daily counter and the folder.
+- The Firestore collections (`links`, `daily_limits`, `digest_imports`), the BigQuery table `linkcast.step_runs`, the two buckets and the Artifact Registry images are shared, kept apart by the `environment` field, the `<env>-` prefix of the daily counter and the folder.
 
 Storage permissions are limited to the folder of the environment by IAM conditions. Firestore and BigQuery permissions are not limited per environment.
 
@@ -43,3 +43,5 @@ The resources exist only once the maintainer has run the runbook; this page does
 ## The pipeline (#111)
 
 The walking skeleton of the core workflow adds a bucket and a BigQuery dataset, shared by the environments, and for each environment three service accounts (`linkcast-entry-<env>`, `linkcast-workflow-<env>`, `linkcast-step-<env>`), a Workflows workflow `linkcast-episode-<env>`, a Cloud Run function `linkcast-entry-<env>` and five Cloud Run services `linkcast-step-<step>-<env>`. The pipeline bucket deletes its objects 30 days after they were created. The design is in [`docs/core-workflow.md`](core-workflow.md) and the steps the maintainer runs by hand are in [`infra/pipeline.md`](../infra/pipeline.md).
+
+The digest reader of #151 adds, per environment: the service account `linkcast-digest-<env>`, the private Cloud Run function `linkcast-digest-reader-<env>`, the Cloud Scheduler job `linkcast-digest-reader-<env>` (daily, 08:30 Europe/Rome; the Cloud Scheduler API is enabled for it), and the secret `linkcast-notion-token-<env>`, the token of a read-only Notion integration connected to one page. It writes the Firestore collection `digest_imports`. It runs in `dev` only until the prod values are agreed. At about 0.45 USD per article, 5 items a day are about 68 USD a month, above the budget of 5 USD a month, which only warns: the budget is raised, or the cap lowered, as Decision 2 of #151 says. Steps: [`infra/digest-reader.md`](../infra/digest-reader.md).

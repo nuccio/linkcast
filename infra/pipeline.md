@@ -135,7 +135,7 @@ On the Mac, in your own terminal, logged in with `gcloud`, from the checkout wit
 ./pipeline-deploy.sh dev
 ```
 
-To deploy only some parts, name them after the environment: `workflow`, `entry` or `step:<name>` (one of `extraction`, `translation`, `audio`, `mp3`, `feed`), for example `./pipeline-deploy.sh dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when a step image is built or the entry function is deployed (its deploy from source uses it). The rest of this section describes a run with no part, which deploys everything.
+To deploy only some parts, name them after the environment: `workflow`, `entry`, `digest-reader` or `step:<name>` (one of `extraction`, `translation`, `audio`, `mp3`, `feed`), for example `./pipeline-deploy.sh dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when a step image is built or the entry function is deployed (its deploy from source uses it). The rest of this section describes a run with no part, which deploys everything but the digest reader: that part is deployed only when named, only to `dev` for now, after the steps of [digest-reader.md](digest-reader.md).
 
 The script takes the latest `main`, asks you to type `deploy`, builds the five step images with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then disables Cloud Build again and deletes the buckets that Google creates along the way: the Cloud Build source buckets and the regional logs bucket (named with the project number) after a run that built an image, and the bucket `run-sources-<project id>-<region>` of the function's uploaded source after a run that deployed the function. The deploy of the function from source also creates an Artifact Registry repository `cloud-run-source-deploy`, which the script leaves in place (the teardown removes it). If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
 
@@ -289,7 +289,7 @@ Expected: `202` and the execution id. Within a few minutes:
 
 ## Sending links from the digest
 
-The daily digest sends its links to the entry with `scripts/send-link.sh`, which needs the API secret and the address of the entry on the Mac. [digest-sender.md](digest-sender.md) sets it up.
+The daily digest sends its links to the entry with `scripts/send-link.sh`, which needs the API secret and the address of the entry on the Mac. [digest-sender.md](digest-sender.md) sets it up. Once the digest reader runs ([digest-reader.md](digest-reader.md)), the digest no longer uses the sender: the reader reads the Notion page in the cloud and starts the workflow directly.
 
 ## Migration of the dev names
 

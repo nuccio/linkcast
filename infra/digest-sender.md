@@ -1,5 +1,7 @@
 # Runbook: the digest sender (#131)
 
+**Since #151 the digest no longer uses this sender once the digest reader runs** ([digest-reader.md](digest-reader.md)): the reader reads the Notion page in the cloud and starts the workflow directly, with no Mac and no API secret. `scripts/send-link.sh` and `scripts/send-digest.sh` stay as manual tools, for example to resend an older day.
+
 The daily digest is produced by the scheduled Claude task "Digest agenti AI (feriali)", which runs in the Claude desktop app on the maintainer's Mac and writes a Notion page: a list of links, each with a brief. `scripts/send-link.sh` sends each link to `POST /links` of `linkcast-entry-<env>`, with the API secret. **The maintainer runs this runbook by hand** on the Mac, from their own terminal. Sessions never run it, and never read the secret file: `.claude/settings.json` denies `Read(~/.config/linkcast/**)` to every session.
 
 The commands are for `dev`, where all the steps are still mocks and the daily limit is 50. For `prod` (limit 20) run the same with `prod` in the names and `LINKCAST_ENV=prod` for the script. Nothing real is written in this repository: the secret and the address of the entry live only in `~/.config/linkcast/`.

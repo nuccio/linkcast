@@ -1,0 +1,6 @@
+functions-framework
+google-cloud-workflows
+google-cloud-firestore
+httpx
+# The day of the digest is computed in Europe/Rome.
+tzdata

@@ -1,8 +1,8 @@
 # Runbook: the control tool (linkcast-ctl)
 
-`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover. **The maintainer runs it by hand**, from the checkout on the Mac. Sessions never run it against the real project.
+`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl digest show` shows what the digest reader did on one day. **The maintainer runs it by hand**, from the checkout on the Mac. Sessions never run it against the real project.
 
-**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `setup.sh` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME`. `reset` uses your Application Default Credentials; `start`, `stop` and `status` need only `PROJECT_ID` and `REGION`, and call `gcloud` with your own login.
+**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `setup.sh` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME`. `reset` uses your Application Default Credentials; `start`, `stop` and `status` need only `PROJECT_ID` and `REGION`, and call `gcloud` with your own login; `digest show` needs only `PROJECT_ID` and your Application Default Credentials.
 
 ## Opening and closing the public services
 
@@ -42,6 +42,8 @@ A service is **closed** only when its ingress is exactly `internal`. Any other v
 
 For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on one service, the tool names it, still tries the other one and ends with an error: run `status`, then the same command again.
 
+`stop` does not pause the scheduler job of the digest reader: the reader is private and starts executions directly, not through the entry (see [digest-reader.md](digest-reader.md)).
+
 **Deploys.** Run `start` before a deploy with `gcp-deploy.sh` or `pipeline-deploy.sh`: their checks call the public URLs. A redeploy may also set the ingress back to what the deploy command says, so after a deploy run `status`, and `stop` again if you want the services closed.
 
 **Check (acceptance run on `dev`).** After `stop`, from outside the project the feed URL and `POST /links` of the entry are refused, and `status` says `closed` for both; after `start`, both answer again.
@@ -54,7 +56,8 @@ For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on on
 | `work` | every object under `gs://$PIPELINE_BUCKET/<env>/` |
 | `episodes` | every `.mp3` under `gs://$BUCKET_NAME/<env>/` except `test-episode.mp3`, then the Firestore `links` documents with `environment == <env>`; always together, files first |
 | `history` | the BigQuery rows of `linkcast.step_runs` with `environment = <env>` |
-| `all` | `episodes`, `work`, `history`, `limits`, in this order |
+| `digest` | Firestore documents `digest_imports/<env>-*` (the records of the digest reader, #151) |
+| `all` | `episodes`, `work`, `history`, `digest`, `limits`, in this order |
 
 It never deletes the cover, `test-episode.mp3`, any object outside `<env>/`, or anything of the other environment. Every part is idempotent: after a failure, run the same command again to finish the job.
 
@@ -89,7 +92,28 @@ The tool reads the ingress of the entry function `linkcast-entry-<env>` with `gc
 
    It prints the same list and asks you to type the environment name. Type `dev` to delete; anything else prints `Aborted: nothing deleted.` Expected: one `<part>: done` line per part.
 
-   One part only: replace `all` with `limits`, `work`, `episodes` or `history`. For `prod`, use `--env prod` and type `prod`.
+   One part only: replace `all` with `limits`, `work`, `episodes`, `history` or `digest`. For `prod`, use `--env prod` and type `prod`.
+
+## The digest reader's cap
+
+The digest reader starts at most `DIGEST_MAX_ITEMS` executions per environment and day (`config/<env>.env`: 20 in `dev`, 5 in `prod`), and keeps what it did in `digest_imports/<env>-<YYYY-MM-DD>`. To change the cap, change the value in `config/<env>.env` and deploy again with `./pipeline-deploy.sh <env> digest-reader`; the tool never changes it.
+
+1. See the record of a day (default: today in Europe/Rome); it shows the page id, `started N of CAP` and, per item, its execution id or its error, never a URL:
+
+   ```bash
+   ./linkcast-ctl.sh digest show --env dev
+   ./linkcast-ctl.sh digest show --env dev --date 2026-12-10
+   ```
+
+   With no record it says so: the reader did not run that day, or found no page.
+
+2. Start over (tests in `dev`): delete the records, so the next run of the reader starts today's items again, up to the cap, even those already started:
+
+   ```bash
+   ./linkcast-ctl.sh reset digest --env dev
+   ```
+
+   It asks you to type the environment name, as every reset does, and refuses while the entry is open (see above).
 
 ## The streaming buffer
 

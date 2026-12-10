@@ -11,3 +11,7 @@ export BUCKET_NAME="<BUCKET_NAME>"
 export IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1"
 # The pipeline of issue #111 (see infra/pipeline.md): the bucket of its files.
 export PIPELINE_BUCKET="<PIPELINE_BUCKET>"
+# The digest reader of issue #151 (see infra/digest-reader.md): the Notion page
+# that holds the digest pages, and the start of their titles.
+export DIGEST_PARENT_PAGE_ID="<DIGEST_PARENT_PAGE_ID>"
+export DIGEST_TITLE_PREFIX="<DIGEST_TITLE_PREFIX>"
