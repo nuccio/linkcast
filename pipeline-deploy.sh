@@ -3,8 +3,10 @@
 # images with Cloud Build, deploys the five step services, the workflow and the
 # entry function, runs the checks and cleans up. Run only by the maintainer, in a
 # terminal; see "Pipeline" in infra/pipeline.md.
-# Usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [step:<name>]...
-# With no part it deploys everything; with parts, only those.
+# Usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [digest-reader] [step:<name>]...
+# With no part it deploys everything but the digest reader; with parts, only
+# those. The digest reader (#151) is deployed only when named, and only to dev
+# until its prod values are agreed; see infra/digest-reader.md.
 #
 # The script never logs in or out. It prints step names, statuses, exit codes,
 # API names, the image tag (the commit) and the revision names, and nothing else.
@@ -42,17 +44,22 @@ STEP_RETRY_WAIT_SECONDS=""
 STEP_MAX_INSTANCES=""
 STEP_CONCURRENCY=""
 DAILY_EPISODE_LIMIT=""
+DIGEST_MAX_ITEMS=""
+NOTION_VERSION=""
+DIGEST_PARENT_PAGE_ID=""
+DIGEST_TITLE_PREFIX=""
 STEP_URL_EXTRACTION=""
 STEP_URL_TRANSLATION=""
 STEP_URL_AUDIO=""
 STEP_URL_MP3=""
 STEP_URL_FEED=""
 STEPS="extraction translation audio mp3 feed"
-USAGE="usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [step:extraction|step:translation|step:audio|step:mp3|step:feed]..."
+USAGE="usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [digest-reader] [step:extraction|step:translation|step:audio|step:mp3|step:feed]..."
 # What to deploy: everything unless parts are given (see parse_parts).
 SEL_STEPS=""
 DEPLOY_WORKFLOW=0
 DEPLOY_ENTRY=0
+DEPLOY_DIGEST=0
 # Cloud Build is needed to build the step images and by the deploy from source.
 NEED_BUILD_API=0
 PROJECT_NUMBER=""
@@ -104,8 +111,8 @@ cleanup() {
         || { say "cleanup: could not delete the Cloud Build logs bucket"; CLEANUP_FAILED=1; }
     fi
   fi
-  # The deploy of the entry function from source uploads its source here; the deployed function does not need it.
-  if (( DEPLOY_ENTRY )); then
+  # The deploy of a function from source uploads its source here; the deployed function does not need it.
+  if (( DEPLOY_ENTRY || DEPLOY_DIGEST )); then
     if gcloud storage ls --project "$PROJECT_ID" "gs://run-sources-${PROJECT_ID}-${REGION}" >/dev/null 2>&1; then
       gcloud storage rm --recursive --project "$PROJECT_ID" "gs://run-sources-${PROJECT_ID}-${REGION}" >/dev/null 2>&1 \
         || { say "cleanup: could not delete the run-sources bucket"; CLEANUP_FAILED=1; }
@@ -176,6 +183,7 @@ step_terminal() {
 
 parse_parts() {
   # Checks the parts before anything else runs; the first argument is the environment.
+  local env=$1
   shift
   local part name count=0
   if (( $# == 0 )); then
@@ -187,6 +195,10 @@ parse_parts() {
     case $part in
       workflow) DEPLOY_WORKFLOW=1 ;;
       entry) DEPLOY_ENTRY=1 ;;
+      digest-reader)
+        [[ $env == "dev" ]] || die "the digest reader is deployed to dev only until the prod values are agreed (#151)"
+        DEPLOY_DIGEST=1
+        ;;
       step:*)
         name=${part#step:}
         [[ $name =~ ^[a-z0-9]+$ ]] || die "$USAGE"
@@ -200,9 +212,10 @@ parse_parts() {
     count=$((count + 1))
   done
   # Counter: the checks, the services (build and deploy each), the workflow, the
-  # entry function and, when Cloud Build is used, listing, enabling and cleanup.
-  PROGRESS_TOTAL=$((1 + 2 * count + DEPLOY_WORKFLOW + DEPLOY_ENTRY))
-  if (( count > 0 || DEPLOY_ENTRY )); then
+  # entry function, the digest reader and its job and, when Cloud Build is used,
+  # listing, enabling and cleanup.
+  PROGRESS_TOTAL=$((1 + 2 * count + DEPLOY_WORKFLOW + DEPLOY_ENTRY + 2 * DEPLOY_DIGEST))
+  if (( count > 0 || DEPLOY_ENTRY || DEPLOY_DIGEST )); then
     NEED_BUILD_API=1
     PROGRESS_TOTAL=$((PROGRESS_TOTAL + 3))
   fi
@@ -230,6 +243,9 @@ step_confirm() {
   if (( DEPLOY_ENTRY )); then
       say "  - the entry function"
   fi
+  if (( DEPLOY_DIGEST )); then
+      say "  - the digest reader function and its daily scheduler job"
+  fi
   say "It then runs the checks."
   if (( NEED_BUILD_API )); then
     say "It then disables Cloud Build and deletes its buckets."
@@ -237,8 +253,8 @@ step_confirm() {
   if [[ -n $SEL_STEPS ]]; then
     say "It also deletes the Cloud Build logs bucket of the project."
   fi
-  if (( DEPLOY_ENTRY )); then
-    say "It also deletes the run-sources bucket of the entry function."
+  if (( DEPLOY_ENTRY || DEPLOY_DIGEST )); then
+    say "It also deletes the run-sources bucket of the functions deployed from source."
   fi
   say "It never logs in or out of gcloud."
   local answer=""
@@ -274,7 +290,7 @@ read_setup() {
   local file="setup.sh" line name value
   [[ -f $file ]] || die "setup.sh not found in the checkout root"
   while IFS= read -r line || [[ -n $line ]]; do
-    if [[ $line =~ ^export\ (PROJECT_ID|REGION|PIPELINE_BUCKET|BUCKET_NAME)=\"([^\"]*)\"$ ]]; then
+    if [[ $line =~ ^export\ (PROJECT_ID|REGION|PIPELINE_BUCKET|BUCKET_NAME|DIGEST_PARENT_PAGE_ID|DIGEST_TITLE_PREFIX)=\"([^\"]*)\"$ ]]; then
       name=${BASH_REMATCH[1]}
       value=${BASH_REMATCH[2]}
       case $name in
@@ -282,6 +298,10 @@ read_setup() {
         REGION) [[ $value =~ ^[a-z]+-[a-z]+[0-9]+$ ]] || die "REGION in setup.sh has an invalid form"; REGION=$value ;;
         PIPELINE_BUCKET) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "PIPELINE_BUCKET in setup.sh has an invalid form"; PIPELINE_BUCKET=$value ;;
         BUCKET_NAME) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "BUCKET_NAME in setup.sh has an invalid form"; FEED_BUCKET=$value ;;
+        # The Notion page id, with or without dashes.
+        DIGEST_PARENT_PAGE_ID) value=${value//-/}; [[ $value =~ ^[0-9a-f]{32}$ ]] || die "DIGEST_PARENT_PAGE_ID in setup.sh has an invalid form"; DIGEST_PARENT_PAGE_ID=$value ;;
+        # Passed with the @ delimiter of --set-env-vars, so it may not hold one.
+        DIGEST_TITLE_PREFIX) [[ -n $value && $value != *@* ]] || die "DIGEST_TITLE_PREFIX in setup.sh is empty or holds @"; DIGEST_TITLE_PREFIX=$value ;;
       esac
     fi
   done <"$file"
@@ -289,6 +309,10 @@ read_setup() {
   [[ -n $REGION ]] || die "REGION is missing or empty in setup.sh"
   [[ -n $PIPELINE_BUCKET ]] || die "PIPELINE_BUCKET is missing or empty in setup.sh"
   [[ -n $FEED_BUCKET ]] || die "BUCKET_NAME is missing or empty in setup.sh"
+  if (( DEPLOY_DIGEST )); then
+    [[ -n $DIGEST_PARENT_PAGE_ID ]] || die "DIGEST_PARENT_PAGE_ID is missing or empty in setup.sh"
+    [[ -n $DIGEST_TITLE_PREFIX ]] || die "DIGEST_TITLE_PREFIX is missing or empty in setup.sh"
+  fi
   IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast"
 }
 
@@ -301,7 +325,7 @@ read_config() {
     [[ -z $line || $line == \#* ]] && continue
     # The channel title belongs to the feed service: gcp-deploy.sh reads it.
     [[ $line =~ ^FEED_TITLE=[A-Za-z0-9\ ()_-]+$ ]] && continue
-    if [[ $line =~ ^(ENVIRONMENT|MOCK_STEPS|STEP_MAX_RETRIES|STEP_TIMEOUT_SECONDS|STEP_RETRY_WAIT_SECONDS|STEP_MAX_INSTANCES|STEP_CONCURRENCY|DAILY_EPISODE_LIMIT|TTS_VOICE)=([A-Za-z0-9,_-]*)$ ]]; then
+    if [[ $line =~ ^(ENVIRONMENT|MOCK_STEPS|STEP_MAX_RETRIES|STEP_TIMEOUT_SECONDS|STEP_RETRY_WAIT_SECONDS|STEP_MAX_INSTANCES|STEP_CONCURRENCY|DAILY_EPISODE_LIMIT|TTS_VOICE|DIGEST_MAX_ITEMS|NOTION_VERSION)=([A-Za-z0-9,_-]*)$ ]]; then
       name=${BASH_REMATCH[1]}
       value=${BASH_REMATCH[2]}
       printf -v "$name" '%s' "$value"
@@ -311,10 +335,11 @@ read_config() {
   done <"$file"
   [[ $ENVIRONMENT == "$1" ]] || die "ENVIRONMENT in $file is not $1"
   local required
-  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE; do
+  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE DIGEST_MAX_ITEMS NOTION_VERSION; do
     [[ -n ${!required} ]] || die "$required is missing in $file"
   done
   [[ $DAILY_EPISODE_LIMIT =~ ^[1-9][0-9]*$ ]] || die "DAILY_EPISODE_LIMIT in $file is not a positive integer"
+  [[ $DIGEST_MAX_ITEMS =~ ^[1-9][0-9]*$ ]] || die "DIGEST_MAX_ITEMS in $file is not a positive integer"
 }
 
 step_account() {
@@ -465,6 +490,49 @@ step_deploy() {
       </dev/null >"$LOGDIR/deploy-entry.log" 2>&1 || die "the deploy of the entry function failed"
     progress_done
   fi
+
+  if (( DEPLOY_DIGEST )); then
+    progress "Deploying the digest reader linkcast-digest-reader-${ENVIRONMENT} from source (usually 2-4 minutes)..."
+    say "log: $LOGDIR/deploy-digest-reader.log"
+    # Private (#151): only its own account, through the scheduler job, may call
+    # it (the run.invoker grant of infra/digest-reader.md). One run at a time.
+    # It reads the Notion token of its environment as NOTION_TOKEN.
+    gcloud run deploy "linkcast-digest-reader-${ENVIRONMENT}" \
+      --source "$SRC/src/linkcast/pipeline/digest_reader" --function digest_reader --base-image python313 \
+      --region="$REGION" --project "$PROJECT_ID" \
+      --service-account="linkcast-digest-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --no-allow-unauthenticated \
+      --set-secrets="NOTION_TOKEN=linkcast-notion-token-${ENVIRONMENT}:latest" \
+      --set-env-vars="^@^WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT}@ENVIRONMENT=${ENVIRONMENT}@DIGEST_MAX_ITEMS=${DIGEST_MAX_ITEMS}@NOTION_VERSION=${NOTION_VERSION}@DIGEST_PARENT_PAGE_ID=${DIGEST_PARENT_PAGE_ID}@DIGEST_TITLE_PREFIX=${DIGEST_TITLE_PREFIX}" \
+      --timeout=300 \
+      --min-instances=0 --max-instances=1 --concurrency=1 \
+      </dev/null >"$LOGDIR/deploy-digest-reader.log" 2>&1 || die "the deploy of the digest reader failed"
+    url=$(gcloud run services describe "linkcast-digest-reader-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
+      --format='value(status.url)' 2>/dev/null) || die "could not read the address of the digest reader"
+    [[ -n $url ]] || die "the address of the digest reader is empty"
+    progress_done
+
+    progress "Creating or updating the scheduler job linkcast-digest-reader-${ENVIRONMENT} (a few seconds)..."
+    say "log: $LOGDIR/scheduler-digest-reader.log"
+    # Every day at 08:30 in Rome (the digest is written at about 07:46), with an
+    # OIDC token of the reader's account and no retries: a missed day is run
+    # again by hand (infra/digest-reader.md).
+    local action
+    action=create
+    if gcloud scheduler jobs describe "linkcast-digest-reader-${ENVIRONMENT}" --location="$REGION" --project "$PROJECT_ID" \
+      >/dev/null 2>&1; then
+      action=update
+    fi
+    gcloud scheduler jobs "$action" http "linkcast-digest-reader-${ENVIRONMENT}" \
+      --location="$REGION" --project "$PROJECT_ID" \
+      --schedule="30 8 * * *" --time-zone="Europe/Rome" \
+      --uri="$url" --http-method=POST \
+      --oidc-service-account-email="linkcast-digest-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --oidc-token-audience="$url" \
+      --max-retry-attempts=0 --attempt-deadline=320s \
+      </dev/null >"$LOGDIR/scheduler-digest-reader.log" 2>&1 || die "the $action of the scheduler job failed"
+    progress_done
+  fi
 }
 
 step_checks() {
@@ -482,6 +550,16 @@ step_checks() {
   elif (( DEPLOY_WORKFLOW )) || [[ $state != "unknown" ]]; then
     say "check FAILED: the workflow is $state"
     CHECK_FAILED=1
+  fi
+  if (( DEPLOY_DIGEST )); then
+    state=$(gcloud scheduler jobs describe "linkcast-digest-reader-${ENVIRONMENT}" --location="$REGION" --project "$PROJECT_ID" \
+      --format='value(state)' 2>/dev/null) || state="unknown"
+    if [[ $state == "ENABLED" ]]; then
+      say "check ok: the scheduler job of the digest reader is enabled"
+    else
+      say "check FAILED: the scheduler job of the digest reader is $state"
+      CHECK_FAILED=1
+    fi
   fi
   progress_done
   (( CHECK_FAILED == 0 )) || die "a check failed"

@@ -38,7 +38,10 @@ PLACEHOLDERS = {
     "<FEED_TOKEN>",
 }
 
-VARIABLES = {"PROJECT_ID", "REGION", "BUCKET_NAME", "IMAGE", "PIPELINE_BUCKET"}
+VARIABLES = {
+    "PROJECT_ID", "REGION", "BUCKET_NAME", "IMAGE", "PIPELINE_BUCKET",
+    "DIGEST_PARENT_PAGE_ID", "DIGEST_TITLE_PREFIX",
+}
 READ_VALUES = {"FEED_TOKEN", "SERVICE_URL", "HOME"}
 
 # The forms of the shell variables that stand for an identifier, with or
@@ -227,7 +230,7 @@ def test_runbook_holds_the_pieces_of_the_first_run():
     assert "printf '%s\\n'" in body
 
 
-def test_env_example_has_the_five_variables_and_placeholders_only():
+def test_env_example_has_the_variables_and_placeholders_only():
     body = text(ENV_EXAMPLE)
     assert identifier_problems(body) == []
     exports = dict(re.findall(r'^export (\w+)="([^"]*)"$', body, flags=re.MULTILINE))
@@ -235,6 +238,8 @@ def test_env_example_has_the_five_variables_and_placeholders_only():
     assert exports["PROJECT_ID"] == "<PROJECT_ID>"
     assert exports["BUCKET_NAME"] == "<BUCKET_NAME>"
     assert exports["PIPELINE_BUCKET"] == "<PIPELINE_BUCKET>"
+    assert exports["DIGEST_PARENT_PAGE_ID"] == "<DIGEST_PARENT_PAGE_ID>"
+    assert exports["DIGEST_TITLE_PREFIX"] == "<DIGEST_TITLE_PREFIX>"
     assert "${PROJECT_ID}" in exports["IMAGE"] and "${REGION}" in exports["IMAGE"]
     assert "FEED_TOKEN" not in re.sub(r"#.*", "", body)
     assert "SERVICE_URL" not in re.sub(r"#.*", "", body)

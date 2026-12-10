@@ -119,7 +119,7 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
     names = [
         "ENVIRONMENT", "MOCK_STEPS", "STEP_MAX_RETRIES", "STEP_TIMEOUT_SECONDS",
         "STEP_RETRY_WAIT_SECONDS", "STEP_MAX_INSTANCES", "STEP_CONCURRENCY",
-        "DAILY_EPISODE_LIMIT", "TTS_VOICE", "FEED_TITLE",
+        "DAILY_EPISODE_LIMIT", "TTS_VOICE", "FEED_TITLE", "DIGEST_MAX_ITEMS", "NOTION_VERSION",
     ]
     limits = {"dev": "50", "prod": "20"}  # decided by the maintainer on #14
     for env in ("dev", "prod"):
@@ -227,7 +227,7 @@ def test_every_long_gcloud_call_is_preceded_by_a_progress_line():
                 previous.lstrip().startswith("progress ")
                 for previous in lines[max(0, number - 6) : number]
             ), line
-    assert found >= 5
+    assert found >= 6
     assert "Total time:" in script_code()
 
 
@@ -293,7 +293,7 @@ def test_cleanup_deletes_the_logs_bucket_and_the_run_sources_bucket():
     assert "PROJECT_NUMBER=$(" not in code
     assert "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" in cleanup
     assert "gs://run-sources-${PROJECT_ID}-${REGION}" in cleanup
-    assert "if (( DEPLOY_ENTRY )); then" in cleanup
+    assert "if (( DEPLOY_ENTRY || DEPLOY_DIGEST )); then" in cleanup
     guard = cleanup.index("if [[ $PROJECT_NUMBER =~ ^[0-9]+$ ]]; then")
     assert guard < cleanup.index("gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs")
     assert "PROJECT_NUMBER:?" not in code
@@ -424,6 +424,7 @@ def test_deploy_uses_the_accounts_of_the_environment():
         ('gcloud run deploy "linkcast-step-', "linkcast-step"),
         ('gcloud run deploy "linkcast-entry-', "linkcast-entry"),
         ('gcloud workflows deploy "linkcast-episode-', "linkcast-workflow"),
+        ('gcloud run deploy "linkcast-digest-reader-', "linkcast-digest"),
     ):
         expected = f'--service-account="{account}-${{ENVIRONMENT}}@${{PROJECT_ID}}.iam.gserviceaccount.com"'
         assert expected in command(code, start), account
@@ -574,3 +575,104 @@ def test_deploy_script_accepts_the_title_line_of_the_config_files():
     assert read_config.index(skip) < read_config.index('die "a line of $file')
     for env in ("dev", "prod"):
         assert re.fullmatch(r"[A-Za-z0-9 ()_-]+", config_values(env)["FEED_TITLE"])
+
+
+# --- the digest reader (#151) ------------------------------------------------------
+
+
+def parse_parts_body() -> str:
+    code = script_code()
+    parse = code.index("parse_parts() {")
+    return code[parse : code.index("\n}\n", parse)]
+
+
+def test_digest_reader_is_a_part_on_request_only():
+    code = script_code()
+    usage = re.search(r'^USAGE="(.*)"$', code, flags=re.MULTILINE).group(1)
+    assert "[digest-reader]" in usage
+    body = parse_parts_body()
+    default = body[body.index("if (( $# == 0 )); then") : body.index("fi", body.index("if (( $# == 0 )); then"))]
+    assert "DEPLOY_DIGEST" not in default
+    assert "digest-reader)" in body and "DEPLOY_DIGEST=1" in body
+    assert "if (( count > 0 || DEPLOY_ENTRY || DEPLOY_DIGEST )); then" in body
+
+
+def test_digest_reader_is_refused_in_prod_before_any_gcloud_call():
+    body = parse_parts_body()
+    part = body[body.index("digest-reader)") : body.index(";;", body.index("digest-reader)"))]
+    assert '[[ $env == "dev" ]] || die' in part
+    assert "until the prod values are agreed" in part
+    assert "gcloud" not in body
+
+
+def test_digest_reader_is_private_with_its_account_and_secret():
+    deploy = command(script_code(), 'gcloud run deploy "linkcast-digest-reader-')
+    assert '--source "$SRC/src/linkcast/pipeline/digest_reader" --function digest_reader' in deploy
+    assert "--image" not in deploy
+    assert "--no-allow-unauthenticated" in deploy and "--allow-unauthenticated" not in deploy.replace("--no-allow", "")
+    assert '--service-account="linkcast-digest-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com"' in deploy
+    assert deploy.count("--set-secrets") == 1
+    assert '--set-secrets="NOTION_TOKEN=linkcast-notion-token-${ENVIRONMENT}:latest"' in deploy
+    assert "--max-instances=1" in deploy and "--concurrency=1" in deploy
+    env_vars = re.search(r'--set-env-vars="\^@\^([^"]*)"', deploy).group(1).split("@")
+    assert [v.split("=", 1)[0] for v in env_vars] == [
+        "WORKFLOW", "ENVIRONMENT", "DIGEST_MAX_ITEMS", "NOTION_VERSION",
+        "DIGEST_PARENT_PAGE_ID", "DIGEST_TITLE_PREFIX",
+    ]
+    assert "workflows/linkcast-episode-${ENVIRONMENT}" in env_vars[0]
+    assert not (PIPELINE / "digest_reader" / "Dockerfile").exists()
+    requirements = (PIPELINE / "digest_reader" / "requirements.txt").read_text(encoding="utf-8")
+    for name in ("functions-framework", "google-cloud-workflows", "google-cloud-firestore", "httpx", "tzdata"):
+        assert name in requirements
+
+
+def test_scheduler_job_runs_daily_at_0830_rome_with_oidc_and_no_retries():
+    code = script_code()
+    job = command(code, 'gcloud scheduler jobs "$action" http "linkcast-digest-reader-')
+    for expected in (
+        '--schedule="30 8 * * *"',
+        '--time-zone="Europe/Rome"',
+        '--uri="$url"',
+        "--http-method=POST",
+        '--oidc-service-account-email="linkcast-digest-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com"',
+        '--oidc-token-audience="$url"',
+        "--max-retry-attempts=0",
+    ):
+        assert expected in job, expected
+    describe = code.index('gcloud scheduler jobs describe "linkcast-digest-reader-')
+    assert code.index("action=create") < describe < code.index("action=update")
+    checks = code[code.index("step_checks() {") : code.index("step_result() {")]
+    assert "gcloud scheduler jobs describe" in checks and "ENABLED" in checks
+
+
+def test_digest_values_come_from_setup_only_when_the_part_is_deployed():
+    code = script_code()
+    read_setup = code[code.index("read_setup() {") : code.index("read_config() {")]
+    assert "DIGEST_PARENT_PAGE_ID|DIGEST_TITLE_PREFIX" in read_setup
+    assert "^[0-9a-f]{32}$" in read_setup
+    assert "*@*" in read_setup
+    tail = read_setup[read_setup.index("if (( DEPLOY_DIGEST )); then") :]
+    assert "DIGEST_PARENT_PAGE_ID is missing" in tail and "DIGEST_TITLE_PREFIX is missing" in tail
+
+
+def test_deploy_script_requires_the_digest_settings_of_the_config():
+    code = script_code()
+    read_config = code[code.index("read_config() {") : code.index("step_account() {")]
+    for name in ("DIGEST_MAX_ITEMS", "NOTION_VERSION"):
+        assert name in read_config.split("BASH_REMATCH")[0]
+        assert name in read_config[read_config.index("for required in") :]
+    assert '[[ $DIGEST_MAX_ITEMS =~ ^[1-9][0-9]*$ ]]' in read_config
+
+
+def test_cleanup_deletes_run_sources_after_the_digest_deploy_too():
+    code = script_code()
+    cleanup = code[code.index("cleanup() {") : code.index("on_exit() {")]
+    assert "if (( DEPLOY_ENTRY || DEPLOY_DIGEST )); then" in cleanup
+    confirm = code[code.index("step_confirm() {") : code.index("step_checkout() {")]
+    assert "the digest reader function and its daily scheduler job" in confirm
+
+
+def test_digest_cap_is_higher_in_dev_than_in_prod():
+    assert config_values("dev")["DIGEST_MAX_ITEMS"] == "20"
+    assert config_values("prod")["DIGEST_MAX_ITEMS"] == "5"
+    assert config_values("dev")["NOTION_VERSION"] == config_values("prod")["NOTION_VERSION"] == "2022-06-28"
