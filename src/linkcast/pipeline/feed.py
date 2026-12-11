@@ -24,12 +24,12 @@ def episode_title(ctx) -> str:
     blob = ctx.bucket.blob(f"{ctx.environment}/extraction/{ctx.link_id}.txt")
     try:
         if not blob.exists():
-            return ctx.url
+            return ctx.url[:MAX_TITLE_CHARS]
         lines = blob.download_as_bytes().decode("utf-8", errors="replace").split("\n", 2)
     except google_exceptions.GoogleAPICallError as exc:
         raise api_error(exc, "extraction output") from None
     title = lines[1].strip() if len(lines) > 1 else ""
-    return title[:MAX_TITLE_CHARS] or ctx.url
+    return (title or ctx.url)[:MAX_TITLE_CHARS]
 
 
 def run(ctx, feed_bucket) -> bytes:

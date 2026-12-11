@@ -102,6 +102,15 @@ def test_long_title_is_cut():
     assert published_title(extraction("x" * 5000)) == "x" * feed.MAX_TITLE_CHARS
 
 
+def test_long_url_fallback_is_cut_too():
+    long_url = "https://x.example/" + "a" * 5000
+    ctx = context(files={})
+    ctx.url = long_url
+    feed_bucket = FeedBucket()
+    feed.run(ctx, feed_bucket)
+    assert feed_bucket.metadata[f"dev/{LINK_ID}.mp3"]["title"] == long_url[: feed.MAX_TITLE_CHARS]
+
+
 def test_feed_service_reads_the_published_title():
     feed_bucket = FeedBucket()
     feed.run(context(), feed_bucket)
