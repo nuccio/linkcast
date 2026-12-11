@@ -12,7 +12,8 @@
   ``test-episode.mp3``, then the Firestore ``links`` with ``environment == <env>``;
 - ``history``: the BigQuery rows of ``linkcast.step_runs`` with ``environment = <env>``;
 - ``digest``: the Firestore documents ``digest_imports/<env>-*``, the records
-  of the digest reader (#151): the reader may then start that day's items again;
+  of the digest reader (#151), one per day: without it the reader treats that
+  day as never read and, if it runs again that same day, sends its links again;
 - ``all``: ``episodes``, ``work``, ``history``, ``digest``, ``limits``, in this order.
 
 It prints what it will delete, then asks the maintainer to type the environment
@@ -41,6 +42,7 @@ only ``PROJECT_ID``.
 """
 
 import json
+import textwrap
 
 import argparse
 import os
@@ -63,6 +65,38 @@ ROME = ZoneInfo("Europe/Rome")
 INGRESS_ANNOTATION = "run.googleapis.com/ingress"
 TEST_EPISODE = "test-episode.mp3"
 SHOWN = 20
+
+# One line per part of reset, shown by ``linkcast-ctl reset --help``.
+PART_HELP = {
+    "limits": "the daily counters: Firestore daily_limits/<env>-*",
+    "work": "the step files of the pipeline: every object under gs://$PIPELINE_BUCKET/<env>/",
+    "episodes": (
+        "the episodes: every .mp3 under gs://$BUCKET_NAME/<env>/ except test-episode.mp3, "
+        "then the Firestore links with environment <env>"
+    ),
+    "history": "the run history: the BigQuery rows of linkcast.step_runs with environment <env>",
+    "digest": (
+        "what the daily digest reader has already imported: one Firestore document "
+        "digest_imports/<env>-YYYY-MM-DD per day; without it, the reader treats that day "
+        "as never read and, on its next run that day, sends its links to the pipeline again"
+    ),
+    "all": "every part above, in this order: " + ", ".join(ALL_ORDER),
+}
+
+RESET_EPILOG = """\
+Safeguards:
+  - Refused while linkcast-entry-<env> accepts external traffic: run
+    `linkcast-ctl stop --env <env>` first, and `start` when the reset is done.
+  - It prints what it would delete, then asks you to type the environment name.
+  - --dry-run prints the list and stops; it works while the entry is open.
+  - Every part is idempotent: after a failure, run the same command again.
+
+Needs PROJECT_ID, REGION, PIPELINE_BUCKET and BUCKET_NAME (`source setup.sh`)
+and Application Default Credentials. The cover and test-episode.mp3 are never
+deleted, and the other environment is never touched. Runbook: infra/ctl.md.
+"""
+
+MAIN_EPILOG = "Run `linkcast-ctl <command> --help` (e.g. `linkcast-ctl reset --help`) for the details. Runbook: infra/ctl.md."
 
 @dataclass
 class Config:
@@ -384,11 +418,26 @@ def is_streaming_buffer_error(error: Exception) -> bool:
 
 
 def parse_args(argv):
-    parser = argparse.ArgumentParser(prog="linkcast-ctl", description="Control one LinkCast environment.")
+    parser = argparse.ArgumentParser(
+        prog="linkcast-ctl", description="Control one LinkCast environment.", epilog=MAIN_EPILOG
+    )
     commands = parser.add_subparsers(dest="command", required=True)
-    reset = commands.add_parser("reset", help="delete the stored data of one environment, by parts")
-    reset.add_argument("part", choices=(*PARTS, "all"))
-    reset.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    width = max(len(part) for part in PART_HELP)
+    parts_text = "\n".join(
+        textwrap.fill(
+            text, width=79, initial_indent=f"  {part:<{width}}  ", subsequent_indent=" " * (width + 4)
+        )
+        for part, text in PART_HELP.items()
+    )
+    reset = commands.add_parser(
+        "reset",
+        help="delete the stored data of one environment, by parts",
+        description="Delete the stored data of one environment (dev or prod), by parts.\n\nParts:\n" + parts_text,
+        epilog=RESET_EPILOG,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    reset.add_argument("part", choices=(*PARTS, "all"), metavar="part", help="one of: " + ", ".join((*PARTS, "all")))
+    reset.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment to reset")
     reset.add_argument("--dry-run", action="store_true", help="print what would be deleted and stop")
     for name, help_text in (
         ("start", "open the two public services (ingress all)"),
@@ -396,11 +445,27 @@ def parse_args(argv):
         ("status", "show whether the two public services are open, their URL and revisions"),
     ):
         command = commands.add_parser(name, help=help_text)
-        command.add_argument("--env", required=True, choices=ENVIRONMENTS)
-    digest = commands.add_parser("digest", help="the records of the digest reader")
+        command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
+    digest = commands.add_parser(
+        "digest",
+        help="what the daily digest reader did (digest show)",
+        description=(
+            "The digest reader is the scheduled job that reads the day's digest page from Notion "
+            "and sends its links to the pipeline. It records each day in Firestore "
+            "digest_imports/<env>-YYYY-MM-DD."
+        ),
+    )
     digest_commands = digest.add_subparsers(dest="digest_command", required=True)
-    show = digest_commands.add_parser("show", help="show the record of one day (no URLs)")
-    show.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    show = digest_commands.add_parser(
+        "show",
+        help="show the record of one day: the Notion page, how many links were sent, per link its execution or error",
+        description=(
+            "Show the record of one day of the digest reader: the Notion page it read, how many "
+            "links it sent to the pipeline out of the daily cap, and per link the workflow "
+            "execution it started or its error. It never prints a URL."
+        ),
+    )
+    show.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
     show.add_argument("--date", type=date.fromisoformat, help="the day, YYYY-MM-DD (default: today in Rome)")
     return parser.parse_args(argv)
 

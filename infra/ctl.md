@@ -2,6 +2,8 @@
 
 `linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl digest show` shows what the digest reader did on one day. **The maintainer runs it by hand**, from the checkout on the Mac. Sessions never run it against the real project.
 
+**Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards; `./linkcast-ctl.sh digest show --help` explains the record of the digest reader. The help needs no variables and touches nothing.
+
 **Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `setup.sh` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME`. `reset` uses your Application Default Credentials; `start`, `stop` and `status` need only `PROJECT_ID` and `REGION`, and call `gcloud` with your own login; `digest show` needs only `PROJECT_ID` and your Application Default Credentials.
 
 ## Opening and closing the public services
