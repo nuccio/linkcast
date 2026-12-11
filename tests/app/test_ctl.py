@@ -101,8 +101,13 @@ class FakeDocument:
         self.db, self.collection, self.id = db, collection, doc_id
 
     def get(self):
-        data = self.db.docs[self.collection].get(self.id)
+        data = self.db.docs.get(self.collection, {}).get(self.id)
         return FakeDocumentSnapshot(data)
+
+    def set(self, data, merge=False):
+        assert merge is True
+        self.db.docs.setdefault(self.collection, {}).setdefault(self.id, {}).update(data)
+        self.db.log.append(("firestore-set", self.collection, self.id))
 
 
 class FakeDocumentSnapshot:
@@ -602,6 +607,12 @@ def test_other_failure_names_the_part(world, capsys):
         ["status", "--env", "dev", "--dry-run"],
         ["digest", "--env", "dev"],
         ["digest", "show"],
+        ["settings", "--env", "dev"],
+        ["settings", "show"],
+        ["settings", "set", "abstract_model", "--env", "dev"],
+        ["settings", "set", "abstract_model", "x"],
+        ["settings", "set", "abstract_model", "x", "--env", "test"],
+        ["settings", "show", "--env", "dev", "--dry-run"],
         ["digest", "show", "--env", "dev", "--date", "10-12-2026"],
         [],
     ],
@@ -726,15 +737,15 @@ def test_wrapper_is_executable_and_runs_the_module():
     assert "digest show --env dev|prod [--date YYYY-MM-DD]" in body
 
 
-def test_ctl_group_holds_the_two_clients_and_not_the_defaults():
+def test_ctl_group_holds_bigquery_and_firestore_is_a_default_dependency():
+    # Firestore moved to the defaults for the settings read of the abstract step (#159).
     pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     group = pyproject[pyproject.index("ctl = [") :]
     group = group[: group.index("]")]
-    assert "google-cloud-firestore" in group
     assert "google-cloud-bigquery" in group
     defaults = pyproject[pyproject.index("dependencies = [") :]
     defaults = defaults[: defaults.index("]")]
-    assert "firestore" not in defaults and "bigquery" not in defaults
+    assert "google-cloud-firestore" in defaults and "bigquery" not in defaults
 
 
 def test_runbook_covers_the_steps_and_has_no_identifiers():
@@ -1004,3 +1015,79 @@ def test_digest_show_needs_only_project_id(world, capsys):
     assert show(world, environ={}) == 2
     assert "PROJECT_ID" in capsys.readouterr().err
     assert world.built == 0
+
+
+# --- the run-time settings (#159) ---------------------------------------------------
+
+
+def settings_main(world, *argv, environ=DIGEST_ENVIRON):
+    return world.main("settings", *argv, environ=environ)
+
+
+def test_settings_show_prints_the_default_when_nothing_is_set(world, capsys):
+    assert settings_main(world, "show", "--env", "dev") == 0
+    out = capsys.readouterr().out
+    assert "settings/dev" in out
+    assert "abstract_model: gemini-3.5-flash-lite (default)" in out
+    assert world.gcloud_calls == [] and world.prompts == []
+
+
+def test_settings_show_prints_the_value_in_firestore(world, capsys):
+    world.firestore.docs["settings"] = {"dev": {"abstract_model": "gemini-3.5-flash"}}
+    assert settings_main(world, "show", "--env", "dev") == 0
+    assert "abstract_model: gemini-3.5-flash (set)" in capsys.readouterr().out
+
+
+def test_settings_show_reads_the_document_of_its_environment(world, capsys):
+    world.firestore.docs["settings"] = {"prod": {"abstract_model": "gemini-3.5-flash"}}
+    assert settings_main(world, "show", "--env", "dev") == 0
+    assert "(default)" in capsys.readouterr().out
+
+
+def test_settings_set_writes_one_field_and_keeps_the_others(world, capsys):
+    world.firestore.docs["settings"] = {"dev": {"other": "kept"}}
+    assert settings_main(world, "set", "abstract_model", "gemini-3.5-flash", "--env", "dev") == 0
+    document = world.firestore.docs["settings"]["dev"]
+    assert document["abstract_model"] == "gemini-3.5-flash" and document["other"] == "kept"
+    assert isinstance(document["updated"], datetime)
+    assert "abstract_model set to gemini-3.5-flash" in capsys.readouterr().out
+    assert world.prompts == []
+
+
+def test_settings_set_dry_run_writes_nothing(world, capsys):
+    assert settings_main(world, "set", "abstract_model", "gemini-3.5-flash", "--env", "dev", "--dry-run") == 0
+    assert "Dry run" in capsys.readouterr().out
+    assert "settings" not in world.firestore.docs and world.built == 0
+
+
+def test_settings_set_refuses_an_unknown_key(world, capsys):
+    assert settings_main(world, "set", "daily_limit", "5", "--env", "dev") == 2
+    err = capsys.readouterr().err
+    assert "unknown setting" in err and "abstract_model" in err
+    assert "settings" not in world.firestore.docs and world.built == 0
+
+
+@pytest.mark.parametrize("value", ["", "Gemini 3", "gemini/3", ".x", "x" * 65, "a\nb"])
+def test_settings_set_refuses_a_value_that_is_not_a_model_id(world, capsys, value):
+    assert settings_main(world, "set", "abstract_model", value, "--env", "dev") == 2
+    assert "settings" not in world.firestore.docs
+
+
+@pytest.mark.parametrize("argv", [("show", "--env", "dev"), ("set", "abstract_model", "m", "--env", "dev")])
+def test_settings_need_only_project_id(world, capsys, argv):
+    assert settings_main(world, *argv, environ={}) == 2
+    assert "PROJECT_ID" in capsys.readouterr().err and world.built == 0
+
+
+def test_reset_all_does_not_touch_the_settings(world):
+    world.firestore.docs["settings"] = {"dev": {"abstract_model": "gemini-3.5-flash"}}
+    world.ingress = "internal"
+    world.answers = ["dev"]
+    assert world.main("reset", "all", "--env", "dev") == 0
+    assert world.firestore.docs["settings"] == {"dev": {"abstract_model": "gemini-3.5-flash"}}
+
+
+def test_config_default_reads_the_line_of_the_environment_file(tmp_path):
+    (tmp_path / "dev.env").write_text("ENVIRONMENT=dev\nABSTRACT_MODEL=some-model.1\n", encoding="utf-8")
+    assert ctl.config_default("dev", "abstract_model", tmp_path) == "some-model.1"
+    assert ctl.config_default("prod", "abstract_model", tmp_path) == ""

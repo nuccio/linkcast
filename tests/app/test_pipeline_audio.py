@@ -61,6 +61,34 @@ def test_episode_starts_with_the_brief():
     assert spoken(client) == ["my brief"]
 
 
+def test_episode_starts_with_the_generated_abstract_when_there_is_one():
+    ctx = context(
+        {"dev/audio/x.mp3": b"AUDIO", f"dev/abstract/{LINK_ID}.txt": "Un riassunto."},
+        "dev/audio/x.mp3",
+        brief="",
+    )
+    client = FakeTTS()
+    assert mp3.run(ctx, client, VOICE) == b"MP3[Un riassunto.]AUDIO"
+    assert spoken(client) == ["Un riassunto."]
+
+
+@pytest.mark.parametrize("brief", ["", "  "])
+def test_episode_with_an_empty_abstract_and_no_brief_starts_with_the_article(brief):
+    ctx = context(
+        {"dev/audio/x.mp3": b"AUDIO", f"dev/abstract/{LINK_ID}.txt": ""}, "dev/audio/x.mp3", brief=brief
+    )
+    client = FakeTTS()
+    assert mp3.run(ctx, client, VOICE) == b"AUDIO"
+    assert client.calls == []
+
+
+def test_episode_with_no_abstract_file_and_no_brief_starts_with_the_article():
+    ctx = context({"dev/audio/x.mp3": b"AUDIO"}, "dev/audio/x.mp3", brief="")
+    client = FakeTTS()
+    assert mp3.run(ctx, client, VOICE) == b"AUDIO"
+    assert client.calls == []
+
+
 def test_speech_unavailable_is_transient():
     client = FakeTTS(google_exceptions.ServiceUnavailable("x"))
     with pytest.raises(audio.StepError) as error:

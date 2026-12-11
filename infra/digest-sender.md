@@ -6,7 +6,7 @@ The daily digest is produced by the scheduled Claude task "Digest agenti AI (fer
 
 The commands are for `dev`, where all the steps are still mocks and the daily limit is 50. For `prod` (limit 20) run the same with `prod` in the names and `LINKCAST_ENV=prod` for the script. Nothing real is written in this repository: the secret and the address of the entry live only in `~/.config/linkcast/`.
 
-The script takes `url` and `brief`, reads the secret from `~/.config/linkcast/api-secret-<env>` (or `LINKCAST_SECRET_FILE`) and the address from `~/.config/linkcast/entry-url-<env>` (or `LINKCAST_ENTRY_URL`), and refuses to run when the secret file is missing, empty, inside a git working tree or has a mode other than `600`. It prints the status and the execution id on `202`; `400`, `401`, `429` and `503`, and any other status, give a one-line message and a non-zero exit code. It never retries: a `429` or a `503` is reported in the digest, never queued.
+The script takes `url` and, optionally, `brief` (without one, the entry starts the episode with an empty brief and the abstract step writes an Italian abstract with Gemini, #159), reads the secret from `~/.config/linkcast/api-secret-<env>` (or `LINKCAST_SECRET_FILE`) and the address from `~/.config/linkcast/entry-url-<env>` (or `LINKCAST_ENTRY_URL`), and refuses to run when the secret file is missing, empty, inside a git working tree or has a mode other than `600`. It prints the status and the execution id on `202`; `400`, `401`, `429` and `503`, and any other status, give a one-line message and a non-zero exit code. It never retries: a `429` or a `503` is reported in the digest, never queued.
 
 ## Digest 1: Preconditions
 
@@ -49,6 +49,8 @@ From the repository root, with a test URL and brief (it counts against the daily
 ```bash
 scripts/send-link.sh "https://example.com/digest-test" "Test of the digest sender."
 ```
+
+The brief is optional: `scripts/send-link.sh "https://example.com/digest-test"` sends the link alone.
 
 Expected: `202 execution=<id>`. A `401` means the secret file and the entry do not hold the same version (repeat the Secret file step, then redeploy the entry); a `429` means the daily limit is reached.
 

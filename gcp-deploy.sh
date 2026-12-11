@@ -337,16 +337,6 @@ step_checks() {
     CHECK_FAILED=1
   fi
 
-  local trace
-  trace=$(gcloud services list --enabled --project "$PROJECT_ID" \
-    --filter=cloudtrace.googleapis.com --format='value(config.name)' 2>/dev/null) \
-    || die "could not list the enabled APIs"
-  if [[ -z $trace ]]; then
-    say "check ok: Cloud Trace is off"
-  else
-    say "check FAILED: Cloud Trace is on"
-    CHECK_FAILED=1
-  fi
   progress_done
   (( CHECK_FAILED == 0 )) || die "a check failed"
 }

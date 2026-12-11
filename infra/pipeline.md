@@ -135,9 +135,9 @@ On the Mac, in your own terminal, logged in with `gcloud`, from the checkout wit
 ./pipeline-deploy.sh dev
 ```
 
-To deploy only some parts, name them after the environment: `workflow`, `entry`, `digest-reader` or `step:<name>` (one of `extraction`, `translation`, `audio`, `mp3`, `feed`), for example `./pipeline-deploy.sh dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when a step image is built or the entry function is deployed (its deploy from source uses it). The rest of this section describes a run with no part, which deploys everything but the digest reader: that part is deployed only when named, only to `dev` for now, after the steps of [digest-reader.md](digest-reader.md).
+To deploy only some parts, name them after the environment: `workflow`, `entry`, `digest-reader` or `step:<name>` (one of `extraction`, `translation`, `audio`, `abstract`, `mp3`, `feed`), for example `./pipeline-deploy.sh dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when a step image is built or the entry function is deployed (its deploy from source uses it). The rest of this section describes a run with no part, which deploys everything but the digest reader: that part is deployed only when named, only to `dev` for now, after the steps of [digest-reader.md](digest-reader.md).
 
-The script takes the latest `main`, asks you to type `deploy`, builds the five step images with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then disables Cloud Build again and deletes the buckets that Google creates along the way: the Cloud Build source buckets and the regional logs bucket (named with the project number) after a run that built an image, and the bucket `run-sources-<project id>-<region>` of the function's uploaded source after a run that deployed the function. The deploy of the function from source also creates an Artifact Registry repository `cloud-run-source-deploy`, which the script leaves in place (the teardown removes it). If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
+The script takes the latest `main`, asks you to type `deploy`, builds the six step images with Cloud Build, deploys the six step services (`linkcast-step-<step>-dev`) with the limits of `config/dev.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then disables Cloud Build again and deletes the buckets that Google creates along the way: the Cloud Build source buckets and the regional logs bucket (named with the project number) after a run that built an image, and the bucket `run-sources-<project id>-<region>` of the function's uploaded source after a run that deployed the function. The deploy of the function from source also creates an Artifact Registry repository `cloud-run-source-deploy`, which the script leaves in place (the teardown removes it). If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
 
 ## Pipeline 6: Let the workflow call the steps
 
@@ -165,7 +165,7 @@ Expected: the updated policy with `allUsers` as `roles/run.invoker`. Without the
 
 ## Pipeline 7: Checks from the shell
 
-These checks apply to a deployment whose steps are all in `MOCK_STEPS` (`prod`, or `dev` with `MOCK_STEPS` set to all five steps): the short example page, the mock lines in the `feed/` file and `mock_fail` only work with mock code. The real run of `dev` is checked in "Pipeline 8".
+These checks apply to a deployment whose steps are all in `MOCK_STEPS` (`prod`, or `dev` with `MOCK_STEPS` set to all six steps): the short example page, the mock lines in the `feed/` file and `mock_fail` only work with mock code. The real run of `dev` is checked in "Pipeline 8".
 
 Read the address of the entry and send a link:
 
@@ -187,7 +187,7 @@ gcloud storage ls "gs://$PIPELINE_BUCKET/dev/**"
 Checks of the skeleton:
 
 - [ ] There are seven files with the link id, one in each of `request/`, `extraction/`, `translation/`, `audio/`, `mp3/`, `feed/` and `outcome/`. The `feed/` file has six lines, the request line and one per step, in order, and the `outcome/` file says `processed`.
-- [ ] The tracking rows are `register` `done`, then `started` and `done` for each of the five steps, then `finish` `processed`.
+- [ ] The tracking rows are `register` `done`, then `started` and `done` for each of the steps called (six, `abstract` only for a link with no brief), then `finish` `processed`.
 - [ ] In the console, the Firestore document of the link has `status` `processed` and `stage` `feed`.
 - [ ] A link with `mock_reject` in its URL has only the `request/` and `outcome/` files, and no step rows. Its rows are `register` `rejected` and `finish` `rejected`, and its `status` is `rejected`.
 - [ ] A link with `?mock_fail=translation:permanent` in its URL has files up to `extraction/`, plus `outcome/`, which says it failed at `translation`. It has a `failed` row for `translation`, and its `status` is `failed`.
@@ -286,6 +286,51 @@ Expected: `202` and the execution id. Within a few minutes:
 - [ ] The episode plays past the brief clip to the end, and seeking works in the podcast app. If it does not, note it on issue #134: the joined MP3 pieces may carry headers that confuse players.
 
 - [ ] Pages the extraction refuses end the run as `failed extraction: <reason>`, a permanent error (`422`) with no retry: `too short: <n> words` under 150 words (a short login page too), `too long: <n> characters` over 60,000, `paywalled` for a paywall page, `robots.txt disallows` when the site's `robots.txt` forbids the fetch (a `robots.txt` that times out or answers `5xx` does not stop the fetch: the step logs a warning with the host and goes on), `no article text` for a page that is not HTML or has no text to extract, `page too large` for a download over the size limit and `download failed: <status>` for a client error. A `5xx` or timeout of the download is transient (`503`) and is retried; after the retries are used up, the run can also end as `failed extraction: download unavailable: <status>`.
+
+## Pipeline 9: The abstract step (#159)
+
+A link sent without a brief gets an abstract written by Gemini on Vertex AI, from the first 500 characters of the article, by the new step `abstract` (`linkcast-step-abstract-dev`), which runs between `audio` and `mp3` only when the brief is empty. The episode is then titled `<source> - <article title>` and its notes hold the original title as a link to the article, a blank line and the abstract; the abstract (or the brief) is read at the start of the audio. In `prod` the step is a mock like the others. The step needs one more API and two more grants for `linkcast-step-<env>`; they change the real project, so you run them. From the shell, once, before the deploy:
+
+```bash
+gcloud services enable aiplatform.googleapis.com
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:linkcast-step-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/aiplatform.user" --condition=None
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:linkcast-step-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/datastore.viewer" --condition=None
+```
+
+The three commands are all there is to do here. The first enables `aiplatform.googleapis.com`; the other two give roles to `linkcast-step-dev`, the service account of the pipeline steps of `dev`, the same one that got the bucket and Cloud Translation grants in "Pipeline 8": `roles/aiplatform.user`, so the `abstract` step can call Gemini, and `roles/datastore.viewer`, read-only, so it can read the document `settings/dev` with the Gemini model, never write. Expected: the first command reports the API enabled; each of the other two prints the project policy, which lists the new binding for `serviceAccount:linkcast-step-dev@...`, so after the third both bindings are there.
+
+Later, not now: run the two grants for `linkcast-step-prod` only when the step stops being a mock in `prod`. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
+
+Cost: under 0.001 USD of Gemini per link sent without a brief (about 150 tokens in and out at the price of `gemini-3.5-flash-lite`, on the official price page), plus at most 500 characters of Text-to-Speech, about 0.015 USD. A link with a brief costs nothing more.
+
+Deploy, in your own terminal on the Mac, the new step, the workflow (it calls six steps), the entry (the brief is optional) and the other steps, whose images changed too, then the feed service, which builds the new title and notes, as in "Pipeline 5" and "Updating the service" of [setup.md](setup.md#updating-the-service):
+
+```bash
+./pipeline-deploy.sh dev
+./gcp-deploy.sh dev
+```
+
+Then send two links of at least 150 words, one with a brief and one without:
+
+```bash
+scripts/send-link.sh "https://example.com/an-article" "A short brief"
+scripts/send-link.sh "https://example.com/another-article"
+```
+
+- [ ] Both links end as `processed`. The pipeline bucket has `abstract/<link id>.txt` for the link without a brief only, and `extraction/<link id>.site.txt` for both:
+
+  ```bash
+  gcloud storage ls "gs://$PIPELINE_BUCKET/dev/**"
+  ```
+
+- [ ] In the podcast app (Castamatic) both episodes are titled `<site name> - <article title>` (the host of the address when the page names no site), and the notes show the original title as a clickable link to the article, a blank line and the abstract: the brief for the first link, an Italian summary for the second. If the link is not clickable in the app, note it on issue #159: the feed service can add `content:encoded` with the same HTML.
+- [ ] The audio of both starts with the abstract, then the article. A link with a brief does not call Gemini.
+- [ ] The Gemini model is a setting: `./linkcast-ctl.sh settings show --env dev` prints it (`default` from `config/dev.env` until you set one), and `./linkcast-ctl.sh settings set abstract_model <model id> --env dev` changes it with no deploy ([ctl.md](ctl.md)).
+- [ ] If an episode has no abstract and the log of `linkcast-step-abstract-dev` has `abstract <link id> empty: HTTP 403` (or `404`, `401`), the role or the model id is wrong: check the two grants above and the model of `settings show`. An empty abstract never fails the episode.
 
 ## Sending links from the digest
 

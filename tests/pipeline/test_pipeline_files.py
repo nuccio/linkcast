@@ -13,7 +13,7 @@ PIPELINE = REPO_ROOT / "src" / "linkcast" / "pipeline"
 WORKFLOW = PIPELINE / "workflow.yaml"
 SCRIPT = REPO_ROOT / "pipeline-deploy.sh"
 RUNBOOK = REPO_ROOT / "infra" / "pipeline.md"
-STEPS = ["extraction", "translation", "audio", "mp3", "feed"]
+STEPS = ["extraction", "translation", "audio", "abstract", "mp3", "feed"]
 
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 import test_infra_runbook as runbook  # noqa: E402
@@ -31,7 +31,7 @@ def command(text: str, start: str) -> str:
     return re.sub(r"\\\n\s*", " ", match.group(0))
 
 
-def test_workflow_lists_the_five_steps_in_order():
+def test_workflow_lists_the_six_steps_in_order():
     text = WORKFLOW.read_text(encoding="utf-8")
     lists = re.findall(r"step_list: \[([^\]]*)\]", text)
     assert len(lists) == 1
@@ -53,7 +53,14 @@ def test_workflow_is_the_only_writer_of_the_run():
         assert needle in text, needle
     for step in STEPS:
         source = (PIPELINE / f"{step}.py").read_text(encoding="utf-8")
-        assert "firestore" not in source and "bigquery" not in source
+        assert "bigquery" not in source
+        if step == "abstract":
+            # The only step that reads Firestore, and only the settings document.
+            assert "settings" in source
+            for write in (".set(", ".update(", ".delete(", ".create(", ".add(", "batch(", "transaction("):
+                assert write not in source, write
+        else:
+            assert "firestore" not in source
 
 
 def test_deploy_script_parses_and_is_executable():
@@ -119,7 +126,7 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
     names = [
         "ENVIRONMENT", "MOCK_STEPS", "STEP_MAX_RETRIES", "STEP_TIMEOUT_SECONDS",
         "STEP_RETRY_WAIT_SECONDS", "STEP_MAX_INSTANCES", "STEP_CONCURRENCY",
-        "DAILY_EPISODE_LIMIT", "TTS_VOICE", "FEED_TITLE", "DIGEST_MAX_ITEMS", "NOTION_VERSION",
+        "DAILY_EPISODE_LIMIT", "TTS_VOICE", "ABSTRACT_MODEL", "FEED_TITLE", "DIGEST_MAX_ITEMS", "NOTION_VERSION",
     ]
     limits = {"dev": "50", "prod": "20"}  # decided by the maintainer on #14
     for env in ("dev", "prod"):
@@ -128,6 +135,7 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
         assert list(values) == names
         assert values["FEED_TITLE"] == {"dev": "LinkCast (dev)", "prod": "LinkCast"}[env]
         assert values["ENVIRONMENT"] == env
+        assert values["ABSTRACT_MODEL"] == "gemini-3.5-flash-lite"
         assert values["STEP_MAX_INSTANCES"] == "1"
         assert values["STEP_CONCURRENCY"] == {"dev": "8", "prod": "1"}[env]
         assert values["STEP_RETRY_WAIT_SECONDS"] == "5"
@@ -375,14 +383,17 @@ def test_dev_config_runs_real_steps():
 def test_config_values_fit_the_deploy_regex():
     for env in ("dev", "prod"):
         for name, value in config_values(env).items():
-            pattern = r"[A-Za-z0-9 ()_-]+" if name == "FEED_TITLE" else r"[A-Za-z0-9,_-]*"
+            pattern = {
+                "FEED_TITLE": r"[A-Za-z0-9 ()_-]+",
+                "ABSTRACT_MODEL": r"[a-z0-9][a-z0-9.-]{0,63}",
+            }.get(name, r"[A-Za-z0-9,_-]*")
             assert re.fullmatch(pattern, value), (env, name)
 
 
 def test_deploy_passes_the_real_step_variables():
     text = SCRIPT.read_text(encoding="utf-8")
     for needle in ("FEED_BUCKET=${FEED_BUCKET}",
-                   "TTS_VOICE=${TTS_VOICE}", "GOOGLE_CLOUD_PROJECT=${PROJECT_ID}", "--timeout=600"):
+                   "TTS_VOICE=${TTS_VOICE}", "ABSTRACT_MODEL=${ABSTRACT_MODEL}", "GOOGLE_CLOUD_PROJECT=${PROJECT_ID}", "--timeout=600"):
         assert needle in text, needle
     read_setup = text.split("read_setup() {")[1].split("read_config() {")[0]
     assert "BUCKET_NAME" in read_setup
@@ -676,3 +687,28 @@ def test_digest_cap_is_higher_in_dev_than_in_prod():
     assert config_values("dev")["DIGEST_MAX_ITEMS"] == "20"
     assert config_values("prod")["DIGEST_MAX_ITEMS"] == "5"
     assert config_values("dev")["NOTION_VERSION"] == config_values("prod")["NOTION_VERSION"] == "2022-06-28"
+
+
+def test_prod_mocks_the_abstract_step_with_the_others():
+    assert config_values("prod")["MOCK_STEPS"] == "extraction,translation,audio,abstract,mp3,feed"
+
+
+def test_workflow_calls_abstract_only_without_a_brief_and_does_not_pass_its_output_on():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    # The brief counts as empty once all whitespace is removed.
+    assert 'brief_empty: \'${text.replace_all_regex(args.brief, "\\\\s+", "") == ""}\'' in text
+    skip = text[text.index("- skip_abstract:") : text.index("- call_step:")]
+    assert 'step_name == "abstract" and not(brief_empty)' in skip and "next: continue" in skip
+    check = text[text.index("- check_step:") : text.index("- step_failed:")]
+    # Its output is not the input of the next step: the input of mp3 stays the MP3 of audio.
+    assert check.index('outcome.ok and step_name == "abstract"') < check.index("- pass_output:")
+    first = check.split("- condition:")[1]
+    assert first.strip().endswith("next: continue") and "pass_output" not in first
+
+
+def test_deploy_script_reads_the_model_with_dots_and_hands_it_to_the_workflow():
+    code = script_code()
+    assert "^ABSTRACT_MODEL=([a-z0-9][a-z0-9.-]{0,63})$" in code
+    assert "STEP_URL_ABSTRACT=${STEP_URL_ABSTRACT}" in code
+    assert "abstract) STEP_URL_ABSTRACT=$url ;;" in code
+    assert "step:abstract" in code

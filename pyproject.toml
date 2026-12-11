@@ -11,6 +11,10 @@ dependencies = [
     "trafilatura>=2.4.0",
     "google-cloud-translate>=3.28.0",
     "google-cloud-texttospeech>=2.38.0",
+    # The abstract step: Gemini on Vertex AI.
+    "google-genai>=3.9.0,<4",
+    # The abstract step reads the run-time settings (settings/<env>).
+    "google-cloud-firestore",
 ]
 
 [dependency-groups]
@@ -22,7 +26,6 @@ dev = [
 ]
 # The maintainer's control tool (linkcast-ctl.sh); not in the service image.
 ctl = [
-    "google-cloud-firestore",
     "google-cloud-bigquery",
 ]
 

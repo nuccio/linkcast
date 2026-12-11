@@ -64,6 +64,14 @@ def test_well_formed_request_starts_one_execution(started, counters):
     assert counters == {"dev-2026-11-29": 1}
 
 
+@pytest.mark.parametrize("extra", [{}, {"brief": ""}, {"brief": "   "}])
+def test_the_brief_is_optional(started, counters, extra):
+    body = {"url": "https://example.com/a", **extra}
+    assert post(body)[1] == 202
+    assert started == [(WORKFLOW, {"url": "https://example.com/a", "brief": extra.get("brief", "")})]
+    assert counters == {"dev-2026-11-29": 1}
+
+
 def test_duplicate_looking_links_are_accepted_too(started, counters):
     assert post(GOOD)[1] == 202 and post(GOOD)[1] == 202
 
@@ -76,9 +84,9 @@ def test_duplicate_looking_links_are_accepted_too(started, counters):
         [],
         {},
         {"brief": "x"},
-        {"url": "https://example.com"},
-        {"url": "https://example.com", "brief": "   "},
         {"url": "https://example.com", "brief": 3},
+        {"url": "https://example.com", "brief": None},
+        {"url": "https://example.com", "brief": ["x"]},
         {"url": 3, "brief": "x"},
         {"url": "ftp://example.com/a", "brief": "x"},
         {"url": "javascript:alert(1)", "brief": "x"},

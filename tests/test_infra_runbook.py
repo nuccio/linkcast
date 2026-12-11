@@ -114,6 +114,13 @@ def test_logging_exclusion_comes_before_the_first_deploy():
     assert body.index("## Step 3:") < body.index("gcloud run deploy")
 
 
+def test_runbook_never_asks_to_disable_cloud_trace():
+    body = text(RUNBOOK)
+    assert "gcloud services disable cloudtrace" not in body
+    assert "Cloud Trace off" not in body
+    assert "must stay off" not in body
+
+
 def test_design_choices_are_stated():
     body = text(RUNBOOK)
     for needle in (
@@ -121,8 +128,6 @@ def test_design_choices_are_stated():
         "$5",
         "50% actual, 90% actual, 100% actual and 100% forecasted",
         "roles/datastore.user",
-        "cloudtrace.googleapis.com",
-        "### Keep Cloud Trace off",
         "--max-instances=1",
         "## Teardown",
     ):

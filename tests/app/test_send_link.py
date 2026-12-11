@@ -239,7 +239,15 @@ def test_unknown_environment_is_refused_without_a_call(
     assert entry.requests == []
 
 
-@pytest.mark.parametrize("args", [(), ("https://example.com/a",), ("a", "b", "c")])
+def test_the_brief_is_optional(tmp_path, entry, secret_file):
+    result = run(tmp_path, entry, secret_file, "https://example.com/a")
+
+    assert result.returncode == 0, result.stderr
+    (request,) = entry.requests
+    assert json.loads(request["body"]) == {"url": "https://example.com/a", "brief": ""}
+
+
+@pytest.mark.parametrize("args", [(), ("a", "b", "c")])
 def test_wrong_number_of_arguments_is_refused(tmp_path, entry, secret_file, args):
     result = run(tmp_path, entry, secret_file, *args)
 
