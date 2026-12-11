@@ -645,6 +645,88 @@ def test_empty_variable_counts_as_missing(world, capsys):
     assert "BUCKET_NAME" in capsys.readouterr().err
 
 
+# --- help ----------------------------------------------------------------------
+
+
+def help_of(*argv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        ctl.parse_args([*argv, "--help"])
+    assert exc.value.code == 0
+    return capsys.readouterr().out
+
+
+def test_reset_help_explains_every_part_and_all(capsys):
+    out = help_of("reset", capsys=capsys)
+    for part in (*ctl.PARTS, "all"):
+        assert re.search(rf"^\s+{part}\s+\S", out, re.MULTILINE), part
+    # The order of all, as it runs.
+    assert "episodes, work, history, digest, limits" in " ".join(out.split())
+
+
+def test_reset_help_names_what_each_part_deletes(capsys):
+    out = help_of("reset", capsys=capsys)
+    for words in (
+        "daily_limits",
+        "PIPELINE_BUCKET",
+        "BUCKET_NAME",
+        "test-episode.mp3",
+        "links",
+        "step_runs",
+        "digest_imports",
+    ):
+        assert words in out, words
+
+
+def test_reset_help_explains_the_safeguards(capsys):
+    out = help_of("reset", capsys=capsys)
+    assert "linkcast-ctl stop --env" in out
+    assert "--dry-run" in out
+    assert "type the environment name" in out
+    assert "infra/ctl.md" in out
+
+
+def test_digest_part_help_says_what_deleting_it_does(capsys):
+    out = " ".join(help_of("reset", capsys=capsys).split())
+    assert "digest_imports/<env>-YYYY-MM-DD" in out
+    assert "sends its links to the pipeline again" in out
+
+
+def test_digest_help_explains_the_reader_and_show(capsys):
+    out = " ".join(help_of("digest", capsys=capsys).split())
+    assert "Notion" in out and "digest_imports" in out
+    out = " ".join(help_of("digest", "show", capsys=capsys).split())
+    assert "never prints a URL" in out
+    assert "--date" in out
+
+
+def test_reset_help_lines_fit_the_terminal(capsys):
+    out = help_of("reset", capsys=capsys)
+    assert max(len(line) for line in out.splitlines()) <= 80
+
+
+def test_reset_help_says_the_settings_are_kept(capsys):
+    assert "settings/<env>" in help_of("reset", capsys=capsys)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [("reset",), ("start",), ("stop",), ("status",), ("digest", "show"), ("settings", "show"), ("settings", "set")],
+)
+def test_env_has_a_help_line_everywhere(command, capsys):
+    assert re.search(r"--env \{dev,prod\}\s+the environment", help_of(*command, capsys=capsys))
+
+
+def test_every_part_has_a_help_line():
+    assert set(ctl.PART_HELP) == {*ctl.PARTS, "all"}
+
+
+def test_main_help_lists_every_command(capsys):
+    out = help_of(capsys=capsys)
+    for command in ("reset", "start", "stop", "status", "digest"):
+        assert command in out
+    assert "linkcast-ctl reset --help" in out
+
+
 # --- module, wrapper and runbook -------------------------------------------------
 
 
