@@ -162,3 +162,9 @@ def test_notion_step_says_how_to_write_the_two_values_in_setup():
     # The checks count lines and never print a value.
     assert "grep -c" in checks and "cat setup.sh" not in checks
     assert step.index("DIGEST_PARENT_PAGE_ID") < step.index("Internal Integration Secret")
+
+
+def test_scheduler_step_mentions_cloud_trace():
+    body = text()
+    start = body.index("cloudscheduler.googleapis.com")
+    assert "Cloud Trace" in body[start : start + 600]

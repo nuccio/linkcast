@@ -20,7 +20,7 @@ The maintainer creates these resources by hand, following [`infra/setup.md`](../
 | Resource | Purpose |
 |---|---|
 | Budget, $5 per month | Alerts at 50%, 90%, 100% of actual and 100% of forecast spending; it only warns |
-| APIs: Cloud Run, Firestore, Secret Manager, Artifact Registry | Needed by the resources below. Cloud Trace stays off: trace spans carry the request URL. The runbook checks before the deploy and in the final checks that the API is disabled, and disables it if it is enabled |
+| APIs: Cloud Run, Firestore, Secret Manager, Artifact Registry | Needed by the resources below. Cloud Trace is enabled because Cloud Scheduler depends on it; see [SECURITY.md](../SECURITY.md) for the accepted risk |
 | Logging exclusion `linkcast-request-log` for the request log of `linkcast-feed-dev` and `linkcast-feed-prod` | Keeps the feed token out of the logs |
 | Service account `linkcast-feed-<env>` | The only identity of the feed service of an environment |
 | Private Cloud Storage bucket (shared) | Holds the episodes, the test MP3 and the cover under `dev/` or `prod/` |

@@ -80,17 +80,6 @@ gcloud services enable run.googleapis.com firestore.googleapis.com \
 
 Expected: `Operation "operations/..." finished successfully.` Cloud Storage and Logging are already enabled. Do not enable Cloud Translation or Text-to-Speech: they are not part of #1.
 
-### Keep Cloud Trace off
-
-Cloud Run trace spans carry the request URL, and so the feed token. Before the deploy, check that Cloud Trace is not enabled and disable it if it is:
-
-```bash
-gcloud services list --enabled --filter=cloudtrace.googleapis.com
-gcloud services disable cloudtrace.googleapis.com
-```
-
-Run the second command only if the first one lists the API. Expected after that: the first command prints nothing.
-
 ## Step 3: Logging exclusion for the request log
 
 Cloud Run's automatic request log records the full address, and so the token. Exclude it now, before the service exists. The filter names the feed services of both environments, and `linkcast`, the name used before them: it stays until that service is deleted.
@@ -276,7 +265,7 @@ On 2026-11-28 the push ended with a connection refused error, while `curl` to th
    gcloud storage ls | grep _cloudbuild
    ```
 
-   The last command lists every API enabled since point 1 of this fallback. Any API listed there with `>` was enabled together with Cloud Build: disable it the same way. Cloud Trace must stay off in any case. The `grep` at the end should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too.
+   The last command lists every API enabled since point 1 of this fallback. Any API listed there with `>` was enabled together with Cloud Build: disable it the same way. The `grep` at the end should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too.
 
    If gcloud refuses to disable an API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
 
@@ -350,14 +339,6 @@ curl -s -o /dev/null -w '%{http_code}\n' "$SERVICE_URL/feed/$FEED_TOKEN/test-epi
 ```
 
 Expected output, in order: `200`, `206`, then `404` five times, then `200 image/png`, then `404` twice. If a result differs, stop: the first two failing means the deploy or the bucket access is wrong, and `200 image/png` missing means the cover was not uploaded under the name the feed uses (step 8); a 200 or 206 where a 404 is expected is a bug in the service: open an issue, fixed by a PR to `main`.
-
-Check that Cloud Trace is still off (the deploy must not have turned it on):
-
-```bash
-gcloud services list --enabled --filter=cloudtrace.googleapis.com
-```
-
-Expected: empty output.
 
 Also check that the request log is not recording the token: in Logging, the log `run.googleapis.com/requests` of the service `linkcast-feed-dev` must show no new entries for these requests.
 
@@ -437,7 +418,7 @@ If it fails:
   gcloud services list --enabled --project "$PROJECT_ID" --format='value(config.name)' | sort
   ```
 
-  The `grep` should print nothing. The script printed the names of the APIs that differ from before the run: compare the last list with them, and disable any API that was enabled together with Cloud Build the same way as the first command. Cloud Trace must stay off in any case.
+  The `grep` should print nothing. The script printed the names of the APIs that differ from before the run: compare the last list with them, and disable any API that was enabled together with Cloud Build the same way as the first command.
 - A `PERMISSION_DENIED` that persists after the retries is not fixed by granting roles: stop and open an issue.
 
 ## Regenerating the token
@@ -497,7 +478,7 @@ gcloud firestore databases delete --database='(default)'
 gcloud iam service-accounts delete "linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com"
 ```
 
-Then in the console: delete the Logging exclusion `linkcast-request-log` from the `_Default` sink, delete the budget, and optionally disable the APIs enabled in step 2 (Cloud Trace must stay off). The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.
+Then in the console: delete the Logging exclusion `linkcast-request-log` from the `_Default` sink, delete the budget, and optionally disable the APIs enabled in step 2 (Cloud Trace cannot be disabled while Cloud Scheduler is enabled, see [SECURITY.md](../SECURITY.md)). The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.
 
 At the end, delete the local files that held the real values:
 

@@ -27,7 +27,7 @@ Anyone with the API secret can add links, and so spend money up to the daily epi
 ## Logs
 
 - Cloud Run's automatic request log records the full address, so the token. The runbook adds a Logging exclusion for that log of the service **before the first deploy**. If the exclusion was missed, regenerate the token.
-- Cloud Trace is kept off: trace spans carry the request URL. The runbook checks that the API is disabled before the deploy and again in the final checks.
+- Accepted risk, Cloud Trace is enabled: Cloud Scheduler (the daily digest reader, #151) depends on it, and the API cannot be disabled while the scheduler is on. Cloud Run trace spans may carry the request URL, and so the feed token. Spans are readable only by principals with access to the project (today only the owner, who can read the secret `feed-token` anyway) and are deleted after 30 days. If a principal is ever added to the project, rotate the feed token. Decided by the maintainer on 2026-12-11 (#169).
 - The service writes its own log: route name, status, size and user agent, never the path or the token. The error logs of the application never contain the path (only the route name and the exception type), the error log of gunicorn has the segment after `/feed/` replaced, and the container runs without an access log.
 - Tests check that the token does not reach the logs.
 
