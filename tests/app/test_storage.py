@@ -99,3 +99,12 @@ def test_name_length_limit_is_exactly_100(bucket):
     storage = AudioStorage(bucket, "dev/")
     assert storage.get_file(ok) == COVER
     assert storage.get_file(too_long) is None
+
+
+def test_episode_title_comes_from_the_title_metadata(bucket):
+    _put(bucket, "titled.mp3", b"abc", metadata={"title": "The Title"})
+    _put(bucket, "other-metadata.mp3", b"abc", metadata={"source": "x"})
+    episodes = {e.name: e.title for e in AudioStorage(bucket, "dev/").list_episodes()}
+    assert episodes["titled"] == "The Title"
+    assert episodes["other-metadata"] is None
+    assert episodes["test-episode"] is None

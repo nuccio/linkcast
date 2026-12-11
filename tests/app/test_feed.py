@@ -56,3 +56,37 @@ def test_feed_with_episodes_has_the_image_too():
     episodes = [Episode("one", 1, datetime(2026, 11, 1, tzinfo=timezone.utc))]
     _, images = _images(feed_xml(episodes))
     assert len(images) == 1
+
+
+def _item(episode):
+    return ET.fromstring(feed_xml([episode])).find("channel").find("item")
+
+
+def test_item_title_is_the_title_and_the_guid_stays_the_name():
+    created = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    item = _item(Episode("20261129-153012-k3f9qa", 1, created, title="The Original Title"))
+    assert item.find("title").text == "The Original Title"
+    assert item.find("guid").text == "20261129-153012-k3f9qa"
+    assert item.find("enclosure").get("url").endswith("/episodes/20261129-153012-k3f9qa.mp3")
+
+
+def test_episode_without_title_metadata_keeps_the_object_name():
+    created = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    for title in (None, "", "   "):
+        item = _item(Episode("old-episode", 1, created, title=title))
+        assert item.find("title").text == "old-episode"
+        assert item.find("guid").text == "old-episode"
+
+
+def test_special_and_non_ascii_titles_are_well_formed():
+    title = "Ünïcode & <tags> \"quoted\" — 日本語 'x'"
+    created = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    xml = feed_xml([Episode("one", 1, created, title=title)])
+    assert b"&amp; &lt;tags&gt;" in xml
+    assert ET.fromstring(xml).find("channel").find("item").find("title").text == title
+
+
+def test_characters_not_allowed_in_xml_are_dropped():
+    created = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    item = _item(Episode("one", 1, created, title="A\x00B\x0bC￾D\tE"))
+    assert item.find("title").text == "ABCD\tE"
