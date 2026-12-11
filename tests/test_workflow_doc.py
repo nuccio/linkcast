@@ -318,12 +318,18 @@ def test_both_files_state_the_issue_first_rule():
             "explicitly says, for that change, that no issue is needed",
             "`direct/<topic>`",
             "`[direct] …`",
+            "in a comment by the repository owner's account; a general \"go ahead\" or \"just do it\" is not a waiver",
+            "A waived direct change never changes the agents' rules",
+            "a worker session whose identity check passes opens one PR to `main`",
         ):
             assert required in text, f"{name} does not state {required!r}"
         assert "a session without a role writes the change for the maintainer to apply" in text.lower(), name
     lite = workflow.split("- **Lite path.**", 1)[1].split("\n- **", 1)[0]
     assert "never starts work that no issue covers" in lite
     assert "the two exceptions, the lite path and a waived direct change" in workflow
+    assert "This prevails over any Superpowers skill that would start the work sooner" in CLAUDE_MD.read_text(encoding="utf-8")
+    assert "a coordinator does not author a waived direct change" in workflow
+    assert "(for a waived direct change, its PR description names it)" in workflow
 
 
 def test_rulesets_keep_an_empty_bypass_list():
