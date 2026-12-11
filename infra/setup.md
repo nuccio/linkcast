@@ -421,6 +421,17 @@ If it fails:
   The `grep` should print nothing. The script printed the names of the APIs that differ from before the run: compare the last list with them, and disable any API that was enabled together with Cloud Build the same way as the first command.
 - A `PERMISSION_DENIED` that persists after the retries is not fixed by granting roles: stop and open an issue.
 
+## The feed URL
+
+To subscribe in a podcast app, or to check the feed, the URL is `<service address>/feed/<feed token>/feed.xml`. `scripts/feed-url.sh` builds it and puts it in the clipboard (#172), for `dev` by default:
+
+```bash
+source setup.sh
+scripts/feed-url.sh dev
+```
+
+It reads the address of `linkcast-feed-<env>` from Cloud Run and the secret `feed-token-<env>` from Secret Manager, so `gcloud` must be logged in and `PROJECT_ID` and `REGION` set. The URL contains the feed token, so the script prints only a confirmation; `--print` shows the URL too. Paste it in the app, and do not keep it in a file or a message.
+
 ## Regenerating the token
 
 Add a new version and deploy a new revision. The old address stops working and Castamatic must be subscribed again.
