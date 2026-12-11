@@ -712,3 +712,26 @@ def test_deploy_script_reads_the_model_with_dots_and_hands_it_to_the_workflow():
     assert "STEP_URL_ABSTRACT=${STEP_URL_ABSTRACT}" in code
     assert "abstract) STEP_URL_ABSTRACT=$url ;;" in code
     assert "step:abstract" in code
+
+
+def test_runbook_step_loops_name_every_step():
+    """Each ``for step in ...`` loop of the runbook lists all the steps, in order.
+
+    The migration section is exempt: it describes the five steps of the old names.
+    """
+    text = RUNBOOK.read_text(encoding="utf-8")
+    start = text.index("## Migration of the dev names")
+    end = text.index("## Pipeline teardown")
+    checked = text[:start] + text[end:]
+    loops = re.findall(r"for step in ([a-z0-9 ]+); do", checked)
+    assert len(loops) >= 2
+    for loop in loops:
+        assert loop.split() == STEPS, loop
+
+
+def test_runbook_abstract_step_has_invoker_grant():
+    text = RUNBOOK.read_text(encoding="utf-8")
+    section = text[text.index("## Pipeline 9") : text.index("## Sending links from the digest")]
+    grant = command(section, 'gcloud run services add-iam-policy-binding "linkcast-step-abstract-dev"')
+    assert "serviceAccount:linkcast-workflow-dev@" in grant
+    assert "--role=\"roles/run.invoker\"" in grant
