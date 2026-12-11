@@ -301,7 +301,9 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --role="roles/datastore.viewer" --condition=None
 ```
 
-Expected: the API enabled and the updated policy with both bindings. `roles/aiplatform.user` lets the step call Gemini; `roles/datastore.viewer` is read-only and lets it read the document `settings/dev` (the Gemini model), never write. Do the same for `linkcast-step-prod` when the step stops being a mock there. Check in Billing that Vertex AI is covered by the existing budget and its alerts.
+The three commands are all there is to do here. The first enables `aiplatform.googleapis.com`; the other two give roles to `linkcast-step-dev`, the service account of the pipeline steps of `dev`, the same one that got the bucket and Cloud Translation grants in "Pipeline 8": `roles/aiplatform.user`, so the `abstract` step can call Gemini, and `roles/datastore.viewer`, read-only, so it can read the document `settings/dev` with the Gemini model, never write. Expected: the first command reports the API enabled; each of the other two prints the project policy, which lists the new binding for `serviceAccount:linkcast-step-dev@...`, so after the third both bindings are there.
+
+Later, not now: run the two grants for `linkcast-step-prod` only when the step stops being a mock in `prod`. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
 
 Cost: under 0.001 USD of Gemini per link sent without a brief (about 150 tokens in and out at the price of `gemini-3.5-flash-lite`, on the official price page), plus at most 500 characters of Text-to-Speech, about 0.015 USD. A link with a brief costs nothing more.
 
