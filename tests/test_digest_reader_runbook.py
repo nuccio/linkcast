@@ -143,3 +143,22 @@ def test_internal_links_are_valid():
             continue
         file_part = target.partition("#")[0]
         assert (RUNBOOK.parent / file_part).exists(), target
+
+
+def test_notion_step_says_how_to_write_the_two_values_in_setup():
+    step = section("Notion integration")
+    for needle in (
+        'export DIGEST_PARENT_PAGE_ID="<DIGEST_PARENT_PAGE_ID>"',
+        'export DIGEST_TITLE_PREFIX="<DIGEST_TITLE_PREFIX>"',
+        "last 32",
+        "double quotes",
+        "lowercase",
+        "reports it as missing",
+    ):
+        assert needle in step, needle
+    checks = joined(step)
+    assert """grep -cE '^export DIGEST_PARENT_PAGE_ID="([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"$' setup.sh""" in checks
+    assert """grep -cE '^export DIGEST_TITLE_PREFIX="[^"@]+"$' setup.sh""" in checks
+    # The checks count lines and never print a value.
+    assert "grep -c" in checks and "cat setup.sh" not in checks
+    assert step.index("DIGEST_PARENT_PAGE_ID") < step.index("Internal Integration Secret")
