@@ -23,13 +23,18 @@ class Episode:
     """One MP3 object: its name without the extension, size and creation time.
 
     ``title`` is the custom metadata ``title`` the feed step writes (#156), None
-    for an episode published before it.
+    for an episode published before it. ``source``, ``url`` and ``abstract`` are
+    the metadata of the same names (#159): the site, the address of the article
+    and the abstract; None for an episode published before it.
     """
 
     name: str
     size: int
     created: datetime
     title: str | None = None
+    source: str | None = None
+    url: str | None = None
+    abstract: str | None = None
 
 
 def is_valid_name(name: str) -> bool:
@@ -75,9 +80,17 @@ class AudioStorage:
             name = file_name[: -len(_EXTENSION)]
             if not is_valid_name(name):
                 continue
-            title = (getattr(blob, "metadata", None) or {}).get("title")
+            metadata = getattr(blob, "metadata", None) or {}
             episodes.append(
-                Episode(name=name, size=blob.size or 0, created=blob.time_created, title=title)
+                Episode(
+                    name=name,
+                    size=blob.size or 0,
+                    created=blob.time_created,
+                    title=metadata.get("title"),
+                    source=metadata.get("source"),
+                    url=metadata.get("url"),
+                    abstract=metadata.get("abstract"),
+                )
             )
         episodes.sort(key=lambda e: (e.created, e.name))
         return episodes

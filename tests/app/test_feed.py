@@ -79,7 +79,7 @@ def test_episode_without_title_metadata_keeps_the_object_name():
 
 
 def test_special_and_non_ascii_titles_are_well_formed():
-    title = "Ünïcode & <tags> \"quoted\" — 日本語 'x'"
+    title = "Ünïcode & <tags> \"quoted\" — \u65e5\u672c\u8a9e 'x'"
     created = datetime(2026, 11, 1, tzinfo=timezone.utc)
     xml = feed_xml([Episode("one", 1, created, title=title)])
     assert b"&amp; &lt;tags&gt;" in xml
@@ -90,3 +90,90 @@ def test_characters_not_allowed_in_xml_are_dropped():
     created = datetime(2026, 11, 1, tzinfo=timezone.utc)
     item = _item(Episode("one", 1, created, title="A\x00B\x0bC￾D\tE"))
     assert item.find("title").text == "ABCD\tE"
+
+
+CREATED = datetime(2026, 11, 1, tzinfo=timezone.utc)
+ARTICLE = "https://example.com/post?a=1&b=2"
+
+
+def _notes(item):
+    """The text of <description>, parsed back as HTML-in-XML (the app does the same)."""
+    return ET.fromstring("<div>" + item.find("description").text + "</div>")
+
+
+def test_title_has_the_source_in_front():
+    item = _item(Episode("x", 1, CREATED, title="New version of Gemini", source="Google Blog"))
+    assert item.find("title").text == "Google Blog - New version of Gemini"
+
+
+def test_source_without_a_title_does_not_replace_the_object_name():
+    assert _item(Episode("x", 1, CREATED, source="Google Blog")).find("title").text == "x"
+
+
+def test_notes_are_the_linked_title_a_new_paragraph_and_the_abstract():
+    episode = Episode("x", 1, CREATED, title="The Title", url=ARTICLE, abstract="Riassunto.")
+    item = _item(episode)
+    assert item.find("link").text == ARTICLE
+    assert item.find("description").text == (
+        '<p><a href="https://example.com/post?a=1&amp;b=2">The Title</a></p><p>Riassunto.</p>'
+    )
+    paragraphs = _notes(item).findall("p")
+    assert [p.itertext().__next__() for p in paragraphs] == ["The Title", "Riassunto."]
+    link = paragraphs[0].find("a")
+    assert link.get("href") == ARTICLE and link.text == "The Title"
+
+
+def test_notes_without_an_abstract_hold_the_linked_title_only():
+    item = _item(Episode("x", 1, CREATED, title="The Title", url=ARTICLE))
+    paragraphs = _notes(item).findall("p")
+    assert len(paragraphs) == 1 and paragraphs[0].find("a").get("href") == ARTICLE
+
+
+def test_notes_without_a_url_are_the_title_and_the_abstract():
+    item = _item(Episode("x", 1, CREATED, title="The Title", abstract="Riassunto."))
+    assert item.find("link") is None
+    paragraphs = _notes(item).findall("p")
+    assert [p.text for p in paragraphs] == ["The Title", "Riassunto."] and paragraphs[0].find("a") is None
+
+
+def test_an_old_episode_has_no_description_and_no_link():
+    item = _item(Episode("old", 1, CREATED, title="The Title"))
+    assert item.find("description") is None and item.find("link") is None
+    assert item.find("title").text == "The Title"
+
+
+def test_special_characters_stay_well_formed_at_both_levels():
+    title = 'Caf\u00e9 <b>&</b> "quoted" \U0001f600 \u65e5\u672c\u8a9e'
+    abstract = "Riassunto con <script>alert(1)</script> & \u00e8 \"virgolette\" 'apici'\x0b"
+    source = "A&B <Site>"
+    url = 'https://example.com/a?x="1"&y=<2>'
+    episode = Episode("x", 1, CREATED, title=title, source=source, url=url, abstract=abstract)
+    root = ET.fromstring(feed_xml([episode]))  # XML level: parses
+    item = root.find("channel").find("item")
+    assert item.find("title").text == f"{source} - {title}"
+    notes = _notes(item)  # HTML level: parses, nothing injected
+    assert notes.find(".//script") is None and notes.find(".//b") is None
+    link = notes.find("p/a")
+    assert link.get("href") == url and link.text == title
+    assert notes.findall("p")[1].text == "Riassunto con <script>alert(1)</script> & \u00e8 \"virgolette\" 'apici'"
+
+
+def test_a_quote_in_the_address_cannot_close_the_attribute():
+    episode = Episode("x", 1, CREATED, title="T", url='https://example.com/a"onmouseover="x')
+    link = _notes(_item(episode)).find("p/a")
+    assert list(link.attrib) == ["href"] and link.get("href") == 'https://example.com/a"onmouseover="x'
+
+
+def test_only_http_and_https_addresses_become_links():
+    for url in ("javascript:alert(1)", "ftp://example.com/a", "data:text/html,x", "//example.com", "https://a b/c"):
+        item = _item(Episode("x", 1, CREATED, title="T", url=url, abstract="Riassunto."))
+        assert item.find("link") is None
+        assert _notes(item).find(".//a") is None
+        assert [p.text for p in _notes(item).findall("p")] == ["T", "Riassunto."]
+    for url in ("http://example.com/a", "https://example.com/a"):
+        assert _item(Episode("x", 1, CREATED, title="T", url=url)).find("link").text == url
+
+
+def test_a_bad_address_with_no_abstract_gives_no_notes():
+    item = _item(Episode("x", 1, CREATED, title="T", url="javascript:alert(1)"))
+    assert item.find("description") is None and item.find("link") is None

@@ -2,6 +2,9 @@
 
 Run with gunicorn `linkcast.pipeline.extraction:create_app()`. The output is
 the request line, the title and the text. Static HTML only: no browser.
+The site name Trafilatura finds (``og:site_name``, else the host) goes into a
+second file, ``<environment>/extraction/<link id>.site.txt``, one line, written
+before the output so that a retry never leaves an output without it (#159).
 """
 
 import json
@@ -13,6 +16,7 @@ from urllib.parse import urlsplit
 
 import httpx
 import trafilatura
+from google.api_core import exceptions as google_exceptions
 
 from linkcast.pipeline.step import StepError, api_error
 from linkcast.pipeline.step import create_app as _create_app
@@ -22,6 +26,7 @@ USER_AGENT = "LinkCast/0.1 (private podcast feed)"
 MAX_PAGE_BYTES = 5 * 1024 * 1024
 MIN_WORDS = 150
 MAX_CHARS = 60000
+MAX_SITE_CHARS = 200
 logger = logging.getLogger(__name__)
 JSON_LD = re.compile(
     r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", re.IGNORECASE | re.DOTALL
@@ -105,8 +110,18 @@ def _decode(body: bytes, content_type: str) -> str:
         return body.decode("utf-8", errors="replace")
 
 
-def extract(http, url: str) -> tuple[str, str]:
-    """Return the title and the text of the article at the URL."""
+def site_name(body: bytes, url: str) -> str:
+    """The site name of the page on one line, cut at MAX_SITE_CHARS; empty when unknown."""
+    try:
+        metadata = trafilatura.extract_metadata(body, default_url=url)
+    except Exception:  # noqa: BLE001 - the site name is optional, the article is not
+        return ""
+    name = " ".join(((metadata.sitename if metadata else "") or "").split())
+    return name[:MAX_SITE_CHARS]
+
+
+def extract(http, url: str) -> tuple[str, str, str]:
+    """Return the title, the text and the site name of the article at the URL."""
     if not robots_allows(http, url):
         raise StepError(422, "robots.txt disallows")
     status, body, content_type = fetch(http, url)
@@ -139,11 +154,17 @@ def extract(http, url: str) -> tuple[str, str]:
         raise StepError(422, f"too short: {words} words")
     if len(text) > MAX_CHARS:
         raise StepError(422, f"too long: {len(text)} characters")
-    return title, text
+    return title, text, site_name(body, url)
 
 
 def run(ctx, http) -> bytes:
-    title, text = extract(http, ctx.url)
+    title, text, site = extract(http, ctx.url)
+    try:
+        ctx.bucket.blob(f"{ctx.environment}/extraction/{ctx.link_id}.site.txt").upload_from_string(
+            site, content_type="text/plain; charset=utf-8"
+        )
+    except google_exceptions.GoogleAPICallError as exc:
+        raise api_error(exc, "extraction output") from None
     return f"{ctx.url} {ctx.brief}\n{title}\n{text}".encode("utf-8")
 
 

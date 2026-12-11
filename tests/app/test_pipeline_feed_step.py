@@ -111,6 +111,73 @@ def test_long_url_fallback_is_cut_too():
     assert feed_bucket.metadata[f"dev/{LINK_ID}.mp3"]["title"] == long_url[: feed.MAX_TITLE_CHARS]
 
 
+def published(files, url=URL, brief="a brief"):
+    ctx = context(files=files)
+    ctx.url, ctx.brief = url, brief
+    feed_bucket = FeedBucket()
+    feed.run(ctx, feed_bucket)
+    return feed_bucket.metadata[f"dev/{LINK_ID}.mp3"]
+
+
+def site(name):
+    return {f"dev/extraction/{LINK_ID}.site.txt": name}
+
+
+def test_source_url_and_brief_are_stored_next_to_the_title():
+    metadata = published({**extraction("T"), **site("Google Blog")}, url="https://www.example.com/p?a=1&b=2")
+    assert metadata == {
+        "title": "T",
+        "source": "Google Blog",
+        "abstract": "a brief",
+        "url": "https://www.example.com/p?a=1&b=2",
+    }
+
+
+@pytest.mark.parametrize("files", [{}, site(""), site("  \n")])
+def test_source_falls_back_to_the_host_without_www(files):
+    assert published({**extraction("T"), **files}, url="https://www.example.com/p")["source"] == "example.com"
+    assert published({**extraction("T"), **files}, url="https://blog.example.com/p")["source"] == "blog.example.com"
+
+
+def test_the_generated_abstract_wins_over_the_brief():
+    files = {**extraction("T"), f"dev/abstract/{LINK_ID}.txt": "Un riassunto\ngenerato."}
+    assert published(files, brief="")["abstract"] == "Un riassunto generato."
+
+
+def test_an_empty_abstract_file_leaves_the_key_out():
+    files = {**extraction("T"), f"dev/abstract/{LINK_ID}.txt": ""}
+    assert "abstract" not in published(files, brief="")
+
+
+def test_no_brief_and_no_abstract_file_leaves_the_key_out():
+    assert "abstract" not in published(extraction("T"), brief="")
+
+
+def test_values_are_cut_by_bytes_on_a_character_boundary():
+    files = {**extraction("\u00e8" * 400), **site("\u00e8" * 300),
+             f"dev/abstract/{LINK_ID}.txt": "\u00e8" * 2000}
+    metadata = published(files)
+    assert metadata["title"] == "\u00e8" * 400  # 800 bytes, under both cuts
+    assert metadata["source"] == "\u00e8" * 100
+    assert metadata["abstract"] == "\u00e8" * 750
+    assert sum(len(v.encode()) for v in metadata.values()) < 8 * 1024
+
+
+def test_worst_case_metadata_stays_below_the_limit():
+    files = {**extraction("\U0001f600" * 500), **site("\U0001f600" * 300),
+             f"dev/abstract/{LINK_ID}.txt": "\U0001f600" * 2000}
+    url = "https://x.example/" + "a" * 1900
+    metadata = published(files, url=url)
+    total = sum(len(k.encode()) + len(v.encode()) for k, v in metadata.items())
+    assert len(metadata["title"].encode()) <= 2000 and metadata["url"] == url
+    assert total < 8 * 1024 - 1000
+
+
+def test_a_url_over_2000_bytes_is_left_out_not_cut():
+    metadata = published(extraction("T"), url="https://x.example/" + "a" * 2100)
+    assert "url" not in metadata
+
+
 def test_feed_service_reads_the_published_title():
     feed_bucket = FeedBucket()
     feed.run(context(), feed_bucket)
@@ -183,4 +250,8 @@ def test_real_step_publishes_through_the_app(monkeypatch):
     assert response.status_code == 200
     assert response.get_json() == {"output": f"dev/feed/{LINK_ID}.txt"}
     assert f"dev/{LINK_ID}.mp3" in feed_bucket.objects
-    assert feed_bucket.metadata[f"dev/{LINK_ID}.mp3"] == {"title": "The Title"}
+    assert feed_bucket.metadata[f"dev/{LINK_ID}.mp3"] == {
+        "title": "The Title",
+        "source": "x.example",
+        "url": "https://x.example/a",
+    }
