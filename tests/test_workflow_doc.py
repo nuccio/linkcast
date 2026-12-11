@@ -282,7 +282,7 @@ def test_workflow_doc_has_the_lite_path():
         "by the repository owner's account",
         "replaces the `approved` label",
         "a fresh subagent that did not write the change",
-        "the one exception to the rule that the coordinator starts the reviewer",
+        "the two exceptions to the rule that the coordinator starts the reviewer",
         "one PR to `main`",
         "the owner approves and merges it as any PR to `main`",
         "this document wins",
@@ -301,8 +301,35 @@ def test_workflow_doc_has_the_lite_path():
         "Sessions never install, enable or update plugins",
     ):
         assert required in lite, f"the lite path does not mention {required!r}"
-    for gone in ("never merged into `main`", "a worktree of `trial/123-lite`", "PR to `trial/123-lite`"):
+    for gone in (
+        "never merged into `main`",
+        "a worktree of `trial/123-lite`",
+        "PR to `trial/123-lite`",
+        "the one exception",
+    ):
         assert gone not in lite, f"leftover trial wording: {gone!r}"
+
+
+def test_both_files_state_the_issue_first_rule():
+    workflow = WORKFLOW_DOC.read_text(encoding="utf-8")
+    for name, text in (("CLAUDE.md", CLAUDE_MD.read_text(encoding="utf-8")), ("workflow document", workflow)):
+        for required in (
+            "never decides by itself that a change is small enough to skip the issue",
+            "explicitly says, for that change, that no issue is needed",
+            "`direct/<topic>`",
+            "`[direct] …`",
+            "in a comment by the repository owner's account; a general \"go ahead\" or \"just do it\" is not a waiver",
+            "A waived direct change never changes the agents' rules",
+            "a worker session whose identity check passes opens one PR to `main`",
+        ):
+            assert required in text, f"{name} does not state {required!r}"
+        assert "a session without a role writes the change for the maintainer to apply" in text.lower(), name
+    lite = workflow.split("- **Lite path.**", 1)[1].split("\n- **", 1)[0]
+    assert "never starts work that no issue covers" in lite
+    assert "the two exceptions, the lite path and a waived direct change" in workflow
+    assert "This prevails over any Superpowers skill that would start the work sooner" in CLAUDE_MD.read_text(encoding="utf-8")
+    assert "a coordinator does not author a waived direct change" in workflow
+    assert "(for a waived direct change, its PR description names it)" in workflow
 
 
 def test_rulesets_keep_an_empty_bypass_list():
