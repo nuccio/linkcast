@@ -174,6 +174,7 @@ def test_only_http_and_https_addresses_become_links():
         assert _item(Episode("x", 1, CREATED, title="T", url=url)).find("link").text == url
 
 
-def test_a_bad_address_with_no_abstract_gives_no_notes():
+def test_a_bad_address_with_no_abstract_gives_the_plain_title_only():
     item = _item(Episode("x", 1, CREATED, title="T", url="javascript:alert(1)"))
-    assert item.find("description") is None and item.find("link") is None
+    assert item.find("link") is None
+    assert item.find("description").text == "<p>T</p>"

@@ -34,7 +34,7 @@ IAM roles of `linkcast-feed-<env>`: `roles/storage.objectViewer` on the feed buc
 
 The runbook takes the project id, the region, the bucket name and two derived values from shell variables. The maintainer copies [`infra/env.example.sh`](../infra/env.example.sh) to a local `setup.sh`, fills it in and sources it. Git ignores `setup.sh`; it holds the real values and is never committed.
 
-Cloud Translation, Text-to-Speech and Vertex AI are not enabled by #1 (the abstract step of #159 calls Gemini on Vertex AI, location `global`, `aiplatform.googleapis.com`, with `roles/aiplatform.user` and the read-only `roles/datastore.viewer` for `linkcast-step-<env>`; "Pipeline 9" of the runbook): the pipeline runbook ([infra/pipeline.md](../infra/pipeline.md), "Pipeline 8") enables `translate.googleapis.com` and `texttospeech.googleapis.com` for the real steps of #134. The runbook ends with the Castamatic test and a teardown section that removes everything.
+Cloud Translation, Text-to-Speech and Vertex AI are not enabled by #1. The pipeline runbook ([infra/pipeline.md](../infra/pipeline.md)) enables them for the real steps: `translate.googleapis.com` and `texttospeech.googleapis.com` in "Pipeline 8" (#134), and `aiplatform.googleapis.com` in "Pipeline 9". The abstract step of #159 calls Gemini on Vertex AI (location `global`); it needs `roles/aiplatform.user` and the read-only `roles/datastore.viewer` for `linkcast-step-<env>`. The runbook ends with the Castamatic test and a teardown section that removes everything.
 
 ## Status
 

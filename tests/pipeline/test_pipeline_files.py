@@ -56,7 +56,9 @@ def test_workflow_is_the_only_writer_of_the_run():
         assert "bigquery" not in source
         if step == "abstract":
             # The only step that reads Firestore, and only the settings document.
-            assert "settings" in source and ".set(" not in source and ".update(" not in source
+            assert "settings" in source
+            for write in (".set(", ".update(", ".delete(", ".create(", ".add(", "batch(", "transaction("):
+                assert write not in source, write
         else:
             assert "firestore" not in source
 

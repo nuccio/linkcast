@@ -19,6 +19,9 @@ import logging
 import os
 import re
 
+# google-genai sends its requests through httpx2, its own copy of httpx: its
+# timeouts and connection errors are not the classes of httpx.
+import httpx2
 from google.api_core import exceptions as google_exceptions
 
 from linkcast.pipeline.step import TRANSIENT, StepError, api_error
@@ -106,6 +109,8 @@ def generate(client, model: str, beginning: str, link_id: str) -> str:
             raise StepError(503, "abstract unavailable") from None
         logger.info("abstract %s empty: HTTP %s", link_id, exc.code)
         return ""
+    except (httpx2.TimeoutException, httpx2.TransportError):
+        raise StepError(503, "abstract unavailable") from None
     except Exception as exc:  # noqa: BLE001 - mapped below, never with the message
         raise api_error(exc, "abstract") from None
     try:

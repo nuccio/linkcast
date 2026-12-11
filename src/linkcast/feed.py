@@ -46,11 +46,12 @@ def item_notes(episode: Episode) -> str:
 
     Title, abstract and address are escaped for HTML, the address also for the
     attribute. ElementTree escapes the whole string again when it is written.
-    An episode with neither an address nor an abstract (published before #159)
-    has no notes.
+    An address that is not an http or https one is no link: the title is plain
+    text. An episode with neither an address nor an abstract (published before
+    #159) has no notes.
     """
     url, abstract = item_url(episode), " ".join(_clean(episode.abstract).split())
-    if not url and not abstract:
+    if not url and not abstract and not _clean(episode.url):
         return ""
     title = html.escape(original_title(episode), quote=True)
     notes = f'<p><a href="{html.escape(url, quote=True)}">{title}</a></p>' if url else f"<p>{title}</p>"

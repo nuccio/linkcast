@@ -138,6 +138,48 @@ def test_transient_gemini_errors_are_503(code):
     assert error.value.status == 503 and SECRET_WORDS not in error.value.reason
 
 
+def real_client(handler):
+    """A real genai client whose HTTP layer (httpx2, as the SDK uses) is a local mock."""
+    import httpx2
+    from google import genai
+
+    http = httpx2.Client(transport=httpx2.MockTransport(handler))
+    return genai.Client(api_key="test", http_options=types.HttpOptions(httpx_client=http))
+
+
+@pytest.mark.parametrize("name", ["ReadTimeout", "ConnectTimeout", "ConnectError"])
+def test_httpx2_timeouts_and_connection_errors_of_the_real_client_are_503(name):
+    import httpx2
+
+    def handler(request):
+        raise getattr(httpx2, name)("x", request=request)
+
+    with pytest.raises(StepError) as error:
+        run(context(), real_client(handler))
+    assert error.value.status == 503
+
+
+@pytest.mark.parametrize("status,expected", [(429, 503), (500, 503), (503, 503)])
+def test_status_errors_of_the_real_client_are_503(status, expected):
+    import httpx2
+
+    def handler(request):
+        return httpx2.Response(status, json={"error": {"code": status, "message": "x"}})
+
+    with pytest.raises(StepError) as error:
+        run(context(), real_client(handler))
+    assert error.value.status == expected
+
+
+def test_a_403_of_the_real_client_is_an_empty_abstract():
+    import httpx2
+
+    def handler(request):
+        return httpx2.Response(403, json={"error": {"code": 403, "message": "x"}})
+
+    assert run(context(), real_client(handler)) == ""
+
+
 def test_a_timeout_is_503():
     import httpx
 
