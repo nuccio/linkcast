@@ -58,13 +58,13 @@ done
 
 service_url=$(gcloud run services describe "linkcast-feed-$environment" \
   --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)' 2>/dev/null) ||
-  fail "could not read the service address of linkcast-feed-$environment" 1
+  fail "could not read the service address of linkcast-feed-$environment: check that gcloud is logged in and PROJECT_ID and REGION are right" 1
 [ -n "$service_url" ] || fail "the service address is empty" 1
 service_url=${service_url%/}
 
 token=$(gcloud secrets versions access latest --secret="feed-token-$environment" \
   --project "$PROJECT_ID" 2>/dev/null) ||
-  fail "could not read the feed token of $environment" 1
+  fail "could not read the feed token of $environment: check that gcloud is logged in and PROJECT_ID is right" 1
 [ -n "$token" ] || fail "the feed token is empty" 1
 
 feed_url="$service_url/feed/$token/feed.xml"

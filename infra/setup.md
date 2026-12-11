@@ -430,7 +430,7 @@ source setup.sh
 scripts/feed-url.sh dev
 ```
 
-It reads the address of `linkcast-feed-<env>` from Cloud Run and the secret `feed-token-<env>` from Secret Manager, so `gcloud` must be logged in and `PROJECT_ID` and `REGION` set. The URL contains the feed token, so the script prints only a confirmation; `--print` shows the URL too. Paste it in the app, and do not keep it in a file or a message.
+It reads the address of `linkcast-feed-<env>` from Cloud Run and the secret `feed-token-<env>` from Secret Manager, so `gcloud` must be logged in and `PROJECT_ID` and `REGION` set. The URL contains the feed token, so the script prints only a confirmation; `--print` shows the URL too. Paste it in the app, and do not keep it in a file or a message. The token stays in the clipboard (and in a clipboard manager, if you use one) until you copy something else.
 
 ## Regenerating the token
 
