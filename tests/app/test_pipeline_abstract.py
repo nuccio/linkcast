@@ -234,12 +234,12 @@ def test_service_writes_the_abstract_file(monkeypatch):
         f"dev/request/{LINK_ID}.txt": "https://example.com/a ",
         f"dev/extraction/{LINK_ID}.txt": extraction(),
     })
-    gemini = FakeGemini("Il riassunto.")
+    gemini = FakeGemini("A summary.")
     app = abstract.create_app(bucket, gemini, FakeFirestore())
     response = post(app)
     assert response.status_code == 200
     assert response.get_json() == {"output": f"dev/abstract/{LINK_ID}.txt"}
-    assert bucket.objects[f"dev/abstract/{LINK_ID}.txt"] == b"Il riassunto."
+    assert bucket.objects[f"dev/abstract/{LINK_ID}.txt"] == b"A summary."
     # A second call returns the file and does not call Gemini again.
     assert post(app).status_code == 200 and len(gemini.calls) == 1
 
