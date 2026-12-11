@@ -20,11 +20,16 @@ DEFAULT_COVER_FILE = "linkcast-cover-v1.png"
 
 @dataclass(frozen=True)
 class Episode:
-    """One MP3 object: its name without the extension, size and creation time."""
+    """One MP3 object: its name without the extension, size and creation time.
+
+    ``title`` is the custom metadata ``title`` the feed step writes (#156), None
+    for an episode published before it.
+    """
 
     name: str
     size: int
     created: datetime
+    title: str | None = None
 
 
 def is_valid_name(name: str) -> bool:
@@ -70,7 +75,10 @@ class AudioStorage:
             name = file_name[: -len(_EXTENSION)]
             if not is_valid_name(name):
                 continue
-            episodes.append(Episode(name=name, size=blob.size or 0, created=blob.time_created))
+            title = (getattr(blob, "metadata", None) or {}).get("title")
+            episodes.append(
+                Episode(name=name, size=blob.size or 0, created=blob.time_created, title=title)
+            )
         episodes.sort(key=lambda e: (e.created, e.name))
         return episodes
 

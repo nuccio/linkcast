@@ -32,8 +32,9 @@ if importlib.util.find_spec("flask") is None:
     collect_ignore_glob = ["test_*.py"]
 
 class FakeBlob:
-    def __init__(self, name, data, created, size="auto", generation=1):
+    def __init__(self, name, data, created, size="auto", generation=1, metadata=None):
         self.name = name
+        self.metadata = metadata
         self.data = data
         self.size = len(data) if size == "auto" else size
         self.time_created = created
