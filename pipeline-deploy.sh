@@ -17,7 +17,7 @@ umask 077
 # read the whole file before it runs any of it (the pull below may replace it).
 
 # A value inherited from the caller's environment must never become exported.
-unset STEP_URL_EXTRACTION STEP_URL_TRANSLATION STEP_URL_AUDIO STEP_URL_MP3 STEP_URL_FEED
+unset STEP_URL_EXTRACTION STEP_URL_TRANSLATION STEP_URL_AUDIO STEP_URL_ABSTRACT STEP_URL_MP3 STEP_URL_FEED
 
 # Repository hooks and fsmonitor must not run during a deploy.
 git() { command git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
@@ -38,6 +38,7 @@ IMAGE_REPO=""
 COMMIT=""
 ENVIRONMENT=""
 MOCK_STEPS=""
+ABSTRACT_MODEL=""
 STEP_MAX_RETRIES=""
 STEP_TIMEOUT_SECONDS=""
 STEP_RETRY_WAIT_SECONDS=""
@@ -51,10 +52,11 @@ DIGEST_TITLE_PREFIX=""
 STEP_URL_EXTRACTION=""
 STEP_URL_TRANSLATION=""
 STEP_URL_AUDIO=""
+STEP_URL_ABSTRACT=""
 STEP_URL_MP3=""
 STEP_URL_FEED=""
-STEPS="extraction translation audio mp3 feed"
-USAGE="usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [digest-reader] [step:extraction|step:translation|step:audio|step:mp3|step:feed]..."
+STEPS="extraction translation audio abstract mp3 feed"
+USAGE="usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [digest-reader] [step:extraction|step:translation|step:audio|step:abstract|step:mp3|step:feed]..."
 # What to deploy: everything unless parts are given (see parse_parts).
 SEL_STEPS=""
 DEPLOY_WORKFLOW=0
@@ -329,13 +331,16 @@ read_config() {
       name=${BASH_REMATCH[1]}
       value=${BASH_REMATCH[2]}
       printf -v "$name" '%s' "$value"
+    elif [[ $line =~ ^ABSTRACT_MODEL=([a-z0-9][a-z0-9.-]{0,63})$ ]]; then
+      # A model id has dots: ABSTRACT_MODEL has a pattern of its own.
+      ABSTRACT_MODEL=${BASH_REMATCH[1]}
     else
       die "a line of $file is not NAME=value of a known variable"
     fi
   done <"$file"
   [[ $ENVIRONMENT == "$1" ]] || die "ENVIRONMENT in $file is not $1"
   local required
-  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE DIGEST_MAX_ITEMS NOTION_VERSION; do
+  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE ABSTRACT_MODEL DIGEST_MAX_ITEMS NOTION_VERSION; do
     [[ -n ${!required} ]] || die "$required is missing in $file"
   done
   [[ $DAILY_EPISODE_LIMIT =~ ^[1-9][0-9]*$ ]] || die "DAILY_EPISODE_LIMIT in $file is not a positive integer"
@@ -431,7 +436,7 @@ step_deploy() {
       --region="$REGION" --project "$PROJECT_ID" \
       --service-account="linkcast-step-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com" \
       --no-allow-unauthenticated \
-      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@MOCK_STEPS=${MOCK_STEPS}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@TTS_VOICE=${TTS_VOICE}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}" \
+      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@MOCK_STEPS=${MOCK_STEPS}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@TTS_VOICE=${TTS_VOICE}@ABSTRACT_MODEL=${ABSTRACT_MODEL}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}" \
       --timeout=600 \
       --min-instances=0 --max-instances="$STEP_MAX_INSTANCES" --concurrency="$STEP_CONCURRENCY" \
       --memory=512Mi --cpu=1 --cpu-throttling \
@@ -443,6 +448,7 @@ step_deploy() {
       extraction) STEP_URL_EXTRACTION=$url ;;
       translation) STEP_URL_TRANSLATION=$url ;;
       audio) STEP_URL_AUDIO=$url ;;
+      abstract) STEP_URL_ABSTRACT=$url ;;
       mp3) STEP_URL_MP3=$url ;;
       feed) STEP_URL_FEED=$url ;;
     esac
@@ -465,7 +471,7 @@ step_deploy() {
       --source="$SRC/src/linkcast/pipeline/workflow.yaml" \
       --location="$REGION" --project "$PROJECT_ID" \
       --service-account="linkcast-workflow-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com" \
-      --set-env-vars="ENVIRONMENT=${ENVIRONMENT},PIPELINE_BUCKET=${PIPELINE_BUCKET},STEP_MAX_RETRIES=${STEP_MAX_RETRIES},STEP_TIMEOUT_SECONDS=${STEP_TIMEOUT_SECONDS},STEP_RETRY_WAIT_SECONDS=${STEP_RETRY_WAIT_SECONDS},STEP_URL_EXTRACTION=${STEP_URL_EXTRACTION},STEP_URL_TRANSLATION=${STEP_URL_TRANSLATION},STEP_URL_AUDIO=${STEP_URL_AUDIO},STEP_URL_MP3=${STEP_URL_MP3},STEP_URL_FEED=${STEP_URL_FEED}" \
+      --set-env-vars="ENVIRONMENT=${ENVIRONMENT},PIPELINE_BUCKET=${PIPELINE_BUCKET},STEP_MAX_RETRIES=${STEP_MAX_RETRIES},STEP_TIMEOUT_SECONDS=${STEP_TIMEOUT_SECONDS},STEP_RETRY_WAIT_SECONDS=${STEP_RETRY_WAIT_SECONDS},STEP_URL_EXTRACTION=${STEP_URL_EXTRACTION},STEP_URL_TRANSLATION=${STEP_URL_TRANSLATION},STEP_URL_AUDIO=${STEP_URL_AUDIO},STEP_URL_ABSTRACT=${STEP_URL_ABSTRACT},STEP_URL_MP3=${STEP_URL_MP3},STEP_URL_FEED=${STEP_URL_FEED}" \
       </dev/null >"$LOGDIR/deploy-workflow.log" 2>&1 || die "the deploy of the workflow failed"
     progress_done
   fi

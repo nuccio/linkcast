@@ -1,6 +1,6 @@
 # linkcast-episode: the orchestrator of one link. It registers the link, calls
-# the five steps in order, retries transient errors, and is the only writer of
-# the run state (Firestore), the tracking (BigQuery) and the request/ and
+# the six steps in order (abstract only for a link sent without a brief),
+# retries transient errors, and is the only writer of the run state (Firestore), the tracking (BigQuery) and the request/ and
 # outcome/ files. It reads its parameters from its own environment variables,
 # set at deploy time: ENVIRONMENT, PIPELINE_BUCKET, STEP_MAX_RETRIES,
 # STEP_TIMEOUT_SECONDS, STEP_RETRY_WAIT_SECONDS and STEP_URL_<STEP>.
@@ -13,11 +13,12 @@ main:
           - environment: '${sys.get_env("ENVIRONMENT")}'
           - bucket: '${sys.get_env("PIPELINE_BUCKET")}'
           - execution: '${sys.get_env("GOOGLE_CLOUD_WORKFLOW_EXECUTION_ID")}'
-          - step_list: [extraction, translation, audio, mp3, feed]
+          - step_list: [extraction, translation, audio, abstract, mp3, feed]
           - stamp: '${text.replace_all_regex(text.substring(time.format(sys.now()), 0, 19), "[-:]", "")}'
           - suffix: '${text.substring(text.replace_all(uuid.generate(), "-", ""), 0, 6)}'
           - link_id: '${text.replace_all(stamp, "T", "-") + "-" + suffix}'
           - request_line: '${args.url + " " + text.replace_all_regex(args.brief, "\\s+", " ")}'
+          - brief_empty: '${text.replace_all_regex(args.brief, "\\s+", "") == ""}'
           - failed_step: ""
           - failure: ""
           - input: '${environment + "/request/" + link_id + ".txt"}'
@@ -55,12 +56,20 @@ main:
           value: step_name
           in: '${step_list}'
           steps:
+            # The abstract step runs only for a link with no brief, and is a side
+            # branch: the input of mp3 stays the output of audio.
+            - skip_abstract:
+                switch:
+                  - condition: '${step_name == "abstract" and not(brief_empty)}'
+                    next: continue
             - call_step:
                 call: run_step
                 args: {project: '${project}', environment: '${environment}', execution: '${execution}', link_id: '${link_id}', step: '${step_name}', input: '${input}'}
                 result: outcome
             - check_step:
                 switch:
+                  - condition: '${outcome.ok and step_name == "abstract"}'
+                    next: continue
                   - condition: '${outcome.ok}'
                     steps:
                       - pass_output:

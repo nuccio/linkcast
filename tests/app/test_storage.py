@@ -108,3 +108,11 @@ def test_episode_title_comes_from_the_title_metadata(bucket):
     assert episodes["titled"] == "The Title"
     assert episodes["other-metadata"] is None
     assert episodes["test-episode"] is None
+
+
+def test_episode_reads_source_url_and_abstract_metadata(bucket):
+    _put(bucket, "full.mp3", b"abc", metadata={"title": "T", "source": "S", "url": "https://x.example/a", "abstract": "A"})
+    _put(bucket, "old.mp3", b"abc")
+    episodes = {e.name: e for e in AudioStorage(bucket, "dev/").list_episodes()}
+    assert (episodes["full"].source, episodes["full"].url, episodes["full"].abstract) == ("S", "https://x.example/a", "A")
+    assert (episodes["old"].source, episodes["old"].url, episodes["old"].abstract) == (None, None, None)

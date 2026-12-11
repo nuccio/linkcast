@@ -20,11 +20,35 @@ def page(name):
 
 def test_static_article_gives_title_and_text():
     http = FakeHttp({URL: page("article.html")})
-    title, text = extraction.extract(http, URL)
+    title, text, _ = extraction.extract(http, URL)
     assert title == "The Warehouse That Taught a Village"
     assert "Harrowgate" in text
     assert len(text.split()) >= extraction.MIN_WORDS
     assert "Copyright of the example site" not in text
+
+
+def with_site_name(name):
+    html = (FIXTURES / "article.html").read_bytes().replace(
+        b"<head>", f'<head><meta property="og:site_name" content="{name}">'.encode(), 1
+    )
+    return (200, html, HTML)
+
+
+def test_site_name_comes_from_the_page():
+    http = FakeHttp({URL: with_site_name("Caf\u00e9 &amp; Blog")})
+    assert extraction.extract(http, URL)[2] == "Caf\u00e9 & Blog"
+
+
+def test_page_without_site_name_gives_the_host_without_www():
+    http = FakeHttp({"https://www.example.com/story": page("article.html"),
+                     "https://www.example.com/robots.txt": (404, b"", "text/plain")})
+    assert extraction.extract(http, "https://www.example.com/story")[2] == "example.com"
+
+
+def test_site_name_is_one_line_and_cut():
+    http = FakeHttp({URL: with_site_name("A   B " + "x" * 400)})
+    site = extraction.extract(http, URL)[2]
+    assert site.startswith("A B xxx") and len(site) == extraction.MAX_SITE_CHARS
 
 
 def test_windows_1252_page_keeps_its_characters():
@@ -34,7 +58,7 @@ def test_windows_1252_page_keeps_its_characters():
         f"<body><article><p>The caf\u00e9 owner\u2019s story {words}</p></article></body></html>"
     )
     http = FakeHttp({URL: (200, html.encode("cp1252"), "text/html; charset=windows-1252")})
-    title, text = extraction.extract(http, URL)
+    title, text, _ = extraction.extract(http, URL)
     assert "caf\u00e9 owner\u2019s story" in text
     assert "\ufffd" not in title + text
 
@@ -66,7 +90,7 @@ def test_robots_timeout_is_allowed():
 
 def test_unreachable_robots_still_extracts_the_page(caplog):
     http = FakeHttp({URL: page("article.html"), ROBOTS: "timeout"})
-    title, _ = extraction.extract(http, URL)
+    title, _, _ = extraction.extract(http, URL)
     assert title == "The Warehouse That Taught a Village"
     assert URL in http.requests
     assert "robots.txt of example.com unavailable" in caplog.text
@@ -171,6 +195,20 @@ def test_service_writes_request_line_title_text(monkeypatch):
     assert lines[0] == f"{URL} a short brief"
     assert lines[1] == "The Warehouse That Taught a Village"
     assert "Harrowgate" in "\n".join(lines[2:])
+    assert bucket.objects[f"dev/extraction/{LINK_ID}.site.txt"] == "example.com"
+
+
+def test_service_writes_the_site_name_file_with_the_output(monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    monkeypatch.setenv("MOCK_STEPS", "")
+    monkeypatch.setenv("PIPELINE_BUCKET", "a-bucket")
+    request = f"dev/request/{LINK_ID}.txt"
+    bucket = FakeBucket({request: f"{URL} "})
+    app = extraction.create_app(bucket, FakeHttp({URL: with_site_name("My Site")}))
+    app.test_client().post(
+        "/", json={"link_id": LINK_ID, "input": request, "attempt": 1, "params": {}}
+    )
+    assert bucket.objects[f"dev/extraction/{LINK_ID}.site.txt"] == "My Site"
 
 
 def test_mocked_extraction_builds_no_http_client(monkeypatch):

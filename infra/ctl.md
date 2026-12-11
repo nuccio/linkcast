@@ -1,8 +1,8 @@
 # Runbook: the control tool (linkcast-ctl)
 
-`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl digest show` shows what the digest reader did on one day. **The maintainer runs it by hand**, from the checkout on the Mac. Sessions never run it against the real project.
+`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl digest show` shows what the digest reader did on one day; `linkcast-ctl settings show|set` reads and writes the run-time settings in Firestore. **The maintainer runs it by hand**, from the checkout on the Mac. Sessions never run it against the real project.
 
-**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `setup.sh` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME`. `reset` uses your Application Default Credentials; `start`, `stop` and `status` need only `PROJECT_ID` and `REGION`, and call `gcloud` with your own login; `digest show` needs only `PROJECT_ID` and your Application Default Credentials.
+**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `setup.sh` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME`. `reset` uses your Application Default Credentials; `start`, `stop` and `status` need only `PROJECT_ID` and `REGION`, and call `gcloud` with your own login; `digest show` and `settings show|set` need only `PROJECT_ID` and your Application Default Credentials.
 
 ## Opening and closing the public services
 
@@ -93,6 +93,27 @@ The tool reads the ingress of the entry function `linkcast-entry-<env>` with `gc
    It prints the same list and asks you to type the environment name. Type `dev` to delete; anything else prints `Aborted: nothing deleted.` Expected: one `<part>: done` line per part.
 
    One part only: replace `all` with `limits`, `work`, `episodes`, `history` or `digest`. For `prod`, use `--env prod` and type `prod`.
+
+## The run-time settings
+
+The Firestore document `settings/<env>` holds the run-time settings, which change with no deploy. For now it has one: `abstract_model`, the Gemini model of the abstract step (#159). When the document or the field is missing the default `ABSTRACT_MODEL` of `config/<env>.env` applies. Both commands need only `PROJECT_ID` and Application Default Credentials.
+
+1. Show each setting with its value and where it comes from, `(set)` in Firestore or `(default)` of `config/<env>.env`:
+
+   ```bash
+   ./linkcast-ctl.sh settings show --env dev
+   ```
+
+2. Set one. Only known keys are accepted (an unknown key is refused) and the value must be a model id (lowercase letters, digits, dots and dashes); `--dry-run` prints what it would write and stops:
+
+   ```bash
+   ./linkcast-ctl.sh settings set abstract_model gemini-3.5-flash --env dev --dry-run
+   ./linkcast-ctl.sh settings set abstract_model gemini-3.5-flash --env dev
+   ```
+
+   The abstract step reads it on every call, so the next link uses it. A wrong model id gives episodes with no abstract (the step logs `abstract <link id> empty: HTTP 404`): set the right one, or go back to the default by deleting the field `abstract_model` in the Firestore console.
+
+`reset all` does not delete `settings/<env>`: settings are not data of the episodes. `reset work` deletes the pipeline objects under `<env>/`, so the files `extraction/<link id>.site.txt` and `abstract/<link id>.txt` go with them.
 
 ## The digest reader's cap
 

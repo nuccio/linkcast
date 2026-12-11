@@ -1,4 +1,4 @@
-"""The part shared by the five step services: the contract of a step.
+"""The part shared by the six step services: the contract of a step.
 
 ``POST /`` with ``{"link_id", "input", "attempt", "params"}``: the step reads
 the input file, writes ``<environment>/<step>/<link id>.txt`` and answers

@@ -1,6 +1,6 @@
 """``linkcast-entry-<env>``: a Cloud Run function that checks the token, counts the link and starts the workflow.
 
-``POST /links`` with ``{"url", "brief"}`` and ``Authorization: Bearer <token>``
+``POST /links`` with ``{"url", "brief"}`` (the brief is optional) and ``Authorization: Bearer <token>``
 counts the link against the daily limit and starts one execution of the
 workflow, answering ``202`` with the execution id. The function is public
 (Cloud Run does no check): the checks run in this order: the token (``401``,
@@ -116,11 +116,13 @@ def handle(
         return {"error": "POST /links is the only route"}, 400
     if not isinstance(body, dict):
         return {"error": "the body is not a JSON object"}, 400
-    url, brief = body.get("url"), body.get("brief")
+    url = body.get("url")
     if not isinstance(url, str) or not URL.fullmatch(url):
         return {"error": "url must be an http or https address without spaces"}, 400
-    if not isinstance(brief, str) or not brief.strip():
-        return {"error": "brief is required"}, 400
+    # The brief is optional: without one the abstract step writes the abstract (#159).
+    brief = body.get("brief", "")
+    if not isinstance(brief, str):
+        return {"error": "brief must be a string"}, 400
     document = counter_id(environment, now)
     try:
         counted = count_link(document, limit)

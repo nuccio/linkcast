@@ -2,7 +2,8 @@
 
 ``python -m linkcast.ctl reset <part> --env dev|prod [--dry-run]``,
 ``python -m linkcast.ctl start|stop|status --env dev|prod`` and
-``python -m linkcast.ctl digest show --env dev|prod [--date YYYY-MM-DD]``.
+``python -m linkcast.ctl digest show --env dev|prod [--date YYYY-MM-DD]`` and
+``python -m linkcast.ctl settings show|set ... --env dev|prod``.
 
 ``reset`` brings one environment back to a clean state, by parts:
 
@@ -38,13 +39,24 @@ when the ingress is exactly ``internal``.
 today in Europe/Rome): the page id, how many executions were started out of
 the cap, and per item its execution id or its error; never a URL. It needs
 only ``PROJECT_ID``.
+
+``settings show`` prints the run-time settings of the environment, the fields
+of the Firestore document ``settings/<env>``, each with its value and ``(set)``
+when the document holds it or ``(default)`` when the value is the one of
+``config/<env>.env``. ``settings set <key> <value> [--dry-run]`` writes one
+(merging, with an ``updated`` time); only known keys are accepted, for now
+``abstract_model`` (the Gemini model of the abstract step, #159), and the value
+must be a model id. ``reset all`` does not touch the settings. It needs only
+``PROJECT_ID``.
 """
 
 import json
 
 import argparse
 import os
-from datetime import date, datetime
+import re
+from datetime import date, datetime, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo
 import subprocess
 import sys
@@ -59,6 +71,11 @@ SERVICE_VARIABLES = ("PROJECT_ID", "REGION")
 SERVICE_COMMANDS = ("start", "stop", "status")
 DIGEST_VARIABLES = ("PROJECT_ID",)
 DIGEST_IMPORTS = "digest_imports"
+SETTINGS = "settings"
+# The known run-time settings: the name in Firestore, the line of config/<env>.env
+# that holds its default and the form a valid value has.
+SETTING_KEYS = {"abstract_model": ("ABSTRACT_MODEL", re.compile(r"[a-z0-9][a-z0-9.-]{0,63}"))}
+CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 ROME = ZoneInfo("Europe/Rome")
 INGRESS_ANNOTATION = "run.googleapis.com/ingress"
 TEST_EPISODE = "test-episode.mp3"
@@ -402,6 +419,15 @@ def parse_args(argv):
     show = digest_commands.add_parser("show", help="show the record of one day (no URLs)")
     show.add_argument("--env", required=True, choices=ENVIRONMENTS)
     show.add_argument("--date", type=date.fromisoformat, help="the day, YYYY-MM-DD (default: today in Rome)")
+    settings = commands.add_parser("settings", help="the run-time settings, stored in Firestore")
+    settings_commands = settings.add_subparsers(dest="settings_command", required=True)
+    settings_show_command = settings_commands.add_parser("show", help="show the settings and where each value comes from")
+    settings_show_command.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    set_command = settings_commands.add_parser("set", help="set one setting")
+    set_command.add_argument("key")
+    set_command.add_argument("value")
+    set_command.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    set_command.add_argument("--dry-run", action="store_true", help="print what would be written and stop")
     return parser.parse_args(argv)
 
 
@@ -427,6 +453,47 @@ def digest_show(args, config: Config, build_clients, today) -> int:
             print(f"  item {number}: execution {item['execution']}")
         else:
             print(f"  item {number}: {item.get('error') or 'no outcome'}")
+    return 0
+
+
+def config_default(env: str, key: str, config_dir: Path = CONFIG_DIR) -> str:
+    """The default of a setting: its line in ``config/<env>.env``, or an empty string."""
+    name = SETTING_KEYS[key][0]
+    try:
+        text = (config_dir / f"{env}.env").read_text(encoding="utf-8")
+    except OSError:
+        return ""
+    match = re.search(rf"^{name}=(\S*)$", text, flags=re.MULTILINE)
+    return match.group(1) if match else ""
+
+
+def settings_show(args, config: Config, build_clients) -> int:
+    snapshot = build_clients(config).firestore.collection(SETTINGS).document(args.env).get()
+    stored = (snapshot.to_dict() or {}) if snapshot.exists else {}
+    print(f"{SETTINGS}/{args.env} in project {config.project}:")
+    for key in SETTING_KEYS:
+        value = stored.get(key)
+        if isinstance(value, str) and value:
+            print(f"  {key}: {value} (set)")
+        else:
+            print(f"  {key}: {config_default(args.env, key) or 'none'} (default)")
+    return 0
+
+
+def settings_set(args, config: Config, build_clients) -> int:
+    if args.key not in SETTING_KEYS:
+        print(f"linkcast-ctl: unknown setting {args.key!r} (known: {', '.join(SETTING_KEYS)})", file=sys.stderr)
+        return 2
+    if not SETTING_KEYS[args.key][1].fullmatch(args.value):
+        print(f"linkcast-ctl: {args.value!r} is not a valid value of {args.key}", file=sys.stderr)
+        return 2
+    target = f"{SETTINGS}/{args.env}"
+    if args.dry_run:
+        print(f"Dry run: would set {args.key} to {args.value} in {target}.")
+        return 0
+    document = build_clients(config).firestore.collection(SETTINGS).document(args.env)
+    document.set({args.key: args.value, "updated": datetime.now(timezone.utc)}, merge=True)
+    print(f"{target}: {args.key} set to {args.value}")
     return 0
 
 
@@ -488,7 +555,7 @@ def main(
     argv=None, environ=None, build_clients=build_real_clients, run=subprocess.run, ask=input, today=today_in_rome
 ) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
-    if args.command == "digest":
+    if args.command in ("digest", "settings"):
         names = DIGEST_VARIABLES
     else:
         names = SERVICE_VARIABLES if args.command in SERVICE_COMMANDS else VARIABLES
@@ -505,6 +572,9 @@ def main(
         return status(args, config, run)
     if args.command == "digest":
         return digest_show(args, config, build_clients, today)
+    if args.command == "settings":
+        runner = settings_show if args.settings_command == "show" else settings_set
+        return runner(args, config, build_clients)
     return reset(args, config, build_clients, run, ask)
 
 

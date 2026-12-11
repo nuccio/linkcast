@@ -4,11 +4,13 @@
 # Usage: ./linkcast-ctl.sh reset limits|work|episodes|history|digest|all --env dev|prod [--dry-run]
 #        ./linkcast-ctl.sh start|stop|status --env dev|prod
 #        ./linkcast-ctl.sh digest show --env dev|prod [--date YYYY-MM-DD]
+#        ./linkcast-ctl.sh settings show --env dev|prod
+#        ./linkcast-ctl.sh settings set abstract_model <model id> --env dev|prod [--dry-run]
 #
 # Needs PROJECT_ID and REGION (`source setup.sh`); reset also needs
 # PIPELINE_BUCKET, BUCKET_NAME and Application Default Credentials;
-# start, stop and status call gcloud; digest show needs only PROJECT_ID and
-# Application Default Credentials. Runbook: infra/ctl.md.
+# start, stop and status call gcloud; digest show and settings show|set need only
+# PROJECT_ID and Application Default Credentials. Runbook: infra/ctl.md.
 set -euo pipefail
 
 cd "$(dirname "$0")"
