@@ -109,8 +109,9 @@ Safeguards:
   - Every part is idempotent: after a failure, run the same command again.
 
 Needs PROJECT_ID, REGION, PIPELINE_BUCKET and BUCKET_NAME (`source setup.sh`)
-and Application Default Credentials. The cover and test-episode.mp3 are never
-deleted, and the other environment is never touched. Runbook: infra/ctl.md.
+and Application Default Credentials. The cover, test-episode.mp3 and the
+run-time settings (settings/<env>) are never deleted, and the other environment
+is never touched. Runbook: infra/ctl.md.
 """
 
 MAIN_EPILOG = "Run `linkcast-ctl <command> --help` (e.g. `linkcast-ctl reset --help`) for the details. Runbook: infra/ctl.md."
@@ -487,11 +488,11 @@ def parse_args(argv):
     settings = commands.add_parser("settings", help="the run-time settings, stored in Firestore")
     settings_commands = settings.add_subparsers(dest="settings_command", required=True)
     settings_show_command = settings_commands.add_parser("show", help="show the settings and where each value comes from")
-    settings_show_command.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    settings_show_command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
     set_command = settings_commands.add_parser("set", help="set one setting")
     set_command.add_argument("key")
     set_command.add_argument("value")
-    set_command.add_argument("--env", required=True, choices=ENVIRONMENTS)
+    set_command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
     set_command.add_argument("--dry-run", action="store_true", help="print what would be written and stop")
     return parser.parse_args(argv)
 

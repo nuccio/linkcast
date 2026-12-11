@@ -704,6 +704,18 @@ def test_reset_help_lines_fit_the_terminal(capsys):
     assert max(len(line) for line in out.splitlines()) <= 80
 
 
+def test_reset_help_says_the_settings_are_kept(capsys):
+    assert "settings/<env>" in help_of("reset", capsys=capsys)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [("reset",), ("start",), ("stop",), ("status",), ("digest", "show"), ("settings", "show"), ("settings", "set")],
+)
+def test_env_has_a_help_line_everywhere(command, capsys):
+    assert re.search(r"--env \{dev,prod\}\s+the environment", help_of(*command, capsys=capsys))
+
+
 def test_every_part_has_a_help_line():
     assert set(ctl.PART_HELP) == {*ctl.PARTS, "all"}
 
