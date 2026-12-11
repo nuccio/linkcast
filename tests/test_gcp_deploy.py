@@ -231,7 +231,10 @@ def test_every_curl_body_goes_nowhere_or_to_grep_q():
             continue
         assert "-o /dev/null" in line or "| grep -q" in line, line
     assert "<itunes:image" in code()
-    assert "cloudtrace.googleapis.com" in code()
+
+
+def test_script_never_touches_cloud_trace():
+    assert "cloudtrace" not in code().lower()
 
 
 def test_checks_expect_the_statuses_of_the_runbook():

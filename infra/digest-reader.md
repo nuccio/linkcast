@@ -23,6 +23,8 @@ What the function answers, and logs (never the token, a brief, a URL or the text
 gcloud services enable cloudscheduler.googleapis.com secretmanager.googleapis.com --project="$PROJECT_ID"
 ```
 
+  Enabling Cloud Scheduler enables Cloud Trace too, and Cloud Trace stays on while the scheduler is enabled: do not disable it. See [SECURITY.md](../SECURITY.md) for the accepted risk.
+
 ## Reader 2: Notion integration
 
 1. In Notion, open Settings, then Connections, then Develop or manage integrations, and create an internal integration named `LinkCast digest reader (dev)`.
