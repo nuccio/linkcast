@@ -192,9 +192,11 @@ def plan() -> None:
 
 
 def probe() -> None:
-    """One short request per model, to see whether the key can use it."""
+    """One short request per model (the first sentence of article 7), to see whether the key can use it."""
+    translate_articles()
+    sentence = italian(7).split(". ")[0][:200]
     for model in (None, "gemini-2.5-flash-tts", "gemini-2.5-pro-tts", "gemini-3.1-flash-tts-preview"):
-        audio = synthesize("Questa è una prova.", model, None if model is None else PROMPTS["plain"])
+        audio = synthesize(sentence, model, None if model is None else PROMPTS["plain"])
         print(f"{model or CHIRP_VOICE}: ok, {len(audio)} bytes")
 
 
