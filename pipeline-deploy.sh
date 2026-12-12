@@ -425,9 +425,23 @@ fill_missing_urls() {
   done
 }
 
+check_live_maxima() {
+  # #174: read back both maxima of a service, the one of the live revision
+  # (--max-instances) and the one of the service (--max), and die on a mismatch.
+  local name=$1 want=$2 revision_max service_max
+  revision_max=$(gcloud run services describe "$name" --region "$REGION" --project "$PROJECT_ID" \
+    --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale")' 2>/dev/null) \
+    || die "could not read the live maximum of instances of $name"
+  service_max=$(gcloud run services describe "$name" --region "$REGION" --project "$PROJECT_ID" \
+    --format='value(metadata.annotations."run.googleapis.com/maxScale")' 2>/dev/null) \
+    || die "could not read the live service maximum of instances of $name"
+  [[ $revision_max == "$want" ]] || die "the live maximum of instances of $name is not $want"
+  [[ $service_max == "$want" ]] || die "the live service maximum of instances of $name is not $want"
+}
+
 step_deploy() {
   STEP="deploy"
-  local step url max concurrency
+  local step url concurrency
   for step in $SEL_STEPS; do
     progress "Deploying the service linkcast-step-${step}-${ENVIRONMENT} and reading it back (usually 1-2 minutes)..."
     say "log: $LOGDIR/deploy-${step}.log"
@@ -438,7 +452,7 @@ step_deploy() {
       --no-allow-unauthenticated \
       --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@MOCK_STEPS=${MOCK_STEPS}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@TTS_VOICE=${TTS_VOICE}@ABSTRACT_MODEL=${ABSTRACT_MODEL}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}" \
       --timeout=600 \
-      --min-instances=0 --max-instances="$STEP_MAX_INSTANCES" --concurrency="$STEP_CONCURRENCY" \
+      --min-instances=0 --max-instances="$STEP_MAX_INSTANCES" --max="$STEP_MAX_INSTANCES" --concurrency="$STEP_CONCURRENCY" \
       --memory=512Mi --cpu=1 --cpu-throttling \
       </dev/null >"$LOGDIR/deploy-${step}.log" 2>&1 || die "the deploy of the $step service failed"
     url=$(gcloud run services describe "linkcast-step-${step}-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
@@ -452,13 +466,10 @@ step_deploy() {
       mp3) STEP_URL_MP3=$url ;;
       feed) STEP_URL_FEED=$url ;;
     esac
-    max=$(gcloud run services describe "linkcast-step-${step}-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
-      --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale")' 2>/dev/null) \
-      || die "could not read the live maximum of instances of $step"
+    check_live_maxima "linkcast-step-${step}-${ENVIRONMENT}" "$STEP_MAX_INSTANCES"
     concurrency=$(gcloud run services describe "linkcast-step-${step}-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
       --format='value(spec.template.spec.containerConcurrency)' 2>/dev/null) \
       || die "could not read the live concurrency of $step"
-    [[ $max == "$STEP_MAX_INSTANCES" ]] || die "the live maximum of instances of $step is not $STEP_MAX_INSTANCES"
     [[ $concurrency == "$STEP_CONCURRENCY" ]] || die "the live concurrency of $step is not $STEP_CONCURRENCY"
     progress_done
   done
@@ -492,8 +503,9 @@ step_deploy() {
       --allow-unauthenticated \
       --set-secrets="API_SECRET=linkcast-api-secret-${ENVIRONMENT}:latest" \
       --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT},ENVIRONMENT=${ENVIRONMENT},DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}" \
-      --min-instances=0 --max-instances=1 --concurrency=1 \
+      --min-instances=0 --max-instances=1 --max=1 --concurrency=1 \
       </dev/null >"$LOGDIR/deploy-entry.log" 2>&1 || die "the deploy of the entry function failed"
+    check_live_maxima "linkcast-entry-${ENVIRONMENT}" 1
     progress_done
   fi
 
@@ -511,11 +523,12 @@ step_deploy() {
       --set-secrets="NOTION_TOKEN=linkcast-notion-token-${ENVIRONMENT}:latest" \
       --set-env-vars="^@^WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT}@ENVIRONMENT=${ENVIRONMENT}@DIGEST_MAX_ITEMS=${DIGEST_MAX_ITEMS}@NOTION_VERSION=${NOTION_VERSION}@DIGEST_PARENT_PAGE_ID=${DIGEST_PARENT_PAGE_ID}@DIGEST_TITLE_PREFIX=${DIGEST_TITLE_PREFIX}" \
       --timeout=300 \
-      --min-instances=0 --max-instances=1 --concurrency=1 \
+      --min-instances=0 --max-instances=1 --max=1 --concurrency=1 \
       </dev/null >"$LOGDIR/deploy-digest-reader.log" 2>&1 || die "the deploy of the digest reader failed"
     url=$(gcloud run services describe "linkcast-digest-reader-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
       --format='value(status.url)' 2>/dev/null) || die "could not read the address of the digest reader"
     [[ -n $url ]] || die "the address of the digest reader is empty"
+    check_live_maxima "linkcast-digest-reader-${ENVIRONMENT}" 1
     progress_done
 
     progress "Creating or updating the scheduler job linkcast-digest-reader-${ENVIRONMENT} (a few seconds)..."

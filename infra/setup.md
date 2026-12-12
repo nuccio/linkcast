@@ -278,27 +278,29 @@ gcloud run deploy linkcast-feed-dev \
   --service-account="linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
   --set-env-vars="AUDIO_BUCKET=$BUCKET_NAME,AUDIO_PREFIX=dev/,FEED_TITLE=LinkCast (dev)" \
   --set-secrets=FEED_TOKEN=feed-token-dev:latest \
-  --min-instances=0 --max-instances=1 \
+  --min-instances=0 --max-instances=1 --max=1 \
   --memory=512Mi --cpu=1 --cpu-throttling \
   --allow-unauthenticated
 ```
 
 Expected: `Service [linkcast-feed-dev] revision [linkcast-feed-dev-00001-...] has been deployed and is serving 100 percent of traffic.` and a line `Service URL: ...`. Public access (`roles/run.invoker` for `allUsers` on this service only) is needed because a podcast app cannot log in; the token is the protection. If the command asks to enable an API or to create a repository, answer no and stop: it means a step above was missed.
 
-**`--max-instances=1` must be in the command.** Without it Cloud Run applies its own default maximum (the first setup ended up with 20), and the cost ceiling of the design is lost. Check the maximum of the live revision; the expected output is `1`:
+**`--max-instances=1` and `--max=1` must be in the command.** Without them Cloud Run applies its own default maximum (the first setup ended up with 20), and the cost ceiling of the design is lost. `--max-instances` is the maximum of the revision; `--max` is the maximum of the service, which would apply if several revisions served traffic at once. Check both values of the live service; the expected output is `1` for each:
 
 ```bash
 gcloud run services describe linkcast-feed-dev --region="$REGION" \
   --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale")'
+gcloud run services describe linkcast-feed-dev --region="$REGION" \
+  --format='value(metadata.annotations."run.googleapis.com/maxScale")'
 ```
 
-If it prints `1`, you are done. If it prints another value, run this fix:
+If both print `1`, you are done. If one prints another value, run this fix:
 
 ```bash
-gcloud run services update linkcast-feed-dev --region="$REGION" --max-instances=1
+gcloud run services update linkcast-feed-dev --region="$REGION" --max-instances=1 --max=1
 ```
 
-A second way to read the value is the console: Cloud Run, the service `linkcast-feed-dev`, Revisions. The `--format` path above is verified on the first run; if it prints nothing, read the value in the console and, if it is not 1, run the fix above.
+A second way to read the values is the console: Cloud Run, the service `linkcast-feed-dev`, Revisions for the revision and the "Service scaling" tab for the service. The `--format` paths above are verified on the first run; if one prints nothing, read the value in the console and, if it is not 1, run the fix above.
 
 Keep the address in a shell variable of the same session:
 

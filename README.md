@@ -49,7 +49,7 @@ The pipeline reads the variables of `config/dev.env` or `config/prod.env` (the s
 | `STEP_MAX_RETRIES` | Retries of a transient error of a step, set in the workflow. |
 | `STEP_TIMEOUT_SECONDS` | The wait for one call of a step, set in the workflow (540 in dev; the step services have a Cloud Run timeout of 600). |
 | `STEP_RETRY_WAIT_SECONDS` | The wait before a retry, set in the workflow. |
-| `STEP_MAX_INSTANCES`, `STEP_CONCURRENCY` | Deploy settings of each step service (`--max-instances`, `--concurrency`). |
+| `STEP_MAX_INSTANCES`, `STEP_CONCURRENCY` | Deploy settings of each step service (`--max-instances` for the revision and `--max` for the service, `--concurrency`). |
 | `DAILY_EPISODE_LIMIT` | Links accepted per calendar day in Europe/Rome by the entry function (`50` in dev, `20` in prod). Over it, `POST /links` answers `429` (`daily limit of <N> links reached`) and starts no execution. The counter is the Firestore document `daily_limits/<environment>-<YYYY-MM-DD>`. The entry refuses to start without it and `ENVIRONMENT`. |
 | `DIGEST_MAX_ITEMS` | Executions the digest reader starts per calendar day in Europe/Rome (`20` in dev, `5` in prod); in `config/`. Items over it are recorded as `not sent: digest limit`. |
 | `NOTION_VERSION` | The Notion API version the digest reader sends (`2022-06-28`); in `config/`. |
