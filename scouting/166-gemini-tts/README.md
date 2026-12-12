@@ -36,3 +36,35 @@ Style prompts (in English, the voice is asked for Italian by `languageCode: it-I
 - `host`: calm, engaging podcast host, natural Italian intonation, short pauses between ideas.
 - `journalist`: radio journalist reading a feature, clear steady pace, stress on key terms.
 - `plain`: "Read the following text aloud in Italian, naturally."
+
+## Result so far: stopped, the key is refused for Gemini-TTS
+
+Run on 2026-12-12. The Translation calls (10 requests, the three articles) and the Chirp 3 HD probe worked. The first Gemini-TTS probe, `gemini-2.5-flash-tts` with the scouting key, returned `HTTP 403 PERMISSION_DENIED`: the permission `aiplatform.endpoints.predict` is denied on `publishers/google/models/gemini-2.5-flash-tts`. The Gemini-TTS documentation says the same: "To be able to use Gemini-TTS, `aiplatform.endpoints.predict` permission is required for the model endpoint" (role `roles/aiplatform.user`). So the models go through Vertex AI (the Vertex AI API, `aiplatform.googleapis.com`), which the key is not restricted to and which is not Cloud Text-to-Speech alone. This is a new API: no workaround was tried (the full synthesis was not run, nothing else was called). The maintainer decides whether to add the Vertex AI API to the key's restrictions (or use their own login for a short run, as `scouting/README.md` allows for calls that need an identity).
+
+## Limits (official documentation, checked 2026-12-12)
+
+| Limit | Gemini-TTS (2.5 Flash, 2.5 Pro) | Chirp 3 HD (pipeline today) |
+| --- | --- | --- |
+| Text field | 4,000 bytes | 5,000 bytes (`TTS_CHUNK_BYTES` 4,500) |
+| Style prompt | 4,000 bytes; text plus prompt at most 8,000 bytes | none |
+| Output | about 655 seconds per request, then truncated | none |
+| 3.1 Flash (preview) | limits in tokens: 8,192 in, 16,384 out | |
+
+Changes that `text.py` and `audio.py` would need: a second constant `GEMINI_TTS_CHUNK_BYTES` of about 3,900, the prompt sent with every chunk (the same prompt keeps the style stable across chunks), the voice as `name` `Sadachbia` plus `model_name`, the pipeline's `google-cloud-texttospeech` at least 2.29, and `roles/aiplatform.user` for the audio step's service account (an IAM change, so an issue agreed with the maintainer). Chunks of 3,900 bytes are about 4 minutes of audio, so one request never reaches the 655-second cut.
+
+## Prices
+
+From the [official price list](https://cloud.google.com/text-to-speech/pricing), 2026-12-12. Audio tokens are 25 per second of audio. A 10-minute episode is about 9,500 characters of Italian text (about 3,000 text tokens) and 15,000 audio tokens.
+
+| Model | Input | Output | 10-minute episode |
+| --- | --- | --- | --- |
+| Chirp 3 HD | 30 USD per million characters | | about 0.29 USD (the first million characters a month are free) |
+| `gemini-2.5-flash-tts` | 0.50 USD per million text tokens | 10 USD per million audio tokens | about 0.15 USD |
+| `gemini-2.5-pro-tts` | 1 USD per million text tokens | 20 USD per million audio tokens | about 0.30 USD |
+| `gemini-3.1-flash-tts-preview` | 1 USD per million text tokens | 20 USD per million audio tokens | about 0.30 USD |
+
+No free quota for Gemini-TTS. The prompt adds a few hundred tokens per request, negligible. Gemini 3.8 Flash TTS is not on the Cloud Text-to-Speech API (only on the Agent Platform API).
+
+## Recommendation (provisional, nothing heard yet)
+
+Cost is not the obstacle: 2.5 Flash is about half of Chirp 3 HD per episode and 2.5 Pro or 3.1 Flash about the same. The obstacle is access: Gemini-TTS needs Vertex AI permissions, so the key must be extended (or a login used) before anyone can listen. Once access is granted, `python3 -I scouting/166-gemini-tts/samples.py synth` produces the 16 samples (about 35 requests, under 3 USD) and the maintainer chooses by listening.
