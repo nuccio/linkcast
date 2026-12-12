@@ -144,7 +144,7 @@ The script takes the latest `main`, asks you to type `deploy`, builds the six st
 After the first deploy, once:
 
 ```bash
-for step in extraction translation audio mp3 feed; do
+for step in extraction translation audio abstract mp3 feed; do
   gcloud run services add-iam-policy-binding "linkcast-step-$step-dev" \
     --region="$REGION" \
     --member="serviceAccount:linkcast-workflow-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
@@ -303,6 +303,17 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" \
 
 The three commands are all there is to do here. The first enables `aiplatform.googleapis.com`; the other two give roles to `linkcast-step-dev`, the service account of the pipeline steps of `dev`, the same one that got the bucket and Cloud Translation grants in "Pipeline 8": `roles/aiplatform.user`, so the `abstract` step can call Gemini, and `roles/datastore.viewer`, read-only, so it can read the document `settings/dev` with the Gemini model, never write. Expected: the first command reports the API enabled; each of the other two prints the project policy, which lists the new binding for `serviceAccount:linkcast-step-dev@...`, so after the third both bindings are there.
 
+The workflow account also needs to call the new service, as it does for the other steps in "Pipeline 6". After the deploy of the step (the service must exist), once:
+
+```bash
+gcloud run services add-iam-policy-binding "linkcast-step-abstract-dev" \
+  --region="$REGION" \
+  --member="serviceAccount:linkcast-workflow-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/run.invoker"
+```
+
+Expected: the updated policy of the service, which lists `serviceAccount:linkcast-workflow-dev@...` as `roles/run.invoker`. Without it the workflow gets `HTTP 403` ("The IAM principal lacks run.routes.invoke") from the step. If you ran `for step in ...` of "Pipeline 6" with the six steps after the deploy, this is already done.
+
 Later, not now: run the two grants for `linkcast-step-prod` only when the step stops being a mock in `prod`. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
 
 Cost: under 0.001 USD of Gemini per link sent without a brief (about 150 tokens in and out at the price of `gemini-3.5-flash-lite`, on the official price page), plus at most 500 characters of Text-to-Speech, about 0.015 USD. A link with a brief costs nothing more.
@@ -330,7 +341,7 @@ scripts/send-link.sh "https://example.com/another-article"
 - [ ] In the podcast app (Castamatic) both episodes are titled `<site name> - <article title>` (the host of the address when the page names no site), and the notes show the original title as a clickable link to the article, a blank line and the abstract: the brief for the first link, an Italian summary for the second. If the link is not clickable in the app, note it on issue #159: the feed service can add `content:encoded` with the same HTML.
 - [ ] The audio of both starts with the abstract, then the article. A link with a brief does not call Gemini.
 - [ ] The Gemini model is a setting: `./linkcast-ctl.sh settings show --env dev` prints it (`default` from `config/dev.env` until you set one), and `./linkcast-ctl.sh settings set abstract_model <model id> --env dev` changes it with no deploy ([ctl.md](ctl.md)).
-- [ ] If an episode has no abstract and the log of `linkcast-step-abstract-dev` has `abstract <link id> empty: HTTP 403` (or `404`, `401`), the role or the model id is wrong: check the two grants above and the model of `settings show`. An empty abstract never fails the episode.
+- [ ] If an episode has no abstract and the log of `linkcast-step-abstract-dev` has `abstract <link id> empty: HTTP 403` (or `404`, `401`), the role or the model id is wrong: check the two grants above and the model of `settings show`. An empty abstract never fails the episode. A `403` from Workflows itself ("The IAM principal lacks run.routes.invoke") that fails the run at the step is another cause: the `roles/run.invoker` grant of `linkcast-workflow-dev` on `linkcast-step-abstract-dev` above is missing.
 
 ## Sending links from the digest
 
@@ -597,7 +608,7 @@ gcloud storage ls "gs://$BUCKET_NAME/"
 Only if you want to remove the skeleton. The lines are for `dev`; if `prod` was set up, run the ones that name `dev` again with `prod`:
 
 ```bash
-for step in extraction translation audio mp3 feed; do
+for step in extraction translation audio abstract mp3 feed; do
   gcloud run services delete "linkcast-step-$step-dev" --region="$REGION" --quiet
 done
 gcloud run services delete linkcast-entry-dev --region="$REGION" --quiet
