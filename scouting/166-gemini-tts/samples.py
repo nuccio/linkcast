@@ -7,6 +7,11 @@ Standard library only. Run from anywhere:
     python3 -I scouting/166-gemini-tts/samples.py translate
     python3 -I scouting/166-gemini-tts/samples.py synth
 
+With `--auth gcloud` (or `--auth stdin`, the token on standard input) the script uses the
+maintainer's own login instead of the scouting key: a bearer token in the Authorization header
+only, and `--project PROJECT_ID` as the quota project. No key is read in that case. The token is
+never printed, never put in a URL and never written to a file.
+
 The API key is read from ~/.config/linkcast/scouting.env by this script only and is sent in
 the X-Goog-Api-Key header only (scouting/README.md). Nothing about the key is ever printed.
 Articles come from scouting/test-pages/data/ (local, ignored by git); the Italian text, the
@@ -18,6 +23,7 @@ import base64
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import time
 import urllib.error
@@ -91,14 +97,44 @@ def api_key() -> str:
     return key
 
 
+AUTH = {"mode": "key", "project": "", "stdin_token": ""}
+
+
+def bearer_token() -> str:
+    if AUTH["mode"] == "stdin":
+        if not AUTH["stdin_token"]:
+            AUTH["stdin_token"] = sys.stdin.readline().strip()
+        token = AUTH["stdin_token"]
+    else:  # a fresh token for each request: it lives an hour, a run can be longer
+        try:
+            token = subprocess.run(
+                ["gcloud", "auth", "print-access-token"],
+                capture_output=True, text=True, timeout=60, check=True,
+            ).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            token = ""
+    if not token:
+        sys.exit("cannot run: no access token (is gcloud logged in?)")
+    return token
+
+
+def auth_headers() -> dict:
+    if AUTH["mode"] == "key":
+        return {"X-Goog-Api-Key": api_key()}
+    headers = {"Authorization": f"Bearer {bearer_token()}"}
+    if AUTH["project"]:
+        headers["X-Goog-User-Project"] = AUTH["project"]
+    return headers
+
+
 def post(url: str, body: dict) -> dict:
-    """POST JSON with the key in the header; retry rate limits and server errors."""
+    """POST JSON with the credentials in a header; retry rate limits and server errors."""
     data = json.dumps(body).encode("utf-8")
     for attempt in range(4):
         request = urllib.request.Request(
             url,
             data=data,
-            headers={"Content-Type": "application/json", "X-Goog-Api-Key": api_key()},
+            headers={"Content-Type": "application/json", **auth_headers()},
         )
         try:
             with urllib.request.urlopen(request, timeout=300) as response:
@@ -219,6 +255,17 @@ def synth() -> None:
 COMMANDS = {"plan": plan, "probe": probe, "translate": translate_articles, "synth": synth}
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2 or sys.argv[1] not in COMMANDS:
-        sys.exit(f"usage: samples.py {'|'.join(COMMANDS)}")
-    COMMANDS[sys.argv[1]]()
+    args = sys.argv[1:]
+    usage = f"usage: samples.py {'|'.join(COMMANDS)} [--auth gcloud|stdin --project PROJECT_ID]"
+    command = args.pop(0) if args and not args[0].startswith("--") else ""
+    while args:
+        flag = args.pop(0)
+        if flag == "--auth" and args and args[0] in ("gcloud", "stdin"):
+            AUTH["mode"] = args.pop(0)
+        elif flag == "--project" and args:
+            AUTH["project"] = args.pop(0)
+        else:
+            sys.exit(usage)
+    if command not in COMMANDS:
+        sys.exit(usage)
+    COMMANDS[command]()

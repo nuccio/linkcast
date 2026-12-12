@@ -10,9 +10,9 @@ Question of [#166](https://github.com/nuccio/linkcast/issues/166): does Gemini-T
 | --- | --- | --- |
 | `translate` | Cloud Translation v2 `translate` (the NMT model that `translation.py` also uses), chunks of 5,000 bytes as in the pipeline | about 9 requests, about 25,000 characters |
 | `probe` | Cloud Text-to-Speech `text:synthesize`, a one-sentence request per model | 4 requests |
-| `synth` | Cloud Text-to-Speech `text:synthesize` | about 35 requests, about 120,000 characters of Italian text in all |
+| `synth` | Cloud Text-to-Speech `text:synthesize` | 43 requests, about 144,000 bytes of Italian text in all |
 
-The `synth` calls are 4 voices or models (Chirp 3 HD `it-IT-Chirp3-HD-Sadachbia` as the baseline, `gemini-2.5-flash-tts`, `gemini-2.5-pro-tts`, `gemini-3.1-flash-tts-preview`, the Gemini ones with the voice `Sadachbia` and the style prompt `host`) on 3 articles, plus 2 extra prompts (`journalist`, `plain`) on `gemini-2.5-pro-tts` for 2 articles. The estimated cost is under 3 USD (see [Prices](#prices)). Finished requests are cached in the output folder, so a second run does not pay twice. A larger run is agreed with the maintainer first.
+The `synth` calls are 4 voices or models (Chirp 3 HD `it-IT-Chirp3-HD-Sadachbia` as the baseline, `gemini-2.5-flash-tts`, `gemini-2.5-pro-tts`, `gemini-3.1-flash-tts-preview`, the Gemini ones with the voice `Sadachbia` and the style prompt `host`) on 3 articles, plus 2 extra prompts (`journalist`, `plain`) on `gemini-2.5-pro-tts` for 2 articles. The estimated cost is about 4 USD, about 3 USD if the Chirp 3 HD part falls in the free monthly quota (see [Prices](#prices)). Finished requests are cached in the output folder, so a second run does not pay twice. A larger run is agreed with the maintainer first.
 
 Articles (titles and links in [`scouting/articles.md`](../articles.md)), cut at a paragraph so that one is short, one medium and one long:
 
@@ -67,4 +67,34 @@ No free quota for Gemini-TTS. The prompt adds a few hundred tokens per request, 
 
 ## Recommendation (provisional, nothing heard yet)
 
-Cost is not the obstacle: 2.5 Flash is about half of Chirp 3 HD per episode and 2.5 Pro or 3.1 Flash about the same. The obstacle is access: Gemini-TTS needs Vertex AI permissions, so the key must be extended (or a login used) before anyone can listen. Once access is granted, `python3 -I scouting/166-gemini-tts/samples.py synth` produces the 16 samples (about 35 requests, under 3 USD) and the maintainer chooses by listening.
+Cost is not the obstacle: 2.5 Flash is about half of Chirp 3 HD per episode and 2.5 Pro or 3.1 Flash about the same. The obstacle is access: Gemini-TTS needs Vertex AI permissions, so the key must be extended (or a login used) before anyone can listen. Once access is granted, `python3 -I scouting/166-gemini-tts/samples.py synth` produces the 16 samples (43 requests, about 4 USD) and the maintainer chooses by listening.
+
+## Run with the maintainer's own login (decided 2026-12-12)
+
+The scouting key cannot call Gemini-TTS, so the maintainer runs the synthesis with their own Google login, as for Long Audio in [`scouting/README.md`](../README.md). The script has `--auth gcloud`: it asks `gcloud auth print-access-token` for a token before each request, sends it only in the `Authorization: Bearer` header (with `X-Goog-User-Project` set to `--project`), and uses no API key, no service account key and no ADC file. It never prints the token, puts it in a URL or writes it to a file. `--auth stdin` reads the token from standard input instead. Sessions never run this command and never call `gcloud`.
+
+What the account needs:
+
+- The permission `aiplatform.endpoints.predict` on the project; a project owner already has it (otherwise `roles/aiplatform.user`).
+- `serviceusage.services.use` on the project, for `--project` (an owner has it too).
+- Possibly the Vertex AI API (`aiplatform.googleapis.com`) enabled in the project. The 403 above names a resource of `aiplatform.googleapis.com`, so the models probably need it. Whether it is enabled is not known to this branch. To check, with a read-only command: `gcloud services list --enabled --project "$PROJECT_ID" | grep aiplatform`. **If it is not listed, enabling it is the maintainer's choice (a new API on the project), and the steps stop there.**
+
+Steps, in the maintainer's own terminal, from the repository root (`$PROJECT_ID` is the variable of `setup.sh`):
+
+```bash
+gcloud auth login
+```
+
+```bash
+python3 -I scouting/166-gemini-tts/samples.py probe --auth gcloud --project "$PROJECT_ID"
+```
+
+```bash
+python3 -I scouting/166-gemini-tts/samples.py synth --auth gcloud --project "$PROJECT_ID"
+```
+
+```bash
+gcloud auth revoke
+```
+
+`probe` makes 4 short requests (one per model) and shows whether the account can use each. `synth` makes 43 synthesis requests (the translation is already done and cached) and costs about 4 USD; it writes the MP3 files to `~/linkcast-scouting/166-gemini-tts/`, named `<article>-<sample>.mp3` (for example `02-gemini25pro-host.mp3`). Finished requests are cached under `chunks/`, so a rerun after an error pays only for what is missing.
