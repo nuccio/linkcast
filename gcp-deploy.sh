@@ -147,7 +147,7 @@ step_confirm() {
   # marker of the pull never skips it.
   STEP="confirm"
   say "This run will: read setup.sh and config/${ENVIRONMENT}.env as data, build the image of this commit"
-  say "with Cloud Build, deploy the service ${SERVICE} with --max-instances=1, run the checks,"
+  say "with Cloud Build, deploy the service ${SERVICE} with --max-instances=1 --max=1, run the checks,"
   say "then disable Cloud Build and delete its bucket. It never logs in or out of gcloud."
   local answer=""
   printf 'Type deploy to continue: '
@@ -276,16 +276,22 @@ step_deploy() {
     --service-account="$SA" \
     --update-env-vars="AUDIO_BUCKET=${BUCKET_NAME},AUDIO_PREFIX=${ENVIRONMENT}/,FEED_TITLE=${FEED_TITLE}" \
     --set-secrets="FEED_TOKEN=feed-token-${ENVIRONMENT}:latest" \
-    --min-instances=0 --max-instances=1 \
+    --min-instances=0 --max-instances=1 --max=1 \
     --memory=512Mi --cpu=1 --cpu-throttling \
     </dev/null >"$LOGDIR/deploy.log" 2>&1 || die "the deploy failed"
   progress_done
-  local max
-  progress "Reading the live maximum of instances (a few seconds)..."
+  local max service_max
+  progress "Reading the live maxima of instances (a few seconds)..."
   max=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
     --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale")' 2>/dev/null) \
     || die "could not read the live maximum of instances"
   [[ $max == "1" ]] || die "the live maximum of instances is not 1"
+  # The service-level maximum (#174): without it Cloud Run's default of 20 would
+  # apply as soon as several revisions served traffic.
+  service_max=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
+    --format='value(metadata.annotations."run.googleapis.com/maxScale")' 2>/dev/null) \
+    || die "could not read the live service maximum of instances"
+  [[ $service_max == "1" ]] || die "the live service maximum of instances is not 1"
   progress_done
 }
 

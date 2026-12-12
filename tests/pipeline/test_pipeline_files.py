@@ -86,7 +86,7 @@ def test_each_step_has_its_own_dockerfile_and_is_deployed_with_the_limits():
         text = (folder / f"{step}.Dockerfile").read_text(encoding="utf-8")
         assert f"linkcast.pipeline.{step}:create_app()" in text
     deploy = command(script_code(), 'gcloud run deploy "linkcast-step-')
-    assert '--max-instances="$STEP_MAX_INSTANCES"' in deploy
+    assert '--max-instances="$STEP_MAX_INSTANCES" --max="$STEP_MAX_INSTANCES"' in deploy
     assert '--concurrency="$STEP_CONCURRENCY"' in deploy
     assert "--image=" in deploy and "--no-allow-unauthenticated" in deploy
     assert "--allow-unauthenticated" not in deploy.replace("--no-allow-unauthenticated", "")
@@ -315,7 +315,7 @@ def test_cleanup_deletes_the_logs_bucket_and_the_run_sources_bucket():
 
 def test_entry_is_deployed_one_request_at_a_time_with_the_daily_limit():
     deploy = command(script_code(), 'gcloud run deploy "linkcast-entry-')
-    assert "--max-instances=1" in deploy
+    assert "--max-instances=1 --max=1" in deploy
     assert "--concurrency=1" in deploy
     assert "ENVIRONMENT=${ENVIRONMENT}" in deploy
     assert "DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}" in deploy
@@ -624,7 +624,7 @@ def test_digest_reader_is_private_with_its_account_and_secret():
     assert '--service-account="linkcast-digest-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com"' in deploy
     assert deploy.count("--set-secrets") == 1
     assert '--set-secrets="NOTION_TOKEN=linkcast-notion-token-${ENVIRONMENT}:latest"' in deploy
-    assert "--max-instances=1" in deploy and "--concurrency=1" in deploy
+    assert "--max-instances=1 --max=1" in deploy and "--concurrency=1" in deploy
     env_vars = re.search(r'--set-env-vars="\^@\^([^"]*)"', deploy).group(1).split("@")
     assert [v.split("=", 1)[0] for v in env_vars] == [
         "WORKFLOW", "ENVIRONMENT", "DIGEST_MAX_ITEMS", "NOTION_VERSION",
@@ -735,3 +735,18 @@ def test_runbook_abstract_step_has_invoker_grant():
     grant = command(section, 'gcloud run services add-iam-policy-binding "linkcast-step-abstract-dev"')
     assert "serviceAccount:linkcast-workflow-dev@" in grant
     assert "--role=\"roles/run.invoker\"" in grant
+
+
+def test_every_service_has_its_live_maxima_checked_at_both_levels():
+    # #174: the revision maximum (--max-instances) and the service maximum
+    # (--max) are read back after the deploy, for the steps, the entry and the
+    # digest reader.
+    code_text = script_code()
+    helper = code_text.split("check_live_maxima() {", 1)[1].split("\n}\n", 1)[0]
+    assert 'autoscaling.knative.dev/maxScale' in helper
+    assert 'metadata.annotations."run.googleapis.com/maxScale"' in helper
+    assert '[[ $revision_max == "$want" ]]' in helper
+    assert '[[ $service_max == "$want" ]]' in helper
+    assert 'check_live_maxima "linkcast-step-${step}-${ENVIRONMENT}" "$STEP_MAX_INSTANCES"' in code_text
+    assert 'check_live_maxima "linkcast-entry-${ENVIRONMENT}" 1' in code_text
+    assert 'check_live_maxima "linkcast-digest-reader-${ENVIRONMENT}" 1' in code_text

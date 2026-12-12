@@ -101,6 +101,14 @@ gcloud run services get-iam-policy linkcast-digest-reader-dev --region="$REGION"
 
 Expected: the policy has `roles/run.invoker` for `linkcast-digest-dev` only, and no `allUsers`. A later deploy keeps the grant.
 
+The deploy reads back both maxima of instances and stops if either is not `1`. To see them yourself:
+
+```bash
+gcloud run services describe linkcast-digest-reader-dev --region="$REGION" --project="$PROJECT_ID" --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale",metadata.annotations."run.googleapis.com/maxScale")'
+```
+
+Expected: `1` and `1`, the maximum of the revision and the maximum of the service.
+
 ## Reader 5: Test run
 
 On a day with a digest page, start the job by hand and read what the reader did:

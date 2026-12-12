@@ -200,6 +200,15 @@ def test_deploy_flags_and_live_maximum():
     assert re.search(r'\[\[ \$max == "1" \]\]', text)
 
 
+def test_service_level_maximum_is_set_and_checked():
+    # #174: --max-instances sets the revision; --max sets the service, which
+    # would otherwise stay at Cloud Run's default of 20.
+    text = code()
+    assert "--min-instances=0 --max-instances=1 --max=1" in text
+    assert 'metadata.annotations."run.googleapis.com/maxScale"' in text
+    assert re.search(r'\[\[ \$service_max == "1" \]\]', text)
+
+
 def test_every_gcloud_command_names_the_project():
     text = code()
     assert text.count("--project") >= len(

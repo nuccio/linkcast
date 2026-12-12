@@ -191,10 +191,12 @@ Checks of the skeleton:
 - [ ] In the console, the Firestore document of the link has `status` `processed` and `stage` `feed`.
 - [ ] A link with `mock_reject` in its URL has only the `request/` and `outcome/` files, and no step rows. Its rows are `register` `rejected` and `finish` `rejected`, and its `status` is `rejected`.
 - [ ] A link with `?mock_fail=translation:permanent` in its URL has files up to `extraction/`, plus `outcome/`, which says it failed at `translation`. It has a `failed` row for `translation`, and its `status` is `failed`.
-- [ ] Each step service has the limits of `config/dev.env`, maximum instances 1 and concurrency 8:
+- [ ] Each step service has the limits of `config/dev.env`: maximum instances 1, for the revision and for the service, and concurrency 8. Expected for each of the six: `1`, `1` and `8`:
 
   ```bash
-  gcloud run services describe linkcast-step-extraction-dev --region="$REGION" --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale",spec.template.spec.containerConcurrency)'
+  for step in extraction translation audio abstract mp3 feed; do
+    gcloud run services describe "linkcast-step-$step-dev" --region="$REGION" --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale",metadata.annotations."run.googleapis.com/maxScale",spec.template.spec.containerConcurrency)'
+  done
   ```
 
 - [ ] The daily limit: the entry accepts `DAILY_EPISODE_LIMIT` links per calendar day in Rome (`50` in `config/dev.env`), counting the ones already sent today, and answers `429` with `{"error":"daily limit of 50 links reached"}` to the next, with no new execution. Send links until the first `429`:
@@ -207,10 +209,10 @@ Checks of the skeleton:
 - [ ] The entry runs one request at a time on one instance:
 
   ```bash
-  gcloud run services describe linkcast-entry-dev --region="$REGION" --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale",spec.template.spec.containerConcurrency)'
+  gcloud run services describe linkcast-entry-dev --region="$REGION" --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale",metadata.annotations."run.googleapis.com/maxScale",spec.template.spec.containerConcurrency)'
   ```
 
-  Expected: `1` and `1`.
+  Expected: `1`, `1` and `1`: the maximum of the revision, the maximum of the service and the concurrency.
 - [ ] The token is required. A call with no `Authorization` header, and one with a wrong value, answer `401` with `{"error":"unauthorized"}`, start no execution and are not counted against the daily limit:
 
   ```bash
@@ -502,7 +504,7 @@ gcloud run deploy linkcast-feed-dev \
   --service-account="linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
   --set-env-vars="AUDIO_BUCKET=$BUCKET_NAME,AUDIO_PREFIX=dev/,FEED_TITLE=LinkCast (dev)${COVER:+,COVER_FILE=$COVER}" \
   --set-secrets=FEED_TOKEN=feed-token-dev:latest \
-  --min-instances=0 --max-instances=1 \
+  --min-instances=0 --max-instances=1 --max=1 \
   --memory=512Mi --cpu=1 --cpu-throttling \
   --allow-unauthenticated
 ```
