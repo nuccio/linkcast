@@ -1,0 +1,255 @@
+"""Monthly cost of each model at LinkCast's real volume, with the free tiers.
+
+Standard library only: python3 -I scouting/166-gemini-tts/costs.py
+
+Inputs, two read-only listings that the maintainer makes with their own login (this script never
+calls gcloud, and the files are never committed because they hold link ids):
+
+- OUT_DIR/usage/episodes.txt: `gcloud storage ls -l "gs://$BUCKET_NAME/dev/*.mp3"`
+- OUT_DIR/usage/translations.txt: `gcloud storage ls -l "gs://$PIPELINE_BUCKET/dev/translation/*"`
+
+Method (the maintainer's rules):
+1. Duration of an episode = MP3 size x 8 / bitrate. The bitrate is read from the frame header of
+   a Chirp 3 HD MP3 already on disk (07-chirp3hd.mp3).
+2. Episodes over 20 minutes are outliers: dropped from the mean, but counted, with their share of
+   the total minutes (the pipeline does not cut long articles, so they are paid for).
+3. No monthly volume is measured (less than a month of data): two scenarios are projected from the
+   mean episode, 5 a day (DIGEST_MAX_ITEMS=5, 150 a month) and 2 a day (60 a month).
+4. Characters per episode = the size in bytes of its Italian translation (matched by link id, the
+   file name; bytes are close to characters in Italian, so approximate) + the brief, 615 characters.
+5. Seconds per character of each model are measured on the brief 6 samples (the same 615
+   characters); a model with no brief sample uses the Chirp 3 HD ratio, and the table says so.
+
+Writes OUT_DIR/costs.json and OUT_DIR/costs.html (used by compare.py), prints a Markdown table.
+"""
+
+import html
+import importlib.util
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+OUT_DIR = Path(os.environ.get("SAMPLES_DIR", Path.home() / "linkcast-scouting" / "166-gemini-tts"))
+USAGE = OUT_DIR / "usage"
+OUTLIER_MINUTES = 20
+BRIEF_CHARS_EXTRA = 615  # the brief read before the article
+SCENARIOS = {"5 a day (150 a month)": 150, "2 a day (60 a month)": 60}
+
+# Official price lists, read on 2026-12-19.
+CHIRP_PER_CHAR = 30 / 1_000_000  # https://cloud.google.com/text-to-speech/pricing
+CHIRP_FREE_CHARS = 1_000_000  # per month, per billing account (dev, prod and scouting share it)
+TEXT_CHARS_PER_TOKEN = 4  # rough; the text tokens cost almost nothing
+AUDIO_TOKENS_PER_SECOND = 25
+# name -> (USD per million text tokens, USD per million audio tokens); Gemini-TTS has no free tier
+GEMINI = {
+    "gemini25flash": (0.50, 10.0),
+    "gemini25pro": (1.00, 20.0),
+    "gemini31flash": (1.00, 20.0),
+}
+# https://elevenlabs.io/pricing : plan, credits a month, USD a month; 1 credit is 1 character here
+ELEVEN_PLANS = [("Free", 10_000, 0), ("Starter", 30_000, 6), ("Creator", 121_000, 22), ("Pro", 600_000, 99),
+                ("Scale", 1_800_000, 299), ("Business", 6_000_000, 990)]
+MODEL_NAMES = {
+    "chirp3hd": "Chirp 3 HD", "gemini25flash": "gemini-2.5-flash-tts", "gemini25pro": "gemini-2.5-pro-tts",
+    "gemini31flash": "gemini-3.1-flash-tts-preview", "el-v3": "Eleven v3",
+    "el-multilingual2": "Eleven Multilingual v2", "el-flash25": "Eleven Flash v2.5", "el-v4": "Eleven v4",
+}
+
+# Layer III tables: MPEG-1 (44.1/48/32 kHz, 1152 samples a frame) and MPEG-2 or 2.5 (half the rate, 576 samples)
+_BITRATES = {
+    3: [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320],
+    2: [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160],
+}
+_RATES = {3: [44100, 48000, 32000], 2: [22050, 24000, 16000], 0: [11025, 12000, 8000]}
+
+
+def mp3_info(path: Path) -> tuple[int, float]:
+    """(bitrate of the first frame in bit/s, duration in seconds) of an MPEG layer III file."""
+    data = path.read_bytes()
+    pos = 0
+    if data[:3] == b"ID3":
+        pos = 10 + ((data[6] << 21) | (data[7] << 14) | (data[8] << 7) | data[9])
+    first_bitrate, seconds = 0, 0.0
+    while pos + 4 <= len(data):
+        b = data[pos : pos + 4]
+        if b[0] != 0xFF or (b[1] & 0xE0) != 0xE0:
+            pos += 1
+            continue
+        version, layer = (b[1] >> 3) & 3, (b[1] >> 1) & 3
+        bitrate_index, rate_index = b[2] >> 4, (b[2] >> 2) & 3
+        if version == 1 or layer != 1 or bitrate_index in (0, 15) or rate_index == 3:
+            pos += 1  # not a layer III frame
+            continue
+        mpeg1 = version == 3
+        bitrate = _BITRATES[3 if mpeg1 else 2][bitrate_index] * 1000
+        sample_rate = _RATES[version][rate_index]
+        samples = 1152 if mpeg1 else 576
+        first_bitrate = first_bitrate or bitrate
+        pos += samples // 8 * bitrate // sample_rate + ((b[2] >> 1) & 1)
+        seconds += samples / sample_rate
+    if not first_bitrate:
+        sys.exit(f"no MPEG audio frame in {path.name}")
+    return first_bitrate, seconds
+
+
+_LINE = re.compile(r"^\s*(\d+)\s+\S+\s+gs://\S+/([^/\s]+)\s*$")
+
+
+def listing(path: Path) -> dict[str, int]:
+    """link id (file name without extension) -> size in bytes, from `gcloud storage ls -l`."""
+    sizes = {}
+    for line in path.read_text(encoding="utf-8").splitlines():
+        match = _LINE.match(line)
+        if match:
+            sizes[match[2].rsplit(".", 1)[0]] = int(match[1])
+    return sizes
+
+
+def load_samples():
+    spec = importlib.util.spec_from_file_location("samples", HERE / "samples.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def seconds_per_char(samples) -> tuple[dict[str, float], dict[str, str], int]:
+    """Seconds of audio per character, per model, and where each ratio comes from."""
+    chars = len(samples.brief_text())
+    ratios, source = {}, {}
+    for key in MODEL_NAMES:
+        path = OUT_DIR / f"brief06-{key}.mp3"
+        if path.exists():
+            ratios[key], source[key] = mp3_info(path)[1] / chars, "brief 6 sample"
+    chirp = OUT_DIR / "07-chirp3hd.mp3"
+    if "chirp3hd" not in ratios:
+        if not chirp.exists() or not (OUT_DIR / "text" / "07.it.txt").exists():
+            sys.exit("need brief06-chirp3hd.mp3, or 07-chirp3hd.mp3 with text/07.it.txt")
+        ratios["chirp3hd"] = mp3_info(chirp)[1] / len(samples.italian(7))
+        source["chirp3hd"] = "article 7 Chirp 3 HD sample (no brief sample)"
+    for key in MODEL_NAMES:
+        if key not in ratios:
+            ratios[key], source[key] = ratios["chirp3hd"], "Chirp 3 HD ratio (no brief sample)"
+    return ratios, source, chars
+
+
+def plan_for(credits: float):
+    return next((p for p in ELEVEN_PLANS if p[1] >= credits), ELEVEN_PLANS[-1])
+
+
+def compute() -> dict:
+    episodes_file, translations_file = USAGE / "episodes.txt", USAGE / "translations.txt"
+    if not (episodes_file.exists() and translations_file.exists()):
+        sys.exit(f"missing listings in {USAGE}: episodes.txt and translations.txt (see the docstring)")
+    samples = load_samples()
+    bitrate, _ = mp3_info(OUT_DIR / "07-chirp3hd.mp3")
+    episodes, translations = listing(episodes_file), listing(translations_file)
+    minutes = {i: size * 8 / bitrate / 60 for i, size in episodes.items()}
+    kept = {i: m for i, m in minutes.items() if m <= OUTLIER_MINUTES}
+    outliers = {i: m for i, m in minutes.items() if m > OUTLIER_MINUTES}
+    matched = [i for i in kept if i in translations]
+    if not kept or not matched:
+        sys.exit("no episode left after the outliers, or no episode matches a translation by link id")
+    mean_minutes = sum(kept.values()) / len(kept)
+    mean_chars = sum(translations[i] + BRIEF_CHARS_EXTRA for i in matched) / len(matched)
+    ratios, source, brief_chars = seconds_per_char(samples)
+    inputs = {
+        "episodes": len(episodes), "outliers": len(outliers), "bitrate_kbps": bitrate // 1000,
+        "outlier_minutes_share": sum(outliers.values()) / sum(minutes.values()),
+        "mean_minutes": mean_minutes, "mean_chars": mean_chars, "matched": len(matched),
+        "mean_minutes_all": sum(minutes.values()) / len(minutes), "brief_chars": brief_chars,
+    }
+    models = {}
+    for key, name in MODEL_NAMES.items():
+        spc = ratios[key]
+        row = {"name": name, "ratio_source": source[key], "seconds_per_char": spc, "scenarios": {}}
+        for label, n in SCENARIOS.items():
+            chars = n * mean_chars
+            seconds = chars * spc
+            if key == "chirp3hd":
+                billed = max(0, chars - CHIRP_FREE_CHARS) * CHIRP_PER_CHAR
+                cost, plan = billed, ""
+            elif key in GEMINI:
+                text_price, audio_price = GEMINI[key]
+                billed = (chars / TEXT_CHARS_PER_TOKEN / 1e6 * text_price
+                          + seconds * AUDIO_TOKENS_PER_SECOND / 1e6 * audio_price)
+                cost, plan = billed, ""
+            else:
+                plan_name, _, price = plan_for(chars)
+                billed, cost, plan = max(0, chars - 10_000), price, plan_name
+            row["scenarios"][label] = {"minutes": seconds / 60, "chars": chars, "billed": billed, "cost": cost, "plan": plan}
+        free = CHIRP_FREE_CHARS if key == "chirp3hd" else 0 if key in GEMINI else 10_000
+        row["free_tier"] = free
+        row["free_stop_episodes"] = free / mean_chars
+        models[key] = row
+    return {"inputs": inputs, "models": models}
+
+
+def usd(v: float) -> str:
+    return f"{v:.2f} USD"
+
+
+FREE_TEXT = {
+    "chirp3hd": "1,000,000 characters a month, per billing account (dev, prod and scouting share it)",
+    "gemini": "none",
+    "el": "Free plan: 10,000 credits a month, non-commercial use only (Terms of Service of 2026-10-09)",
+}
+
+
+def table_rows(result: dict) -> list[list[str]]:
+    rows = []
+    for key, m in result["models"].items():
+        kind = "chirp3hd" if key == "chirp3hd" else "gemini" if key in GEMINI else "el"
+        cells = [m["name"], m["ratio_source"]]
+        scen = list(m["scenarios"].values())
+        cells.append(" / ".join(f"{s['minutes']:.0f}" for s in scen))
+        cells.append(" / ".join(f"{s['chars']:,.0f}" for s in scen))
+        cells.append(FREE_TEXT[kind])
+        if kind == "el":
+            cells.append(" / ".join(f"{s['billed']:,.0f} credits over 10,000" for s in scen))
+            cells.append(" / ".join(f"{usd(s['cost'])} ({s['plan']})" for s in scen))
+        else:
+            cells.append(" / ".join(usd(s["billed"]) for s in scen))
+            cells.append(" / ".join(usd(s["cost"]) for s in scen))
+        stop = m["free_stop_episodes"]
+        cells.append(f"{stop:.1f} episodes a month ({stop / 30:.1f} a day)" if m["free_tier"] else "no free tier")
+        rows.append(cells)
+    return rows
+
+
+HEADERS = ["Model", "Seconds per character from", "Minutes a month", "Characters a month", "Free tier",
+           "Billed above the free tier", "Monthly cost", "Free tier stops at"]
+
+
+def render(result: dict) -> tuple[str, str]:
+    i = result["inputs"]
+    scenarios = " and ".join(SCENARIOS)
+    lines = [
+        f"{i['episodes']} dev episodes listed, {i['outliers']} over {OUTLIER_MINUTES} minutes (outliers: "
+        f"{i['outlier_minutes_share']:.0%} of all minutes), MP3 bitrate {i['bitrate_kbps']} kbit/s.",
+        f"Mean of the others: {i['mean_minutes']:.1f} minutes and about {i['mean_chars']:,.0f} characters per episode "
+        f"(translation bytes of {i['matched']} matched episodes + {i['brief_chars']} for the brief; bytes are close to characters in Italian).",
+        f"Mean with the outliers: {i['mean_minutes_all']:.1f} minutes. Scenarios, projected from the mean episode: {scenarios}. "
+        "In each cell the first figure is 5 a day, the second 2 a day.",
+    ]
+    rows = table_rows(result)
+    md = "\n".join(f"- {line}" for line in lines) + "\n\n| " + " | ".join(HEADERS) + " |\n| " + " | ".join("---" for _ in HEADERS) + " |\n"
+    md += "\n".join("| " + " | ".join(r) + " |" for r in rows) + "\n"
+    page = "<h2>Monthly cost at LinkCast's volume</h2><ul>" + "".join(f"<li>{html.escape(line)}</li>" for line in lines) + "</ul>"
+    page += "<table><tr>" + "".join(f"<th>{html.escape(h)}" for h in HEADERS) + "</tr>"
+    page += "".join("<tr>" + "".join(f"<td>{html.escape(c)}</td>" for c in r) + "</tr>" for r in rows) + "</table>"
+    return md, page
+
+
+def main() -> None:
+    result = compute()
+    md, page = render(result)
+    (OUT_DIR / "costs.json").write_text(json.dumps(result, indent=1), encoding="utf-8")
+    (OUT_DIR / "costs.html").write_text(page, encoding="utf-8")
+    print(md)
+
+
+if __name__ == "__main__":
+    main()

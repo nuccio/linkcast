@@ -117,6 +117,8 @@ def main() -> None:
             provider, model, cost, limit = MODELS[key]
             voice = "Sadachbia" + ("" if sample == "chirp3hd" else f", prompt {sample.rsplit('-', 1)[-1]}")
             rows.insert(0, row(provider, model, voice, "Italian", f"our article text, article {number}", cost, limit, mp3.name))
+    costs_file = OUT_DIR / "costs.html"  # made by costs.py once the usage listings are there
+    costs = costs_file.read_text(encoding="utf-8") if costs_file.exists() else ""
     page = f"""<!doctype html><html lang="en"><meta charset="utf-8"><title>Gemini-TTS and ElevenLabs: samples</title>
 <style>body{{font:14px system-ui;margin:1.5em}}table{{border-collapse:collapse}}td,th{{border:1px solid #ccc;padding:4px 8px;vertical-align:top}}
 tr.own{{background:#eef7ee}}th{{background:#eee}}</style>
@@ -124,6 +126,7 @@ tr.own{{background:#eef7ee}}th{{background:#eee}}</style>
 <p>Green rows: our own Italian article text, the same text for every model, so they compare like for like. The other rows are demos
 that the providers publish on their own pages: different texts, voices and (for Google) a language that is not stated, so they
 show the voice, not the model on our text. Cost: a 10-minute episode, about 9,000 characters, from the official price lists of 2026-12-19.</p>
+{costs}
 <p><label>Speed of all players: {SPEED_SELECT.format(cls="top").replace('class="top"','id="all"')}</label></p>
 <table><tr><th>Provider<th>Model<th>Voice<th>Language<th>Source of the sample<th>Cost, 10 min<th>Limit per request<th>Audio</tr>
 {chr(10).join(rows)}</table>

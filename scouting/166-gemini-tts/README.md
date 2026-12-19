@@ -163,3 +163,30 @@ cd /Users/nuccio/Dev/LinkCast && source setup.sh && cd /Users/nuccio/Dev/LinkCas
 ```
 
 `--providers all` does both. The MP3s are written next to the others, as `~/linkcast-scouting/166-gemini-tts/brief06-<model>.mp3`; a file that exists is not made again. `compare.py` puts them in `compare.html` as rows with the source "our text, brief 6 of the digest".
+
+## Monthly cost at LinkCast's real volume (free tiers included)
+
+`costs.py` (standard library, `python3 -I scouting/166-gemini-tts/costs.py`) replaces the per-episode cost with a monthly cost that counts the free tiers. It reads two read-only listings that the maintainer makes with their own login (this script never calls `gcloud`), and **they are never committed, because they hold link ids**; only the aggregated results below go in the repository.
+
+```bash
+mkdir -p ~/linkcast-scouting/166-gemini-tts/usage
+gcloud storage ls -l "gs://$BUCKET_NAME/dev/*.mp3" > ~/linkcast-scouting/166-gemini-tts/usage/episodes.txt
+gcloud storage ls -l "gs://$PIPELINE_BUCKET/dev/translation/*" > ~/linkcast-scouting/166-gemini-tts/usage/translations.txt
+python3 -I scouting/166-gemini-tts/costs.py && python3 -I scouting/166-gemini-tts/compare.py
+```
+
+The dev episodes are the real ones (in prod the steps are mocks); each is the brief read aloud, then the article.
+
+**Method**
+1. Duration of an episode: MP3 size × 8 ÷ bitrate, with the bitrate read from the frame header of `07-chirp3hd.mp3` (32 kbit/s, MPEG-2 layer III).
+2. Episodes over 20 minutes are outliers: left out of the mean, counted, and reported with their share of the total minutes (the pipeline does not cut long articles, so they would still be paid for).
+3. Less than a month of episodes exists, so no monthly volume is measured: two scenarios projected from the mean episode, **5 a day** (`DIGEST_MAX_ITEMS=5`, 150 a month) and **2 a day** (60 a month).
+4. Characters per episode: the size in bytes of its Italian translation, matched to the episode by link id (the file name), plus 615 characters for the brief; bytes are close to characters in Italian, so the figure is approximate. The mean leaves out the outliers.
+5. Minutes to characters: seconds of audio per character, measured on the brief 6 samples (the same 615 characters) of every model that has one (the four ElevenLabs ones, and the Google ones when they exist); a model without a brief sample uses the Chirp 3 HD ratio of article 7, and the table says which.
+
+**Billing and free tiers** (official lists, read on 2026-12-19)
+- **Chirp 3 HD**: [30 USD per million characters](https://cloud.google.com/text-to-speech/pricing), the first 1,000,000 characters a month free. The free tier is **per billing account**, so dev, prod and scouting share it.
+- **Gemini-TTS** (same page): text tokens in, audio tokens out at 25 a second; 2.5 Flash 0.50 and 10 USD per million, 2.5 Pro and 3.1 Flash 1 and 20 USD. **No free tier** ("Not available" in the free usage column). Text tokens are estimated at 4 characters each; they cost almost nothing.
+- **ElevenLabs** ([plans](https://elevenlabs.io/pricing)): credits a month, 1 credit per character in practice (615 for the 615-character brief on v3, Multilingual v2, Flash v2.5 and v4): Free 10,000 credits, 0 USD; Starter 30,000, 6 USD; Creator 121,000, 22 USD; Pro 600,000, 99 USD; Scale 1.8 million, 299 USD; Business 6 million, 990 USD. The table gives the cheapest plan that covers each scenario. **Free plan terms**: its Free Users may use the Services only for non-commercial purposes ([Terms of Service](https://elevenlabs.io/terms-of-use), 2026-10-09); commercial use starts with Starter. No attribution clause was found in the Terms; check the plan page before relying on that.
+
+**Results**: pending. The two listings are not on disk yet, so the script has been written and tested only on made-up data (never committed). When the files are there, run the commands above; the inputs (episodes, outliers, mean duration, mean characters) and the table go at the top of `compare.html` and are copied here.
