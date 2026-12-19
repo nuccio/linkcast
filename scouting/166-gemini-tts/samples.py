@@ -270,9 +270,16 @@ def synthesize(text: str, model: str | None, prompt: str | None) -> bytes:
     return base64.b64decode(post(TTS_URL, request_body(text, model, prompt))["audioContent"])
 
 
+FILTER = {"articles": None, "only": None}  # --articles 7,6 and --only host,chirp3hd (substrings of the sample name)
+
+
 def jobs():
     for name, model, prompt_key, numbers in SAMPLES:
+        if FILTER["only"] and not any(part in name for part in FILTER["only"]):
+            continue
         for number in numbers:
+            if FILTER["articles"] and number not in FILTER["articles"]:
+                continue
             limit = CHIRP_CHUNK_BYTES if model is None else GEMINI_CHUNK_BYTES
             yield name, model, PROMPTS.get(prompt_key), number, limit
 
@@ -373,7 +380,7 @@ if __name__ == "__main__":
     args = sys.argv[1:]
     usage = (
         f"usage: samples.py {'|'.join(COMMANDS)} [--auth gcloud|stdin --project PROJECT_ID]"
-        " [--providers google|elevenlabs|all] [--voice-id ID]"
+        " [--providers google|elevenlabs|all] [--voice-id ID] [--articles 7,6] [--only host,chirp3hd]"
     )
     command = args.pop(0) if args and not args[0].startswith("--") else ""
     providers, voice_id = "all", ELEVENLABS_VOICE_ID
@@ -387,6 +394,10 @@ if __name__ == "__main__":
             providers = args.pop(0)
         elif flag == "--voice-id" and args:
             voice_id = args.pop(0)
+        elif flag == "--articles" and args:
+            FILTER["articles"] = {int(n) for n in args.pop(0).split(",")}
+        elif flag == "--only" and args:
+            FILTER["only"] = args.pop(0).split(",")
         else:
             sys.exit(usage)
     if command == "brief":
