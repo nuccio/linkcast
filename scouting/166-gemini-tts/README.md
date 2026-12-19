@@ -189,7 +189,20 @@ The dev episodes are the real ones (in prod the steps are mocks); each is the br
 - **Gemini-TTS** (same page): text tokens in, audio tokens out at 25 a second; 2.5 Flash 0.50 and 10 USD per million, 2.5 Pro and 3.1 Flash 1 and 20 USD. **No free tier** ("Not available" in the free usage column). Text tokens are estimated at 4 characters each; they cost almost nothing.
 - **ElevenLabs** ([plans](https://elevenlabs.io/pricing)): credits a month, 1 credit per character in practice (615 for the 615-character brief on v3, Multilingual v2, Flash v2.5 and v4): Free 10,000 credits, 0 USD; Starter 30,000, 6 USD; Creator 121,000, 22 USD; Pro 600,000, 99 USD; Scale 1.8 million, 299 USD; Business 6 million, 990 USD. The table gives the cheapest plan that covers each scenario. **Free plan terms**: its Free Users may use the Services only for non-commercial purposes ([Terms of Service](https://elevenlabs.io/terms-of-use), 2026-10-09); commercial use starts with Starter. No attribution clause was found in the Terms; check the plan page before relying on that.
 
-**Results**: pending. The two listings are not on disk yet, so the script has been written and tested only on made-up data (never committed). When the files are there, run the commands above; the inputs (episodes, outliers, mean duration, mean characters) and the table go at the top of `compare.html` and are copied here.
+**Results** (2026-12-19, 44 dev episodes listed, 31 matched to a translation after the outliers; prices in force from 1 January 2027). Inputs: 9 episodes over 20 minutes (outliers), **55% of all the minutes**; mean of the others 7.5 minutes and about 8,033 characters (translation bytes + 615 for the brief); mean with the outliers 13.2 minutes; MP3 32 kbit/s. Scenarios, projected from the mean episode: 5 a day (150 a month) and 2 a day (60 a month). Seconds per character measured on the brief 6 samples of every model except Gemini 2.5 Flash-Lite (Chirp 3 HD ratio, no sample).
+
+| Model | Minutes a month (5 / 2 a day) | Monthly cost (5 / 2 a day) | Free tier stops at |
+| --- | --- | --- | --- |
+| Chirp 3 HD | 1390 / 556 | 6.15 / 0.00 USD | about 4.1 episodes a day (1,000,000 free characters, shared by dev, prod and scouting) |
+| gemini-2.5-flash-lite-tts (preview) | 1390 / 556 | 21.00 / 8.40 USD | no free tier |
+| gemini-3.8-flash-lite-tts | 1395 / 558 | 25.41 / 10.16 USD | no free tier |
+| gemini-2.5-flash-tts | 1878 / 751 | 28.32 / 11.33 USD | no free tier |
+| gemini-3.8-flash-tts | 1304 / 521 | 35.50 / 14.20 USD | no free tier |
+| gemini-3.1-flash-tts-preview | 1426 / 570 | 43.07 / 17.23 USD | no free tier |
+| gemini-2.5-pro-tts | 1452 / 581 | 43.87 / 17.55 USD | no free tier |
+| ElevenLabs v3, Multilingual v2, Flash v2.5, v4 | 1366 to 1919 / 546 to 768 | 299 (Scale) / 99 (Pro) USD | 10,000 credits, Free plan, non-commercial only: about 1.2 episodes a month |
+
+**Caveat.** The outliers are left out of the mean but are paid for: with the mean of 13.2 minutes, about 1.76 times the characters, the 5-a-day scenario would be roughly 2.1 million characters, so about 34 USD for Chirp 3 HD (the 2-a-day scenario, about 0.85 million, still fits the free tier), and the other models cost proportionally more.
 
 ## The interactive page, Gemini 3.8, and price dates (2026-12-19)
 
