@@ -54,11 +54,11 @@ Changes that `text.py` and `audio.py` would need: a second constant `GEMINI_TTS_
 
 ## Prices
 
-From the [official price list](https://cloud.google.com/text-to-speech/pricing), 2026-12-12. Audio tokens are 25 per second of audio. A 10-minute episode is about 9,500 characters of Italian text (about 3,000 text tokens) and 15,000 audio tokens.
+From the [official price list](https://cloud.google.com/text-to-speech/pricing), 2026-12-12. Audio tokens are 25 per second of audio. A 10-minute episode is about 9,000 characters of Italian text (about 3,000 text tokens) and 15,000 audio tokens.
 
 | Model | Input | Output | 10-minute episode |
 | --- | --- | --- | --- |
-| Chirp 3 HD | 30 USD per million characters | | about 0.29 USD (the first million characters a month are free) |
+| Chirp 3 HD | 30 USD per million characters | | about 0.27 USD (the first million characters a month are free) |
 | `gemini-2.5-flash-tts` | 0.50 USD per million text tokens | 10 USD per million audio tokens | about 0.15 USD |
 | `gemini-2.5-pro-tts` | 1 USD per million text tokens | 20 USD per million audio tokens | about 0.30 USD |
 | `gemini-3.1-flash-tts-preview` | 1 USD per million text tokens | 20 USD per million audio tokens | about 0.30 USD |
@@ -98,3 +98,44 @@ gcloud auth revoke
 ```
 
 `probe` makes 4 short requests (one per model) and shows whether the account can use each. `synth` makes 43 synthesis requests (the translation is already done and cached) and costs about 4 USD; it writes the MP3 files to `~/linkcast-scouting/166-gemini-tts/`, named `<article>-<sample>.mp3` (for example `02-gemini25pro-host.mp3`). Finished requests are cached under `chunks/`, so a rerun after an error pays only for what is missing.
+
+## Phase 1 of the ElevenLabs extension: models, prices, public samples (2026-12-19)
+
+Scope extension of [#166](https://github.com/nuccio/linkcast/issues/166#issuecomment-7867913164): compare ElevenLabs and Google on samples that are already published. No account, no key and no paid call were used; nothing from ElevenLabs is synthesized on our text (that would be Phase 2, the maintainer's decision).
+
+### ElevenLabs models with Italian
+
+From the [models page](https://elevenlabs.io/docs/overview/models) and the [API price list](https://elevenlabs.io/pricing/api), both read on 2026-12-19. A 10-minute episode is about 9,000 characters.
+
+| Model ID | Italian | Limit per request | Price per 1,000 characters | 10-minute episode | Notes |
+| --- | --- | --- | --- | --- | --- |
+| `eleven_v4` | yes (90+ languages) | 100,000 characters | 0.08 USD | 0.72 USD | newest, most emotive; audio tags |
+| `eleven_v4_turbo` | yes (90+ languages) | not stated | 0.04 USD | 0.36 USD | real time, about 100 ms |
+| `eleven_v3` | yes (70+ languages) | 5,000 characters | 0.08 USD | 0.72 USD | expressive, dramatic |
+| `eleven_multilingual_v2` | yes (29 languages) | 10,000 characters | 0.08 USD | 0.72 USD | most stable on long form |
+| `eleven_flash_v2_5` | yes (32 languages) | 40,000 characters | 0.04 USD ("Flash / Turbo") | 0.36 USD | fastest, cheapest |
+
+These are the API prices per character, before any plan (subscriptions include credits; not compared here). Against Google, for a 10-minute episode: Chirp 3 HD 0.27 USD, `gemini-2.5-flash-tts` 0.15 USD, `gemini-2.5-pro-tts` and `gemini-3.1-flash-tts-preview` 0.30 USD. ElevenLabs costs 1.3 to 5 times more than Google for the same episode; only Flash v2.5 and v4 Turbo come within 0.36 USD, and they are the real-time models.
+
+### Public samples (no account)
+
+Downloaded by hand with `curl` into `~/linkcast-scouting/166-gemini-tts/public/`, one folder per provider, audio files only, never run or opened by a script. Only the links are committed here.
+
+- ElevenLabs, the [Italian page](https://elevenlabs.io/text-to-speech/italian) ("Most popular voices"): 5 Italian voice previews (MarcoTrox, Marco, Carmelo La Rosa, Antonio Farina, Chris Basetta), served from `storage.googleapis.com/eleven-public-prod/...` and `api.us.elevenlabs.io/.../previews/audio`. They are voice-library previews: **the page does not say which model made them**, and the text is not ours. The `/v3` page lists only English voices; no per-model demo (v4, v4 Turbo, v3, Multilingual v2, Flash v2.5) in Italian was found without an account.
+- Google, the [Gemini-TTS page](https://docs.cloud.google.com/text-to-speech/docs/gemini-tts): demos `gemini-3p1-flash-callirrhoe.wav` (3.1 Flash), `gemini-tts-flash-kore-fast.wav` (2.5 Flash), `gemini-tts-pro-callirhoe-amused.wav` (2.5 Pro) and `gemini-tts-flash-lite-aoede-elated.wav` (Flash-Lite), under `docs.cloud.google.com/static/text-to-speech/docs/audio/`. The page does not state the language of the demos, and none uses Sadachbia.
+- Google, the [Chirp 3 HD page](https://docs.cloud.google.com/text-to-speech/docs/chirp3-hd): `chirp3-hd-sadachbia.wav`, our current voice; language not stated.
+
+**Without a public Italian sample:** `gemini-2.5-flash-tts`, `gemini-2.5-pro-tts`, `gemini-3.1-flash-tts-preview` and Flash-Lite (their demos are not stated as Italian and use other voices), and, for ElevenLabs, every model by name (only voice previews with an unstated model exist). Only our own synthesis (`samples.py synth`) gives the same Italian text for every model.
+
+### The comparison page
+
+```bash
+python3 -I scouting/166-gemini-tts/compare.py
+open ~/linkcast-scouting/166-gemini-tts/compare.html
+```
+
+`compare.py` writes `compare.html` next to the audio, outside the repository, with one row per sample: provider, model, voice, language, source of the sample, cost of a 10-minute episode, limit per request and a player. Green rows are our own article text (they appear after `synth`), the others are the providers' demos; models with no sample get a row that says so. Run it again after `synth`.
+
+### Retry
+
+`samples.py` now retries a request three times, with a growing pause, on `OSError` (connection reset, timeout, DNS) as it does on 429 and 5xx, so a rerun of `synth` does not stop on a `ConnectionResetError`.

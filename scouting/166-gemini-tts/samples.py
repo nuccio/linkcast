@@ -148,8 +148,12 @@ def post(url: str, body: dict) -> dict:
             except ValueError:
                 error = {}
             sys.exit(f"request failed: HTTP {exc.code} {error.get('status', '')}: {str(error.get('message', ''))[:300]}")
-        except urllib.error.URLError as exc:
-            sys.exit(f"request failed: {type(exc.reason).__name__}")
+        except OSError as exc:  # connection reset, timeout, DNS: retried like a 429 or a 5xx
+            if attempt < 3:
+                time.sleep(5 * (attempt + 1))
+                continue
+            reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
+            sys.exit(f"request failed: {type(reason).__name__}")
     sys.exit("request failed after retries")
 
 
