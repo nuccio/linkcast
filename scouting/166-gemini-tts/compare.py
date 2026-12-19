@@ -113,6 +113,7 @@ details summary{cursor:pointer;font-weight:600}table{border-collapse:collapse}td
 .row.head{display:none}.row .n{grid-area:n;font-weight:600}.row .c{grid-area:c}.row .f{grid-area:f}.row .p{grid-area:p}.row .b{grid-area:b}}
 </style></head><body><main>
 <h1>Voices for LinkCast: cost and samples</h1>
+<details class="card" id="texts"><summary>Text read in every brief 6 sample</summary></details>
 <div class="card top" id="top"></div>
 <div class="card bar"><span>Episodes a day:</span>
 <button data-d="2">2</button><button data-d="5">5</button>
@@ -183,7 +184,6 @@ function detail(m, r) {
     const row = el('div', 'sample'), a = document.createElement('audio'); a.controls = true; a.preload = 'none'; a.src = s.src; a.addEventListener('play', () => { player.pause(); setSpeed(a); });
     const sel = el('select'); [1, 1.25, 1.5, 1.75, 2].forEach(v => sel.append(new Option(v + '×', v))); sel.value = speed; sel.addEventListener('change', () => { a.defaultPlaybackRate = a.playbackRate = Number(sel.value); });
     row.append(el('span', 'tag ' + (s.own ? 'own' : ''), s.own ? 'our text' : 'vendor demo'), s.label + (s.voice ? ' — ' + s.voice : ''), a, sel); d.append(row);
-    if (s.text && T[s.text]) { const dt = el('details', 'text'); dt.append(el('summary', 'mut', 'Text read (' + T[s.text].length.toLocaleString() + ' characters)'), el('div', 'txt', T[s.text])); d.append(dt); }
   });
   return d;
 }
@@ -204,6 +204,11 @@ document.querySelectorAll('button[data-d]').forEach(b => b.addEventListener('cli
 $('slider').addEventListener('input', e => { perDay = Number(e.target.value); renderAll(); });
 $('speed').addEventListener('change', e => { speed = Number(e.target.value); setSpeed(player); document.querySelectorAll('audio').forEach(setSpeed); document.querySelectorAll('.sample select').forEach(s => { s.value = speed; }); });
 ['All', ...new Set(C.models.map(m => m.provider))].forEach(p => { const b = el('button', '', p); b.addEventListener('click', () => { provider = p; document.querySelectorAll('#filters button').forEach(x => x.classList.toggle('on', x === b)); renderList(); }); if (p === 'All') b.classList.add('on'); $('filters').append(b); });
+(function () {
+  const box = $('texts');
+  box.append(el('div', 'mut', 'The same text for every model (brief 6 of the digest, title first). The article samples read the Italian translations of articles 7, 6 and 2 instead; they are listed below, collapsed.'), el('div', 'txt', T.brief6));
+  Object.keys(T).filter(k => k !== 'brief6').sort().forEach(k => { const d = el('details'); d.append(el('summary', 'mut', k.replace('article', 'Article ') + ' (' + T[k].length.toLocaleString() + ' characters)'), el('div', 'txt', T[k])); box.append(d); });
+})();
 renderInputs(); renderAll();
 </script></body></html>
 """
