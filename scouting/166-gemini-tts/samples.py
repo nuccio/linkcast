@@ -234,6 +234,29 @@ def italian(number: int) -> str:
     return f"{title.strip()}.\n{text}"
 
 
+GEMINI38_MODELS = [("gemini38flash", "gemini-3.8-flash-tts"), ("gemini38flashlite", "gemini-3.8-flash-lite-tts")]
+GEMINI38_URL = "https://aiplatform.googleapis.com/v1/projects/{project}/locations/global/publishers/google/models/{model}:generateContent"
+
+
+def synthesize_gemini38(text: str, model: str, style: str) -> bytes:
+    """Gemini 3.8 TTS is not on the Cloud Text-to-Speech API: it is on the Gemini platform API
+    (generateContent). The prompt goes in speechMetadata.style; the answer is a WAV file by default."""
+    if AUTH["mode"] == "key" or not AUTH["project"]:
+        sys.exit("Gemini 3.8 needs --auth gcloud --project PROJECT_ID (it does not take the scouting key)")
+    body = {
+        "contents": [{"role": "user", "parts": [{"text": text, "speechMetadata": {"style": style}}]}],
+        "generationConfig": {
+            "responseModalities": ["AUDIO"],
+            "speechConfig": {"voiceConfig": {"voice": GEMINI_VOICE}},
+        },
+    }
+    answer = post(GEMINI38_URL.format(project=AUTH["project"], model=model), body)
+    try:
+        return base64.b64decode(answer["candidates"][0]["content"]["parts"][0]["inlineData"]["data"])
+    except (KeyError, IndexError, TypeError):
+        sys.exit("the answer has no audio")
+
+
 def request_body(text: str, model: str | None, prompt: str | None) -> dict:
     audio_config = {"audioEncoding": "MP3"}
     if model is None:
@@ -276,6 +299,12 @@ def probe() -> None:
     for model in (None, "gemini-2.5-flash-tts", "gemini-2.5-pro-tts", "gemini-3.1-flash-tts-preview"):
         audio = synthesize(sentence, model, None if model is None else PROMPTS["plain"])
         print(f"{model or CHIRP_VOICE}: ok, {len(audio)} bytes")
+    if AUTH["mode"] != "key":
+        for _, model in GEMINI38_MODELS:
+            try:
+                print(f"{model}: ok, {len(synthesize_gemini38(sentence, model, PROMPTS['plain']))} bytes")
+            except SystemExit as exc:
+                print(f"{model}: {exc}")
 
 
 def synth() -> None:
@@ -308,12 +337,14 @@ def brief(providers: str, voice_id: str) -> None:
             ("gemini25pro", "gemini-2.5-pro-tts"),
             ("gemini31flash", "gemini-3.1-flash-tts-preview"),
         ):
-            jobs_.append((name, lambda m=model: synthesize(text, m, prompt)))
+            jobs_.append((name, "mp3", lambda m=model: synthesize(text, m, prompt)))
+        for name, model in GEMINI38_MODELS:
+            jobs_.append((name, "wav", lambda m=model: synthesize_gemini38(text, m, prompt)))
     if providers in ("elevenlabs", "all"):
         for name, model_id, language, kind in ELEVENLABS_MODELS:
-            jobs_.append((name, lambda m=model_id, lang=language, k=kind: elevenlabs(text, voice_id, m, lang, k)))
-    for name, make in jobs_:
-        target = OUT_DIR / f"brief{BRIEF_NUMBER:02d}-{name}.mp3"
+            jobs_.append((name, "mp3", lambda m=model_id, lang=language, k=kind: elevenlabs(text, voice_id, m, lang, k)))
+    for name, extension, make in jobs_:
+        target = OUT_DIR / f"brief{BRIEF_NUMBER:02d}-{name}.{extension}"
         if target.exists():
             continue
         try:

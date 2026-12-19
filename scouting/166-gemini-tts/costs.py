@@ -20,6 +20,9 @@ Method (the maintainer's rules):
 5. Seconds per character of each model are measured on the brief 6 samples (the same 615
    characters); a model with no brief sample uses the Chirp 3 HD ratio, and the table says so.
 
+Prices are the ones in force from 1 January 2027 (the Gemini 3.8 models are cheaper through 31
+December 2026 and double after; nothing else has an announced change).
+
 Writes OUT_DIR/costs.json and OUT_DIR/costs.html (used by compare.py), prints a Markdown table.
 """
 
@@ -47,14 +50,19 @@ AUDIO_TOKENS_PER_SECOND = 25
 GEMINI = {
     "gemini25flash": (0.50, 10.0),
     "gemini25pro": (1.00, 20.0),
+    "gemini25flashlite": (0.50, 10.0),  # same line of the price list as 2.5 Flash
     "gemini31flash": (1.00, 20.0),
+    # from 1 January 2027 (through 31 December 2026: 0.50 and 9, and 0.50 and 6)
+    "gemini38flash": (1.00, 18.0),
+    "gemini38flashlite": (1.00, 12.0),
 }
 # https://elevenlabs.io/pricing : plan, credits a month, USD a month; 1 credit is 1 character here
 ELEVEN_PLANS = [("Free", 10_000, 0), ("Starter", 30_000, 6), ("Creator", 121_000, 22), ("Pro", 600_000, 99),
                 ("Scale", 1_800_000, 299), ("Business", 6_000_000, 990)]
 MODEL_NAMES = {
-    "chirp3hd": "Chirp 3 HD", "gemini25flash": "gemini-2.5-flash-tts", "gemini25pro": "gemini-2.5-pro-tts",
-    "gemini31flash": "gemini-3.1-flash-tts-preview", "el-v3": "Eleven v3",
+    "chirp3hd": "Chirp 3 HD", "gemini25flash": "gemini-2.5-flash-tts", "gemini25flashlite": "gemini-2.5-flash-lite-tts (preview)", "gemini25pro": "gemini-2.5-pro-tts",
+    "gemini31flash": "gemini-3.1-flash-tts-preview", "gemini38flash": "gemini-3.8-flash-tts",
+    "gemini38flashlite": "gemini-3.8-flash-lite-tts", "el-v3": "Eleven v3",
     "el-multilingual2": "Eleven Multilingual v2", "el-flash25": "Eleven Flash v2.5", "el-v4": "Eleven v4",
 }
 
@@ -95,6 +103,18 @@ def mp3_info(path: Path) -> tuple[int, float]:
     return first_bitrate, seconds
 
 
+def audio_seconds(path: Path) -> float:
+    """Duration of an MP3 (frame walk) or of a 16-bit mono WAV file (RIFF header)."""
+    if path.suffix == ".wav":
+        data = path.read_bytes()
+        rate = int.from_bytes(data[24:28], "little")
+        channels = int.from_bytes(data[22:24], "little")
+        data_at = data.find(b"data")
+        size = int.from_bytes(data[data_at + 4 : data_at + 8], "little")
+        return min(size, len(data) - data_at - 8) / (rate * 2 * channels)
+    return mp3_info(path)[1]
+
+
 _LINE = re.compile(r"^\s*(\d+)\s+\S+\s+gs://\S+/([^/\s]+)\s*$")
 
 
@@ -120,9 +140,10 @@ def seconds_per_char(samples) -> tuple[dict[str, float], dict[str, str], int]:
     chars = len(samples.brief_text())
     ratios, source = {}, {}
     for key in MODEL_NAMES:
-        path = OUT_DIR / f"brief06-{key}.mp3"
-        if path.exists():
-            ratios[key], source[key] = mp3_info(path)[1] / chars, "brief 6 sample"
+        for extension in ("mp3", "wav"):
+            path = OUT_DIR / f"brief06-{key}.{extension}"
+            if path.exists():
+                ratios[key], source[key] = audio_seconds(path) / chars, "brief 6 sample"
     chirp = OUT_DIR / "07-chirp3hd.mp3"
     if "chirp3hd" not in ratios:
         if not chirp.exists() or not (OUT_DIR / "text" / "07.it.txt").exists():
@@ -139,11 +160,11 @@ def plan_for(credits: float):
     return next((p for p in ELEVEN_PLANS if p[1] >= credits), ELEVEN_PLANS[-1])
 
 
-def compute() -> dict:
+def usage_inputs() -> dict | None:
+    """The averages of the real dev episodes, or None while the two listings are not there."""
     episodes_file, translations_file = USAGE / "episodes.txt", USAGE / "translations.txt"
     if not (episodes_file.exists() and translations_file.exists()):
-        sys.exit(f"missing listings in {USAGE}: episodes.txt and translations.txt (see the docstring)")
-    samples = load_samples()
+        return None
     bitrate, _ = mp3_info(OUT_DIR / "07-chirp3hd.mp3")
     episodes, translations = listing(episodes_file), listing(translations_file)
     minutes = {i: size * 8 / bitrate / 60 for i, size in episodes.items()}
@@ -152,15 +173,22 @@ def compute() -> dict:
     matched = [i for i in kept if i in translations]
     if not kept or not matched:
         sys.exit("no episode left after the outliers, or no episode matches a translation by link id")
-    mean_minutes = sum(kept.values()) / len(kept)
-    mean_chars = sum(translations[i] + BRIEF_CHARS_EXTRA for i in matched) / len(matched)
-    ratios, source, brief_chars = seconds_per_char(samples)
-    inputs = {
+    return {
         "episodes": len(episodes), "outliers": len(outliers), "bitrate_kbps": bitrate // 1000,
         "outlier_minutes_share": sum(outliers.values()) / sum(minutes.values()),
-        "mean_minutes": mean_minutes, "mean_chars": mean_chars, "matched": len(matched),
-        "mean_minutes_all": sum(minutes.values()) / len(minutes), "brief_chars": brief_chars,
+        "mean_minutes": sum(kept.values()) / len(kept),
+        "mean_chars": sum(translations[i] + BRIEF_CHARS_EXTRA for i in matched) / len(matched),
+        "matched": len(matched), "mean_minutes_all": sum(minutes.values()) / len(minutes),
+        "brief_chars": len(load_samples().brief_text()),
     }
+
+
+def compute() -> dict:
+    inputs = usage_inputs()
+    if inputs is None:
+        sys.exit(f"missing listings in {USAGE}: episodes.txt and translations.txt (see the docstring)")
+    mean_chars = inputs["mean_chars"]
+    ratios, source, _ = seconds_per_char(load_samples())
     models = {}
     for key, name in MODEL_NAMES.items():
         spc = ratios[key]
@@ -185,6 +213,70 @@ def compute() -> dict:
         row["free_stop_episodes"] = free / mean_chars
         models[key] = row
     return {"inputs": inputs, "models": models}
+
+
+PRICE_READ = "2026-12-19"  # date the price lists were read
+PRICES_FROM = "2027-01-01"  # the prices of the page are the ones in force from this date
+GOOGLE_PRICES = "https://cloud.google.com/text-to-speech/pricing"
+ELEVEN_PRICES = "https://elevenlabs.io/pricing"
+_GEMINI_FREE = "none: Gemini-TTS has no free tier"
+_EL_FREE = "Free plan, 10,000 credits a month, non-commercial use only (Terms of Service of 2026-10-09)"
+_EL_NOTE = ["1 credit per character was charged for the 615-character brief; no price or plan change is announced (checked 2026-12-19)."]
+# key -> provider, kind, limits per request, free tier terms, notes
+DETAILS = {
+    "chirp3hd": ("Google", "chirp", "5,000 bytes of text (the pipeline sends 4,500)", "1,000,000 characters a month per billing account; dev, prod and scouting share it", ["Today's voice of the pipeline."]),
+    "gemini25flash": ("Google", "gemini", "4,000 bytes of text + 4,000 bytes of prompt; about 655 s of audio", _GEMINI_FREE, []),
+    "gemini25pro": ("Google", "gemini", "4,000 bytes of text + 4,000 bytes of prompt; about 655 s of audio", _GEMINI_FREE, []),
+    "gemini25flashlite": ("Google", "gemini", "see the Gemini-TTS page", _GEMINI_FREE, ["Preview. Only a Google demo exists, no sample of our text."]),
+    "gemini31flash": ("Google", "gemini", "8,192 input tokens, 16,384 output tokens", _GEMINI_FREE, ["Preview."]),
+    "gemini38flash": ("Google", "gemini", "not stated on the generate-speech page", _GEMINI_FREE,
+                      ["Preview. Not on the Cloud Text-to-Speech API: it is on the Gemini platform API (aiplatform.googleapis.com).",
+                       "Price change: 0.50 / 9 USD per million text / audio tokens through 31 December 2026, 1.00 / 18 USD from 1 January 2027 (the figure used here)."]),
+    "gemini38flashlite": ("Google", "gemini", "not stated on the generate-speech page", _GEMINI_FREE,
+                          ["Preview. Gemini platform API, like 3.8 Flash. Google suggests it as the replacement of 3.1 Flash.",
+                           "Price change: 0.50 / 6 USD through 31 December 2026, 1.00 / 12 USD from 1 January 2027 (the figure used here)."]),
+    "el-v3": ("ElevenLabs", "eleven", "5,000 characters", _EL_FREE, _EL_NOTE),
+    "el-multilingual2": ("ElevenLabs", "eleven", "10,000 characters; no language_code", _EL_FREE, _EL_NOTE),
+    "el-flash25": ("ElevenLabs", "eleven", "40,000 characters", _EL_FREE, _EL_NOTE + ["Billed like the others on the plans (615 credits for the brief), although the API price per character is half."]),
+    "el-v4": ("ElevenLabs", "eleven", "100,000 characters; through the Text to Dialogue API", _EL_FREE, _EL_NOTE),
+}
+
+
+def catalog() -> dict:
+    """Everything the comparison page needs: the usage averages (or None), the rate of each model, its limits and terms."""
+    ratios, source, _ = seconds_per_char(load_samples())
+    models = []
+    for key, name in MODEL_NAMES.items():
+        provider, kind, limits, free_terms, notes = DETAILS[key]
+        model = {
+            "key": key, "name": name, "provider": provider, "kind": kind, "limits": limits, "free_terms": free_terms,
+            "notes": list(notes), "spc": ratios[key], "spc_source": source[key],
+        }
+        if kind == "chirp":
+            model.update(per_char=CHIRP_PER_CHAR, free_chars=CHIRP_FREE_CHARS, basis=f"{CHIRP_PER_CHAR * 1e6:.0f} USD per million characters, from {PRICES_FROM}")
+        elif kind == "gemini":
+            text_price, audio_price = GEMINI[key]
+            model.update(text_price=text_price, audio_price=audio_price, free_chars=0,
+                         basis=f"{text_price:.2f} USD per million text tokens in, {audio_price:g} USD per million audio tokens out (25 a second), from {PRICES_FROM}")
+        else:
+            model.update(free_chars=10_000, basis="credits of the plan, 1 credit per character; the cheapest plan that covers the volume")
+        if source[key].startswith("Chirp"):
+            model["notes"].append("No brief 6 sample yet: the minutes use the Chirp 3 HD seconds per character.")
+        models.append(model)
+    models.append({
+        "key": "el-previews", "name": "ElevenLabs library voice previews", "provider": "ElevenLabs", "kind": "none",
+        "limits": "n/a", "free_terms": _EL_FREE, "spc": None, "spc_source": "n/a", "free_chars": 0,
+        "basis": "n/a: the page does not say which model made these previews",
+        "notes": ["Five Italian voice previews from the ElevenLabs Italian page; the model is not stated, so no cost is computed."],
+    })
+    return {
+        "price_read": PRICE_READ, "prices_from": PRICES_FROM, "usage": usage_inputs(), "models": models,
+        "eleven_plans": [{"name": n, "credits": c, "usd": u} for n, c, u in ELEVEN_PLANS],
+        "text_chars_per_token": TEXT_CHARS_PER_TOKEN, "audio_tokens_per_second": AUDIO_TOKENS_PER_SECOND,
+        "links": {"Google Cloud Text-to-Speech prices": GOOGLE_PRICES, "ElevenLabs plans": ELEVEN_PRICES,
+                  "ElevenLabs API prices": "https://elevenlabs.io/pricing/api",
+                  "ElevenLabs Terms of Service": "https://elevenlabs.io/terms-of-use"},
+    }
 
 
 def usd(v: float) -> str:
