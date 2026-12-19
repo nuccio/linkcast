@@ -300,7 +300,7 @@ step_checkout() {
 parse_assignment() {
   # Splits a NAME=value line into P_NAME and P_VALUE. The value is bare (letters,
   # digits and . _ , / : @ + % = -) or inside one pair of double or single quotes,
-  # with no quote, $, backtick or backslash inside; anything else fails (an
+  # with no ", $, backtick or backslash inside (a ' is fine in double quotes); anything else fails (an
   # export line, a space outside quotes, an unbalanced quote).
   local line=$1 name raw first last
   P_NAME=""
@@ -315,7 +315,11 @@ parse_assignment() {
       last=${raw: -1}
       [[ $first == "$last" ]] || return 1
       raw=${raw:1:${#raw}-2}
-      [[ $raw == *[\"\'\$\`\\]* ]] && return 1
+      if [[ $first == '"' ]]; then
+        [[ $raw == *[\"\$\`\\]* ]] && return 1
+      else
+        [[ $raw == *[\"\'\$\`\\]* ]] && return 1
+      fi
       ;;
     *)
       [[ $raw == *[!A-Za-z0-9._,/:@+%=-]* ]] && return 1

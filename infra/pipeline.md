@@ -60,7 +60,7 @@ Expected: `Dataset ... successfully created` and `Table ... successfully created
 
 ## Pipeline 4: Service accounts and IAM
 
-Three accounts for each environment, no keys. The commands are for `dev`; for `prod`, the same with `prod` in place of `dev` everywhere:
+Three accounts for each environment, no keys. The commands are for `dev`; for `prod`, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then the same commands with `prod` in place of `dev` everywhere:
 
 ```bash
 gcloud iam service-accounts create "$ENTRY_SA" --display-name="LinkCast entry function (dev)"
@@ -126,7 +126,7 @@ gcloud secrets add-iam-policy-binding "$API_SECRET_NAME" \
   --role="roles/secretmanager.secretAccessor"
 ```
 
-For `prod`, the same with `prod` in the names. Expected: `Created version [1] of the secret` and the updated policy of the secret. The role is granted on the secret, never on the project, so the entry of an environment reads only its own secret. The secret only lets a caller add links: the entry has no route that reads, lists or deletes anything. Its value is never written in the repository and never printed; the script of #131 reads it into a local file.
+For `prod`, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then the same commands with `prod` in the names. Expected: `Created version [1] of the secret` and the updated policy of the secret. The role is granted on the secret, never on the project, so the entry of an environment reads only its own secret. The secret only lets a caller add links: the entry has no route that reads, lists or deletes anything. Its value is never written in the repository and never printed; the script of #131 reads it into a local file.
 
 ## Pipeline 5: Deploy the environment
 
@@ -304,7 +304,7 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --role="roles/datastore.viewer" --condition=None
 ```
 
-The three commands are all there is to do here. The first enables `aiplatform.googleapis.com`; the other two give roles to `$STEP_SA`, the service account `$STEP_SA` of the pipeline steps of `dev`, the same one that got the bucket and Cloud Translation grants in "Pipeline 8": `roles/aiplatform.user`, so the `abstract` step can call Gemini, and `roles/datastore.viewer`, read-only, so it can read the document `settings/dev` with the Gemini model, never write. Expected: the first command reports the API enabled; each of the other two prints the project policy, which lists the new binding for the step account, so after the third both bindings are there.
+The three commands are all there is to do here. The first enables `aiplatform.googleapis.com`; the other two give roles to `$STEP_SA`, the service account of the pipeline steps of `dev`, the same one that got the bucket and Cloud Translation grants in "Pipeline 8": `roles/aiplatform.user`, so the `abstract` step can call Gemini, and `roles/datastore.viewer`, read-only, so it can read the document `settings/dev` with the Gemini model, never write. Expected: the first command reports the API enabled; each of the other two prints the project policy, which lists the new binding for the step account, so after the third both bindings are there.
 
 The workflow account also needs to call the new service, as it does for the other steps in "Pipeline 6". After the deploy of the step (the service must exist), once:
 
@@ -317,7 +317,7 @@ gcloud run services add-iam-policy-binding "linkcast-step-abstract-dev" \
 
 Expected: the updated policy of the service, which lists the workflow account as `roles/run.invoker`. Without it the workflow gets `HTTP 403` ("The IAM principal lacks run.routes.invoke") from the step. If you ran `for step in ...` of "Pipeline 6" with the six steps after the deploy, this is already done.
 
-Later, not now: run the two grants for `linkcast-step-prod` only when the step stops being a mock in `prod`. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
+Later, not now: for `prod`, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then run the two grants for the step account of `prod` (`STEP_SA` of `config/prod.env`) only when the step stops being a mock in `prod`. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
 
 Cost: under 0.001 USD of Gemini per link sent without a brief (about 150 tokens in and out at the price of `gemini-3.5-flash-lite`, on the official price page), plus at most 500 characters of Text-to-Speech, about 0.015 USD. A link with a brief costs nothing more.
 
@@ -607,7 +607,7 @@ gcloud storage ls "gs://$BUCKET_NAME/"
 
 ## Pipeline teardown
 
-Only if you want to remove the skeleton. The lines are for `dev`; if `prod` was set up, run the ones that name `dev` again with `prod`:
+Only if you want to remove the skeleton. The lines are for `dev`; if `prod` was set up, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then run again the lines that name `dev` and also the lines that use variables (`$STEP_SA`, `$API_SECRET_NAME` and the other names), which now point to `prod`:
 
 ```bash
 for step in extraction translation audio abstract mp3 feed; do

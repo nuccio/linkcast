@@ -67,27 +67,27 @@ Each link is its own execution, started only within the daily limit. A step serv
 
 | Account | Role | On |
 |---|---|---|
-| `linkcast-entry-<env>` | `roles/workflows.invoker` | the project |
-| `linkcast-entry-<env>` | `roles/datastore.user` | the project (the daily counter) |
-| `linkcast-entry-<env>` | `roles/secretmanager.secretAccessor` | the secret `API_SECRET_NAME` of its environment only |
-| `linkcast-digest-<env>` | `roles/workflows.invoker` | the project |
-| `linkcast-digest-<env>` | `roles/datastore.user` | the project (`digest_imports`) |
-| `linkcast-digest-<env>` | `roles/secretmanager.secretAccessor` | the secret `NOTION_TOKEN_SECRET` only |
-| `linkcast-digest-<env>` | `roles/run.invoker` | `linkcast-digest-reader-<env>` only (the scheduler job calls as this account) |
+| `ENTRY_SA` | `roles/workflows.invoker` | the project |
+| `ENTRY_SA` | `roles/datastore.user` | the project (the daily counter) |
+| `ENTRY_SA` | `roles/secretmanager.secretAccessor` | the secret `API_SECRET_NAME` of its environment only |
+| `DIGEST_SA` | `roles/workflows.invoker` | the project |
+| `DIGEST_SA` | `roles/datastore.user` | the project (`digest_imports`) |
+| `DIGEST_SA` | `roles/secretmanager.secretAccessor` | the secret `NOTION_TOKEN_SECRET` only |
+| `DIGEST_SA` | `roles/run.invoker` | `linkcast-digest-reader-<env>` only (the scheduler job calls as this account) |
 | `allUsers` | `roles/run.invoker` | `linkcast-entry-<env>` and `linkcast-feed-<env>` only (public; the token is the check) |
-| `linkcast-workflow-<env>` | `roles/run.invoker` | each `linkcast-step-<step>-<env>` |
-| `linkcast-workflow-<env>` | `roles/datastore.user` | the project |
-| `linkcast-workflow-<env>` | `roles/bigquery.dataEditor` | the dataset `linkcast` |
-| `linkcast-workflow-<env>` | `roles/storage.objectUser` | the pipeline bucket, `<env>/` only |
-| `linkcast-step-<env>` | `roles/storage.objectUser` | the pipeline bucket, `<env>/` only |
-| `linkcast-step-<env>` | `roles/storage.objectUser` | the feed bucket, `<env>/` only (the feed step writes the episode) |
-| `linkcast-step-<env>` | `roles/cloudtranslate.user` | the project (Cloud Translation; Text-to-Speech needs no role) |
-| `linkcast-step-<env>` | `roles/aiplatform.user` | the project (Gemini on Vertex AI, the abstract step, #159) |
-| `linkcast-step-<env>` | `roles/datastore.viewer` | the project (read-only: the abstract step reads `settings/<env>`; a step never writes Firestore) |
-| `linkcast-feed-<env>` | `roles/storage.objectViewer` | the feed bucket: contents under `<env>/`; the listing covers the whole bucket |
-| `linkcast-feed-<env>` | `roles/secretmanager.secretAccessor` | the secret `FEED_TOKEN_SECRET` |
+| `WORKFLOW_SA` | `roles/run.invoker` | each `linkcast-step-<step>-<env>` |
+| `WORKFLOW_SA` | `roles/datastore.user` | the project |
+| `WORKFLOW_SA` | `roles/bigquery.dataEditor` | the dataset `linkcast` |
+| `WORKFLOW_SA` | `roles/storage.objectUser` | the pipeline bucket, `<env>/` only |
+| `STEP_SA` | `roles/storage.objectUser` | the pipeline bucket, `<env>/` only |
+| `STEP_SA` | `roles/storage.objectUser` | the feed bucket, `<env>/` only (the feed step writes the episode) |
+| `STEP_SA` | `roles/cloudtranslate.user` | the project (Cloud Translation; Text-to-Speech needs no role) |
+| `STEP_SA` | `roles/aiplatform.user` | the project (Gemini on Vertex AI, the abstract step, #159) |
+| `STEP_SA` | `roles/datastore.viewer` | the project (read-only: the abstract step reads `settings/<env>`; a step never writes Firestore) |
+| `FEED_SA` | `roles/storage.objectViewer` | the feed bucket: contents under `<env>/`; the listing covers the whole bucket |
+| `FEED_SA` | `roles/secretmanager.secretAccessor` | the secret `FEED_TOKEN_SECRET` |
 
-The storage conditions are in [infra/pipeline.md](../infra/pipeline.md) and [infra/setup.md](../infra/setup.md). Firestore and BigQuery roles are not limited per environment.
+The accounts are the variables of `config/<env>.env` (short names, `<name>@<project id>.iam.gserviceaccount.com`). The storage conditions are in [infra/pipeline.md](../infra/pipeline.md) and [infra/setup.md](../infra/setup.md). Firestore and BigQuery roles are not limited per environment.
 
 ## Next
 

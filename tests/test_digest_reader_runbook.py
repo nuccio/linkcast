@@ -159,7 +159,7 @@ def test_notion_step_says_how_to_write_the_two_values_in_gcp_env():
         assert needle in step, needle
     checks = joined(step)
     assert """grep -cE '^DIGEST_PARENT_PAGE_ID="([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"$' gcp.env""" in checks
-    assert """grep -cE '^DIGEST_TITLE_PREFIX="[^"@]+"$' gcp.env""" in checks
+    assert """grep -cE '^DIGEST_TITLE_PREFIX="[^"@$`\\\\]+"$' gcp.env""" in checks
     # The checks count lines and never print a value.
     assert "grep -c" in checks and "cat gcp.env" not in checks
     assert step.index("DIGEST_PARENT_PAGE_ID") < step.index("Internal Integration Secret")

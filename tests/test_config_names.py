@@ -118,12 +118,11 @@ def test_files_are_plain_name_value_lists(path):
         match = re.fullmatch(r"([A-Z][A-Z0-9_]*)=(.*)", line)
         assert match, f"{path.name}:{number} is not NAME=value"
         raw = match.group(2)
-        quoted = re.fullmatch(r'"[^"\'$`\\]*"', raw)
+        quoted = re.fullmatch(r'"[^"$`\\]*"', raw)
         bare = re.fullmatch(r"[A-Za-z0-9._,/:@+%=-]*", raw)
         assert quoted or bare, f"{path.name}:{number}: a value needs quotes"
         if re.search(r"[ <>]", raw):
             assert quoted, f"{path.name}:{number}: a value with spaces or <> is quoted"
-        assert "$" not in raw.replace('"', "") or False
 
 
 def test_the_title_with_spaces_is_quoted_in_dev():
@@ -380,6 +379,8 @@ PARSE_CASES = [
     ('NAME="unbalanced', None, None, False),
     ("NAME=unbalanced\"", None, None, False),
     ("NAME='mixed\"", None, None, False),
+    ('DIGEST_TITLE_PREFIX="L\'uomo e l\'IA"', "DIGEST_TITLE_PREFIX", "L'uomo e l'IA", True),
+    ("NAME='it\\'s'", None, None, False),
     ('NAME="', None, None, False),
     ('NAME="a"b"', None, None, False),
     ('NAME="a$b"', None, None, False),
@@ -675,3 +676,34 @@ def test_the_send_scripts_use_only_the_files_of_the_user_folder(script):
     body = re.sub(r"^\s*#.*$", "", read(REPO_ROOT / "scripts" / script), flags=re.MULTILINE)
     assert "config/" not in body.replace("~/.config/linkcast", "").replace(".config/linkcast", "")
     assert not re.search(r"\bsource\b|\bFEED_TOKEN_SECRET\b|\bAPI_SECRET_NAME\b", body)
+
+
+# ------------------------------------------ prod instructions, and the docs
+
+
+REPEAT_FOR_PROD = re.compile(r"in place of `dev`|in the names|run again|again with `prod`|the same with `prod`")
+
+
+def test_every_runbook_paragraph_that_repeats_the_commands_for_prod_loads_its_config():
+    found = 0
+    for path in sorted((REPO_ROOT / "infra").glob("*.md")):
+        for paragraph in read(path).split("\n\n"):
+            if "`prod`" in paragraph and REPEAT_FOR_PROD.search(paragraph):
+                found += 1
+                assert "config/prod.env" in paragraph, (path.name, paragraph[:120])
+    assert found >= 5
+
+
+def test_the_prod_check_catches_a_paragraph_without_the_file():
+    paragraph = "For `prod`, the same with `prod` in the names."
+    assert REPEAT_FOR_PROD.search(paragraph) and "config/prod.env" not in paragraph
+
+
+def test_the_account_column_and_the_docs_use_the_variables_not_the_names():
+    # Service names (linkcast-entry-<env>, ...) stay; only the accounts are variables.
+    table = read(REPO_ROOT / "docs" / "core-workflow.md")
+    rows = re.findall(r"^\| `([^`]+)` \| `roles/", table, flags=re.MULTILINE)
+    assert set(rows) == {"ENTRY_SA", "DIGEST_SA", "WORKFLOW_SA", "STEP_SA", "FEED_SA", "allUsers"}
+    gcp = read(REPO_ROOT / "docs" / "gcp-project.md")
+    assert not re.search(r"(?:[Ss]ervice accounts?|IAM roles of) [^\n]{0,12}`linkcast-", gcp)
+    assert "`FEED_SA`" in gcp and "`ENTRY_SA`" in gcp

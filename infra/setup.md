@@ -408,7 +408,7 @@ For a maintainer who has a local `setup.sh` from before #179. No session reads o
 1. In the checkout, run `git pull --ff-only` on `main` first, and only then create `gcp.env`. On an older `main` git does not ignore `gcp.env`, so the working tree would not be clean and the deploy scripts would refuse to run.
 2. Copy the template and fill it in: `cp gcp.example.env gcp.env`, then type into it the values of `PROJECT_ID`, `REGION`, `BUCKET_NAME`, `PIPELINE_BUCKET`, `DIGEST_PARENT_PAGE_ID` and `DIGEST_TITLE_PREFIX` from the old file. These lines stay; `export` goes, because `gcp.env` is a plain `NAME=value` list.
 3. These lines do not move: `SA` (the name of the service account is `FEED_SA` in `config/<env>.env`), `IMAGE` (the commands and the scripts compose the address from `REGION` and `PROJECT_ID`) and `NOTION_TOKEN_VALUE` (the runbook reads the token with `read -rs`, and no file holds it).
-4. Run the loading line and `git status`, which must print nothing. Then run `./gcp-deploy.sh dev` and `./pipeline-deploy.sh dev digest-reader`: a line that is not `NAME=value` stops them with its number, before anything changes.
+4. Run the loading line and `git status`, which must print nothing. Then run `./gcp-deploy.sh dev`, `./pipeline-deploy.sh dev` and `./pipeline-deploy.sh dev digest-reader` (the last one deploys only the digest reader): a line that is not `NAME=value` stops them with its number, before anything changes.
 5. When both ran, delete the old file with `rm setup.sh`.
 
 ## Updating the service
@@ -506,7 +506,7 @@ gcloud storage ls | grep _cloudbuild
 
 The `grep` should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too. If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
 
-Then, in this order (if `prod` was set up, run the lines that name `dev` again with `prod`; remove the [pipeline](pipeline.md#pipeline-teardown) first if it was set up):
+Then, in this order (if `prod` was set up, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then run again the lines that name `dev` and also the lines that use variables, which now point to `prod`; remove the [pipeline](pipeline.md#pipeline-teardown) first if it was set up):
 
 ```bash
 gcloud run services delete linkcast-feed-dev --region="$REGION"
