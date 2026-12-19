@@ -18,7 +18,7 @@ Models: Chirp 3 HD (`it-IT-Chirp3-HD-Sadachbia`, the voice of the pipeline), Gem
 
 - Python 3 (standard library only) and `gcloud`, logged in with your own account: `gcloud auth login`. The scripts run with your credentials and spend your money; a session never runs them.
 - A project with the Text-to-Speech API enabled and Vertex AI access for Gemini 3.8, as `$PROJECT_ID` of `infra/setup.md`.
-- For ElevenLabs, a key in `~/.config/linkcast/elevenlabs.env` as `ELEVENLABS_API_KEY=...`, outside the repository. It is sent only in the `xi-api-key` header, never printed or written anywhere. Without it the ElevenLabs models are skipped. Voice Library voices (the default is MarcoTrox) cannot be used through the API on the Free plan.
+- For ElevenLabs, an API key, which does not exist in this project today: create one restricted to text to speech and with a credit limit, then save it as `ELEVENLABS_API_KEY=...` in `~/.config/linkcast/elevenlabs.env` and run `chmod 600` on the file. It is a file and not an environment variable on purpose: a variable exported in the shell would be inherited by every Claude session started from it, while `.claude/settings.json` denies sessions the folder `~/.config/linkcast/`. The key is sent only in the `xi-api-key` header, never printed or written anywhere. Without the file the ElevenLabs models are skipped. Voice Library voices such as the default MarcoTrox (`W71zT1VwIFFx3mMGH2uZ`) cannot be used through the API on the Free plan.
 
 ## Commands
 
@@ -69,6 +69,10 @@ For the 629-character placeholder, one request per model: 10 in all (4 Google on
 ## Where the files go
 
 Everything the scripts write is in `scouting/voice-compare/results/` (override with `--out DIR` for `samples.py` and the `VOICE_COMPARE_DIR` environment variable for the other two): the audio (`chirp3hd.mp3`, `gemini25flash.mp3`, ..., `gemini38flash.wav`, `el-v3.mp3`, ...), `chunks/`, `usage/`, `costs.json`, `costs.html` and `compare.html`. The folder is ignored by git (`.gitignore`, checked by `tests/test_gitignore.py`): audio, listings and the page are never committed. `samples.py` refuses an output folder inside the repository other than `results/`.
+
+### How the ElevenLabs samples of #166 were made
+
+No ElevenLabs key was created for #166. The four ElevenLabs samples were made through the ElevenLabs connector (an MCP server) of the maintainer's account, with the same text, the voice MarcoTrox (`W71zT1VwIFFx3mMGH2uZ`) and the models `eleven_v3`, `eleven_multilingual_v2`, `eleven_flash_v2_5` and `eleven_v4`, one take each, 615 credits each on the free plan. `samples.py` did not make them; to run its ElevenLabs part, create a key as described in the prerequisites.
 
 ### Moving the files of the scouting
 

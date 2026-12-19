@@ -16,8 +16,9 @@ Credentials:
 - Google: only the login of whoever runs the script, `--auth gcloud`. A fresh bearer token from
   `gcloud auth print-access-token` goes in the Authorization header of each request; `--project`
   is the quota project. No key, no token is printed, put in a URL or written to a file.
-- ElevenLabs: the key is read from ~/.config/linkcast/elevenlabs.env (`ELEVENLABS_API_KEY=...`) by
-  this script only and is sent in the xi-api-key header only.
+- ElevenLabs: no key exists in this project today. If one is created, it is saved in
+  ~/.config/linkcast/elevenlabs.env (`ELEVENLABS_API_KEY=...`), read by this script only and sent in
+  the xi-api-key header only. Without the file the ElevenLabs models are skipped.
 """
 
 import base64
