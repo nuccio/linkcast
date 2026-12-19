@@ -34,7 +34,7 @@ IAM roles of `FEED_SA`: `roles/storage.objectViewer` on the feed bucket with a c
 
 The runbook takes the project id, the region and the bucket names from shell variables, and the names of the secrets and of the service accounts from `config/<env>.env`. The maintainer copies [`gcp.example.env`](../gcp.example.env) to a local `gcp.env`, fills it in and loads it with the line of "Loading the variables" in the runbook. Git ignores `gcp.env`; it holds the real values and is never committed.
 
-Cloud Translation, Text-to-Speech and Vertex AI are not enabled by #1. The pipeline runbook ([infra/pipeline.md](../infra/pipeline.md)) enables them for the real steps: `translate.googleapis.com` and `texttospeech.googleapis.com` in "Pipeline 8" (#134), and `aiplatform.googleapis.com` in "Pipeline 9". The abstract step of #159 calls Gemini on Vertex AI (location `global`); it needs `roles/aiplatform.user` and the read-only `roles/datastore.viewer` for `linkcast-step-<env>`. The runbook ends with the Castamatic test and a teardown section that removes everything.
+Cloud Translation, Text-to-Speech and Vertex AI are not enabled by #1. The pipeline runbook ([infra/pipeline.md](../infra/pipeline.md)) enables them for the real steps: `translate.googleapis.com` and `texttospeech.googleapis.com` in "Pipeline 8" (#134), and `aiplatform.googleapis.com` in "Pipeline 9". The abstract step of #159 calls Gemini on Vertex AI (location `global`); it needs `roles/aiplatform.user` and the read-only `roles/datastore.viewer` for the account `STEP_SA` of `config/<env>.env`. The runbook ends with the Castamatic test and a teardown section that removes everything.
 
 ## Status
 

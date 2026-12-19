@@ -126,7 +126,7 @@ gcloud secrets add-iam-policy-binding "$API_SECRET_NAME" \
   --role="roles/secretmanager.secretAccessor"
 ```
 
-For `prod`, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then the same commands with `prod` in the names. Expected: `Created version [1] of the secret` and the updated policy of the secret. The role is granted on the secret, never on the project, so the entry of an environment reads only its own secret. The secret only lets a caller add links: the entry has no route that reads, lists or deletes anything. Its value is never written in the repository and never printed; the script of #131 reads it into a local file.
+For `prod`, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then the same commands with `prod` in place of `dev` in the names. Expected: `Created version [1] of the secret` and the updated policy of the secret. The role is granted on the secret, never on the project, so the entry of an environment reads only its own secret. The secret only lets a caller add links: the entry has no route that reads, lists or deletes anything. Its value is never written in the repository and never printed; the script of #131 reads it into a local file.
 
 ## Pipeline 5: Deploy the environment
 
@@ -241,7 +241,7 @@ Checks of the skeleton:
 
 ## Pipeline 8: Real steps (first round)
 
-Issue #134 makes the five steps real in `dev` (`MOCK_STEPS` is empty in `config/dev.env`; `prod` keeps the mocks). The extraction downloads the page and takes its text, the translation uses Cloud Translation, the audio and mp3 steps use Cloud Text-to-Speech, and the feed step copies the episode into the feed bucket of [setup.md](setup.md) as `<environment>/<link id>.mp3`, which the feed service of that environment lists. The steps need two more APIs and two more grants for `linkcast-step-<env>`. Text-to-Speech needs no IAM role. `$BUCKET_NAME` is the feed bucket of `gcp.env`; `pipeline-deploy.sh` reads it as data and passes it to the steps as `FEED_BUCKET`.
+Issue #134 makes the five steps real in `dev` (`MOCK_STEPS` is empty in `config/dev.env`; `prod` keeps the mocks). The extraction downloads the page and takes its text, the translation uses Cloud Translation, the audio and mp3 steps use Cloud Text-to-Speech, and the feed step copies the episode into the feed bucket of [setup.md](setup.md) as `<environment>/<link id>.mp3`, which the feed service of that environment lists. The steps need two more APIs and two more grants for `STEP_SA`. Text-to-Speech needs no IAM role. `$BUCKET_NAME` is the feed bucket of `gcp.env`; `pipeline-deploy.sh` reads it as data and passes it to the steps as `FEED_BUCKET`.
 
 From the shell, once, before the deploy:
 
@@ -292,7 +292,7 @@ Expected: `202` and the execution id. Within a few minutes:
 
 ## Pipeline 9: The abstract step (#159)
 
-A link sent without a brief gets an abstract written by Gemini on Vertex AI, from the first 500 characters of the article, by the new step `abstract` (`linkcast-step-abstract-dev`), which runs between `audio` and `mp3` only when the brief is empty. The episode is then titled `<source> - <article title>` and its notes hold the original title as a link to the article, a blank line and the abstract; the abstract (or the brief) is read at the start of the audio. In `prod` the step is a mock like the others. The step needs one more API and two more grants for `linkcast-step-<env>`; they change the real project, so you run them. From the shell, once, before the deploy:
+A link sent without a brief gets an abstract written by Gemini on Vertex AI, from the first 500 characters of the article, by the new step `abstract` (`linkcast-step-abstract-dev`), which runs between `audio` and `mp3` only when the brief is empty. The episode is then titled `<source> - <article title>` and its notes hold the original title as a link to the article, a blank line and the abstract; the abstract (or the brief) is read at the start of the audio. In `prod` the step is a mock like the others. The step needs one more API and two more grants for `STEP_SA`; they change the real project, so you run them. From the shell, once, before the deploy:
 
 ```bash
 gcloud services enable aiplatform.googleapis.com
@@ -607,7 +607,7 @@ gcloud storage ls "gs://$BUCKET_NAME/"
 
 ## Pipeline teardown
 
-Only if you want to remove the skeleton. The lines are for `dev`; if `prod` was set up, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then run again the lines that name `dev` and also the lines that use variables (`$STEP_SA`, `$API_SECRET_NAME` and the other names), which now point to `prod`:
+Only if you want to remove the skeleton. The lines are for `dev`; if `prod` was set up, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then run again the lines that name `dev`, with `prod` in place of `dev`, and the lines that use the secret and account variables (`$STEP_SA`, `$API_SECRET_NAME` and the other names), which now point to `prod`:
 
 ```bash
 for step in extraction translation audio abstract mp3 feed; do

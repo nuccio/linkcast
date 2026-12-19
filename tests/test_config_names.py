@@ -691,6 +691,7 @@ def test_every_runbook_paragraph_that_repeats_the_commands_for_prod_loads_its_co
             if "`prod`" in paragraph and REPEAT_FOR_PROD.search(paragraph):
                 found += 1
                 assert "config/prod.env" in paragraph, (path.name, paragraph[:120])
+                assert "`prod` in place of `dev`" in paragraph, (path.name, paragraph[:120])
     assert found >= 5
 
 
