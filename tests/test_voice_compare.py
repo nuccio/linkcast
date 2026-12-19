@@ -53,7 +53,7 @@ def test_long_text_is_cut_at_sentences_within_the_byte_limit():
 
 
 def test_multibyte_text_stays_within_the_byte_limit():
-    text = ("Perché è così più è là. " * 400).strip()
+    text = ("Perch\u00e9 \u00e8 cos\u00ec pi\u00f9 \u00e8 l\u00e0. " * 400).strip()  # accented letters take two bytes
     assert all(len(p.encode("utf-8")) <= 3900 for p in samples.chunks_of(text, 3900))
 
 
