@@ -243,3 +243,6 @@ entry-url-*
 # setup.sh holds the real values of the runbook variables (copy of infra/env.example.sh)
 setup.sh
 .DS_Store
+
+# Voice comparison (#166): generated audio, page and usage listings, never committed
+scouting/voice-compare/results/
