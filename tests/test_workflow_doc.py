@@ -232,6 +232,13 @@ def test_sessions_never_run_the_deploy_script_in_both_files():
     for path in (WORKFLOW_DOC, CLAUDE_MD):
         text = path.read_text(encoding="utf-8")
         assert DEPLOY_RULE in text, f"{path.name} does not state the deploy rule"
+        # The rule covers gcp.env, which replaced setup.sh (#179), and keeps covering setup.sh.
+        assert "`gcp.env`" in text, f"{path.name} does not name gcp.env"
+
+
+def test_security_md_covers_gcp_env_and_the_old_setup_sh():
+    text = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    assert "`gcp.env`" in text and "`setup.sh`" in text
 
 
 def test_owners_setup_keeps_the_gcloud_login_in_a_separate_directory():

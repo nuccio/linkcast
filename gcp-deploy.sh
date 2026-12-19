@@ -30,7 +30,10 @@ CLEANUP_FAILED=0
 PROJECT_ID=""
 REGION=""
 BUCKET_NAME=""
-SA=""
+FEED_SA=""
+FEED_TOKEN_SECRET=""
+P_NAME=""
+P_VALUE=""
 ENVIRONMENT=""
 SERVICE=""
 FEED_TITLE=""
@@ -146,7 +149,7 @@ step_confirm() {
   # Asked in the copy that actually runs, after the pull and the re-exec; the
   # marker of the pull never skips it.
   STEP="confirm"
-  say "This run will: read setup.sh and config/${ENVIRONMENT}.env as data, build the image of this commit"
+  say "This run will: read gcp.env and config/${ENVIRONMENT}.env as data, build the image of this commit"
   say "with Cloud Build, deploy the service ${SERVICE} with --max-instances=1 --max=1, run the checks,"
   say "then disable Cloud Build and delete its bucket. It never logs in or out of gcloud."
   local answer=""
@@ -176,45 +179,80 @@ step_checkout() {
   exec bash "$root/gcp-deploy.sh" "$@"
 }
 
+parse_assignment() {
+  # Splits a NAME=value line into P_NAME and P_VALUE. The value is bare (letters,
+  # digits and . _ , / : @ + % = -) or inside one pair of double or single quotes,
+  # with no quote, $, backtick or backslash inside; anything else fails (an
+  # export line, a space outside quotes, an unbalanced quote).
+  local line=$1 name raw first last
+  P_NAME=""
+  P_VALUE=""
+  [[ $line =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] || return 1
+  name=${BASH_REMATCH[1]}
+  raw=${BASH_REMATCH[2]}
+  case $raw in
+    \"* | \'*)
+      (( ${#raw} >= 2 )) || return 1
+      first=${raw:0:1}
+      last=${raw: -1}
+      [[ $first == "$last" ]] || return 1
+      raw=${raw:1:${#raw}-2}
+      [[ $raw == *[\"\'\$\`\\]* ]] && return 1
+      ;;
+    *)
+      [[ $raw == *[!A-Za-z0-9._,/:@+%=-]* ]] && return 1
+      ;;
+  esac
+  P_NAME=$name
+  P_VALUE=$raw
+  return 0
+}
+
 read_config() {
-  # Reads the channel title from config/<environment>.env as data. The title goes
+  # Reads config/<environment>.env as data: the channel title, the name of the
+  # feed service account and the name of the feed token secret. The title goes
   # into a comma-separated list of variables, so only these characters pass.
+  # Other valid NAME=value lines are not used here: pipeline-deploy.sh checks them.
   STEP="config"
   local file="config/$1.env" line
   ENVIRONMENT=$1
   SERVICE="linkcast-feed-${ENVIRONMENT}"
   [[ -f $file ]] || die "$file not found"
   while IFS= read -r line || [[ -n $line ]]; do
-    if [[ $line =~ ^FEED_TITLE=([A-Za-z0-9\ ()_-]+)$ ]]; then
-      FEED_TITLE=${BASH_REMATCH[1]}
-    fi
+    parse_assignment "$line" || continue
+    case $P_NAME in
+      FEED_TITLE) [[ $P_VALUE =~ ^[A-Za-z0-9\ ()_-]+$ ]] && FEED_TITLE=$P_VALUE ;;
+      FEED_SA) [[ $P_VALUE =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] && FEED_SA=$P_VALUE ;;
+      FEED_TOKEN_SECRET) [[ $P_VALUE =~ ^[a-z][a-z0-9-]{4,98}[a-z0-9]$ ]] && FEED_TOKEN_SECRET=$P_VALUE ;;
+    esac
   done <"$file"
   [[ -n $FEED_TITLE ]] || die "FEED_TITLE is missing or has an invalid form in $file"
+  [[ -n $FEED_SA ]] || die "FEED_SA is missing or has an invalid form in $file (lower-case letters, digits and hyphens)"
+  [[ -n $FEED_TOKEN_SECRET ]] || die "FEED_TOKEN_SECRET is missing or has an invalid form in $file (lower-case letters, digits and hyphens)"
 }
 
 read_setup() {
-  # Reads setup.sh as data: only exact export lines, never sourced or executed.
+  # Reads gcp.env as data: NAME=value lines of known names, never sourced or executed.
+  # This script uses three of them and only checks that the others are known names.
   STEP="variables"
-  local file="setup.sh" line name value seen_image=0
-  [[ -f $file ]] || die "setup.sh not found in the checkout root"
+  local file="gcp.env" line value number=0
+  [[ -f $file ]] || die "gcp.env not found in the checkout root (copy gcp.example.env to it)"
   while IFS= read -r line || [[ -n $line ]]; do
-    if [[ $line =~ ^export\ (PROJECT_ID|REGION|BUCKET_NAME)=\"([^\"]*)\"$ ]]; then
-      name=${BASH_REMATCH[1]}
-      value=${BASH_REMATCH[2]}
-      case $name in
-        PROJECT_ID) [[ $value =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || die "PROJECT_ID in setup.sh has an invalid form"; PROJECT_ID=$value ;;
-        REGION) [[ $value =~ ^[a-z]+-[a-z]+[0-9]+$ ]] || die "REGION in setup.sh has an invalid form"; REGION=$value ;;
-        BUCKET_NAME) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "BUCKET_NAME in setup.sh has an invalid form"; BUCKET_NAME=$value ;;
-      esac
-    elif [[ $line =~ ^export\ IMAGE=\"\$\{REGION\}-docker\.pkg\.dev/\$\{PROJECT_ID\}/linkcast/linkcast:[A-Za-z0-9._-]+\"$ ]]; then
-      seen_image=1
-    fi
+    number=$((number + 1))
+    [[ -z $line || $line == \#* ]] && continue
+    parse_assignment "$line" || die "line $number of $file is not NAME=value (no export; double quotes only around a whole value)"
+    value=$P_VALUE
+    case $P_NAME in
+      PROJECT_ID) [[ $value =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || die "PROJECT_ID in $file has an invalid form"; PROJECT_ID=$value ;;
+      REGION) [[ $value =~ ^[a-z]+-[a-z]+[0-9]+$ ]] || die "REGION in $file has an invalid form"; REGION=$value ;;
+      BUCKET_NAME) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "BUCKET_NAME in $file has an invalid form"; BUCKET_NAME=$value ;;
+      PIPELINE_BUCKET | DIGEST_PARENT_PAGE_ID | DIGEST_TITLE_PREFIX) ;;
+      *) die "line $number of $file sets $P_NAME, which is not a variable of gcp.example.env" ;;
+    esac
   done <"$file"
-  [[ -n $PROJECT_ID ]] || die "PROJECT_ID is missing or empty in setup.sh"
-  [[ -n $REGION ]] || die "REGION is missing or empty in setup.sh"
-  [[ -n $BUCKET_NAME ]] || die "BUCKET_NAME is missing or empty in setup.sh"
-  (( seen_image )) || die "the IMAGE line of setup.sh is missing or not the one of infra/env.example.sh"
-  SA="linkcast-feed-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com"
+  [[ -n $PROJECT_ID ]] || die "PROJECT_ID is missing or empty in $file"
+  [[ -n $REGION ]] || die "REGION is missing or empty in $file"
+  [[ -n $BUCKET_NAME ]] || die "BUCKET_NAME is missing or empty in $file"
   IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast"
 }
 
@@ -273,9 +311,9 @@ step_deploy() {
   gcloud run deploy "$SERVICE" \
     --image="${IMAGE_REPO}:${COMMIT}" \
     --region="$REGION" --project "$PROJECT_ID" \
-    --service-account="$SA" \
+    --service-account="${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
     --update-env-vars="AUDIO_BUCKET=${BUCKET_NAME},AUDIO_PREFIX=${ENVIRONMENT}/,FEED_TITLE=${FEED_TITLE}" \
-    --set-secrets="FEED_TOKEN=feed-token-${ENVIRONMENT}:latest" \
+    --set-secrets="FEED_TOKEN=${FEED_TOKEN_SECRET}:latest" \
     --min-instances=0 --max-instances=1 --max=1 \
     --memory=512Mi --cpu=1 --cpu-throttling \
     </dev/null >"$LOGDIR/deploy.log" 2>&1 || die "the deploy failed"
@@ -314,7 +352,7 @@ step_checks() {
   progress "Running the checks (about 30 seconds)..."
   SERVICE_URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
     --format='value(status.url)' 2>/dev/null) || die "could not read the service address"
-  FEED_TOKEN=$(gcloud secrets versions access latest --secret="feed-token-${ENVIRONMENT}" --project "$PROJECT_ID" 2>/dev/null) \
+  FEED_TOKEN=$(gcloud secrets versions access latest --secret="$FEED_TOKEN_SECRET" --project "$PROJECT_ID" 2>/dev/null) \
     || die "could not read the feed token"
   [[ -n $SERVICE_URL && -n $FEED_TOKEN ]] || die "the service address or the feed token is empty"
   env_text=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \

@@ -11,7 +11,7 @@ execution (``503`` when it could not be started; the link stays counted). The
 counter is the Firestore document ``daily_limits/<environment>-<YYYY-MM-DD>``,
 one per environment and calendar day in Europe/Rome, incremented in a
 transaction only while it is below ``DAILY_EPISODE_LIMIT``. The token is the
-secret ``linkcast-api-secret-<environment>``, which Cloud Run gives to the
+secret named by ``API_SECRET_NAME`` in ``config/<environment>.env``, which Cloud Run gives to the
 function as ``API_SECRET``; it only allows adding links, as the function has no
 other route. The function refuses to start without ``ENVIRONMENT``,
 ``DAILY_EPISODE_LIMIT`` and ``API_SECRET``. The token is never logged.

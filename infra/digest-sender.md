@@ -11,9 +11,9 @@ The script takes `url` and, optionally, `brief` (without one, the entry starts t
 ## Digest 1: Preconditions
 
 - [ ] #3 is merged and the entry of the chosen environment is redeployed with the secret (see [pipeline.md](pipeline.md)).
-- [ ] The secret exists in Secret Manager as `linkcast-api-secret-dev`.
+- [ ] The secret exists in Secret Manager under the name `API_SECRET_NAME` of `config/dev.env`.
 - [ ] `gcloud` on the Mac is logged in as the owner.
-- [ ] `setup.sh` is sourced, so that `PROJECT_ID` and `REGION` are set: `source setup.sh` from the repository root.
+- [ ] The variables are loaded, so that `PROJECT_ID`, `REGION` and `API_SECRET_NAME` are set: from the repository root, run `set -a; source gcp.env; source config/dev.env; set +a`.
 - [ ] `curl` and `jq` are installed: `curl --version` and `jq --version`.
 - [ ] `.claude/settings.json` still denies `Read(~/.config/linkcast/**)`.
 
@@ -23,7 +23,7 @@ The value is written without printing it:
 
 ```bash
 umask 077 && mkdir -p ~/.config/linkcast
-gcloud secrets versions access latest --secret="linkcast-api-secret-dev" --project="$PROJECT_ID" > ~/.config/linkcast/api-secret-dev
+gcloud secrets versions access latest --secret="$API_SECRET_NAME" --project="$PROJECT_ID" > ~/.config/linkcast/api-secret-dev
 chmod 600 ~/.config/linkcast/api-secret-dev
 ```
 

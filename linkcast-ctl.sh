@@ -7,7 +7,7 @@
 #        ./linkcast-ctl.sh settings show --env dev|prod
 #        ./linkcast-ctl.sh settings set abstract_model <model id> --env dev|prod [--dry-run]
 #
-# Needs PROJECT_ID and REGION (`source setup.sh`); reset also needs
+# Needs PROJECT_ID and REGION (load `gcp.env`, see infra/setup.md); reset also needs
 # PIPELINE_BUCKET, BUCKET_NAME and Application Default Credentials;
 # start, stop and status call gcloud; digest show and settings show|set need only
 # PROJECT_ID and Application Default Credentials. Runbook: infra/ctl.md.

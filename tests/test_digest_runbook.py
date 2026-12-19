@@ -63,7 +63,7 @@ def test_secret_file_step_writes_without_printing_and_with_mode_600():
     step = section("Secret file")
     assert "umask 077 && mkdir -p ~/.config/linkcast" in step
     assert (
-        'gcloud secrets versions access latest --secret="linkcast-api-secret-dev" '
+        'gcloud secrets versions access latest --secret="$API_SECRET_NAME" '
         '--project="$PROJECT_ID" > ~/.config/linkcast/api-secret-dev'
     ) in step
     assert "chmod 600 ~/.config/linkcast/api-secret-dev" in step
@@ -116,7 +116,7 @@ def test_bash_blocks_use_only_known_variables_and_no_placeholders():
     for block in blocks:
         assert not re.search(r"<[A-Za-z_]+>", block), block
         used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", block))
-        assert used <= {"PROJECT_ID", "REGION"}, used
+        assert used <= {"PROJECT_ID", "REGION", "API_SECRET_NAME"}, used
 
 
 def test_runbook_holds_no_identifier_or_secret():

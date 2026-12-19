@@ -1,4 +1,4 @@
-"""Checks that git ignores the local file of runbook values (``setup.sh``).
+"""Checks that git ignores the local file of runbook values (``gcp.env``) and an old ``setup.sh``.
 
 ``git check-ignore --no-index`` looks at the patterns only, not at what is
 tracked, so the checks hold whatever is in the index.
@@ -25,9 +25,16 @@ def test_local_values_file_is_ignored_in_any_folder():
     assert is_ignored("infra/setup.sh")
 
 
-def test_runbook_and_example_file_are_not_ignored():
+def test_gcp_env_is_ignored_in_any_folder():
+    assert is_ignored("gcp.env")
+    assert is_ignored("some/folder/gcp.env")
+
+
+def test_runbook_example_and_config_files_are_not_ignored():
     assert not is_ignored("infra/setup.md")
-    assert not is_ignored("infra/env.example.sh")
+    assert not is_ignored("gcp.example.env")
+    assert not is_ignored("config/dev.env")
+    assert not is_ignored("config/prod.env")
 
 
 def test_digest_sender_secret_and_entry_address_files_are_ignored_anywhere():
