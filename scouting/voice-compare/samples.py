@@ -223,14 +223,15 @@ def synth(providers: str, text: str, prompt: str, voice_id: str, out: Path) -> N
         if target.exists():
             continue
         try:
+            chunks = chunks_of(text, limit)
+            if ext == "wav" and len(chunks) > 1:  # checked before paying for any piece
+                sys.exit("a text of several chunks cannot be joined as WAV: shorten the text for Gemini 3.8")
             pieces = []
-            for index, chunk in enumerate(chunks_of(text, limit)):
+            for index, chunk in enumerate(chunks):
                 cached = out / "chunks" / f"{name}-{index:02d}.{ext}"
                 if not cached.exists():
                     cached.write_bytes(make(chunk))
                 pieces.append(cached.read_bytes())
-            if ext == "wav" and len(pieces) > 1:
-                sys.exit("a text of several chunks cannot be joined as WAV: shorten the text for Gemini 3.8")
             target.write_bytes(b"".join(pieces))  # plain concatenation of MP3 frames, as the audio step does
             print(f"wrote {target}")
         except SystemExit as exc:  # one model refused must not stop the others

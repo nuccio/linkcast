@@ -60,7 +60,7 @@ python3 -I scouting/voice-compare/page.py
 open scouting/voice-compare/results/compare.html
 ```
 
-Without the listings the page still works: it shows the samples and the limits, and no costs.
+Without the listings the page still works: it shows the samples and the limits, and no costs. It does need the Chirp 3 HD sample (`chirp3hd.mp3`), whose seconds per character stand in for models with no sample.
 
 ## What a run costs
 

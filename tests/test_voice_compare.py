@@ -4,7 +4,6 @@ No network, no gcloud, no real credentials: the scripts are loaded from their fi
 """
 
 import importlib.util
-import json
 import urllib.error
 from pathlib import Path
 
@@ -170,8 +169,6 @@ def test_gemini_cost_follows_the_token_prices(usage_folder):
 
 def test_prices_carry_their_dates():
     assert costs.PRICES_FROM == "2027-01-01" and costs.PRICE_READ == "2026-12-19"
-    catalog_text = json.dumps(costs.catalog.__doc__ or "")
-    assert catalog_text is not None
     assert costs.GEMINI["gemini38flash"] == (1.00, 18.0)  # the price from 1 January 2027
 
 
