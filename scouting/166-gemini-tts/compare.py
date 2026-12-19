@@ -52,6 +52,12 @@ PUBLIC = {
 # models with no public sample at all, listed so that the page says so
 NO_SAMPLE = ["el-v4", "el-v4turbo", "el-v3", "el-multilingual2", "el-flash25"]
 
+BRIEF_KEYS = {
+    "chirp3hd": "chirp3hd", "gemini25flash": "gemini25flash", "gemini25pro": "gemini25pro",
+    "gemini31flash": "gemini31flash", "el-v3": "el-v3", "el-multilingual2": "el-multilingual2",
+    "el-flash25": "el-flash25", "el-v4": "el-v4",
+}
+
 OWN_PREFIX = {
     "chirp3hd": "chirp3hd", "gemini25flash-host": "gemini25flash", "gemini25pro-host": "gemini25pro",
     "gemini31flash-host": "gemini31flash", "gemini25pro-journalist": "gemini25pro", "gemini25pro-plain": "gemini25pro",
@@ -74,6 +80,12 @@ def main() -> None:
     for key in NO_SAMPLE:
         provider, model, cost, limit = MODELS[key]
         rows.append(row(provider, model, "-", "Italian supported", "no public demo found", cost, limit, ""))
+    for mp3 in sorted(OUT_DIR.glob("brief*.mp3")):
+        key = BRIEF_KEYS.get(mp3.stem.partition("-")[2])
+        if key:
+            provider, model, cost, limit = MODELS[key]
+            voice = "MarcoTrox (library)" if provider == "ElevenLabs" else "Sadachbia"
+            rows.insert(0, row(provider, model, voice, "Italian", "our text, brief 6 of the digest", cost, limit, mp3.name))
     for mp3 in sorted(OUT_DIR.glob("[0-9][0-9]-*.mp3")):
         number, _, sample = mp3.stem.partition("-")
         key = OWN_PREFIX.get(sample)

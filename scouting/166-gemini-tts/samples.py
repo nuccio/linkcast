@@ -127,18 +127,18 @@ def auth_headers() -> dict:
     return headers
 
 
-def post(url: str, body: dict) -> dict:
+def post(url: str, body: dict, auth=None, raw: bool = False):
     """POST JSON with the credentials in a header; retry rate limits and server errors."""
     data = json.dumps(body).encode("utf-8")
     for attempt in range(4):
         request = urllib.request.Request(
             url,
             data=data,
-            headers={"Content-Type": "application/json", **auth_headers()},
+            headers={"Content-Type": "application/json", **(auth or auth_headers)()},
         )
         try:
             with urllib.request.urlopen(request, timeout=300) as response:
-                return json.load(response)
+                return response.read() if raw else json.load(response)
         except urllib.error.HTTPError as exc:
             if exc.code in (429, 500, 503) and attempt < 3:
                 time.sleep(5 * (attempt + 1))
@@ -155,6 +155,44 @@ def post(url: str, body: dict) -> dict:
             reason = exc.reason if isinstance(exc, urllib.error.URLError) else exc
             sys.exit(f"request failed: {type(reason).__name__}")
     sys.exit("request failed after retries")
+
+
+ELEVENLABS_ENV = Path.home() / ".config" / "linkcast" / "elevenlabs.env"
+ELEVENLABS_URL = "https://api.elevenlabs.io/v1"
+DIGEST = REPO / "scripts" / "digests" / "2026-12-07.md"
+BRIEF_NUMBER = 6
+# A public Italian library voice of Phase 1 (MarcoTrox, narration); override with --voice-id.
+ELEVENLABS_VOICE_ID = "W71zT1VwIFFx3mMGH2uZ"
+# name, model_id, accepts language_code, endpoint kind (v4 is served by Text to Dialogue only)
+ELEVENLABS_MODELS = [
+    ("el-v3", "eleven_v3", True, "speech"),
+    ("el-multilingual2", "eleven_multilingual_v2", False, "speech"),
+    ("el-flash25", "eleven_flash_v2_5", True, "speech"),
+    ("el-v4", "eleven_v4", True, "dialogue"),
+]
+PROMPTS_IT = HERE / "prompts_it.txt"  # the Italian style prompt, kept apart: Italian text
+
+
+def elevenlabs_headers() -> dict:
+    key = ""
+    try:
+        for line in ELEVENLABS_ENV.read_text(encoding="utf-8").splitlines():
+            name, _, value = line.strip().partition("=")
+            if name.strip() == "ELEVENLABS_API_KEY":
+                key = value.strip().strip("'\"")
+    except OSError:
+        pass
+    if not key:
+        sys.exit("cannot run: the ElevenLabs configuration is missing")
+    return {"xi-api-key": key}
+
+
+def brief_text() -> str:
+    """Title then text of one brief of the digest, as the audio step builds its input; no link."""
+    lines = DIGEST.read_text(encoding="utf-8").splitlines()
+    start = next(i for i, line in enumerate(lines) if line.startswith(f"{BRIEF_NUMBER}. "))
+    title = lines[start].split("[**", 1)[1].split("**]", 1)[0]
+    return f"{title}.\n{lines[start + 1].strip()}"
 
 
 def english_text(number: int) -> tuple[str, str]:
@@ -256,20 +294,73 @@ def synth() -> None:
         print(f"wrote {target} ({len(pieces)} chunks)")
 
 
-COMMANDS = {"plan": plan, "probe": probe, "translate": translate_articles, "synth": synth}
+def brief(providers: str, voice_id: str) -> None:
+    """One Italian brief, the same text for every model, one MP3 per model: brief<N>-<name>.mp3."""
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    text = brief_text()
+    prompt = PROMPTS_IT.read_text(encoding="utf-8").strip()
+    print(f"brief {BRIEF_NUMBER}: {len(text)} characters, {len(text.encode())} bytes")
+    jobs_ = []
+    if providers in ("google", "all"):
+        for name, model in (
+            ("chirp3hd", None),
+            ("gemini25flash", "gemini-2.5-flash-tts"),
+            ("gemini25pro", "gemini-2.5-pro-tts"),
+            ("gemini31flash", "gemini-3.1-flash-tts-preview"),
+        ):
+            jobs_.append((name, lambda m=model: synthesize(text, m, prompt)))
+    if providers in ("elevenlabs", "all"):
+        for name, model_id, language, kind in ELEVENLABS_MODELS:
+            jobs_.append((name, lambda m=model_id, lang=language, k=kind: elevenlabs(text, voice_id, m, lang, k)))
+    for name, make in jobs_:
+        target = OUT_DIR / f"brief{BRIEF_NUMBER:02d}-{name}.mp3"
+        if target.exists():
+            continue
+        try:
+            target.write_bytes(make())
+            print(f"wrote {target}")
+        except SystemExit as exc:  # one model refused must not stop the others
+            print(f"{name}: skipped, {exc}")
+
+
+def elevenlabs(text: str, voice_id: str, model_id: str, language: bool, kind: str) -> bytes:
+    query = "?output_format=mp3_44100_128"
+    if kind == "dialogue":
+        body = {"inputs": [{"text": text, "voice_id": voice_id}], "model_id": model_id}
+        url = f"{ELEVENLABS_URL}/text-to-dialogue{query}"
+    else:
+        body = {"text": text, "model_id": model_id}
+        url = f"{ELEVENLABS_URL}/text-to-speech/{voice_id}{query}"
+    if language:
+        body["language_code"] = "it"
+    return post(url, body, auth=elevenlabs_headers, raw=True)
+
+
+COMMANDS = {"plan": plan, "probe": probe, "translate": translate_articles, "synth": synth, "brief": brief}
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    usage = f"usage: samples.py {'|'.join(COMMANDS)} [--auth gcloud|stdin --project PROJECT_ID]"
+    usage = (
+        f"usage: samples.py {'|'.join(COMMANDS)} [--auth gcloud|stdin --project PROJECT_ID]"
+        " [--providers google|elevenlabs|all] [--voice-id ID]"
+    )
     command = args.pop(0) if args and not args[0].startswith("--") else ""
+    providers, voice_id = "all", ELEVENLABS_VOICE_ID
     while args:
         flag = args.pop(0)
         if flag == "--auth" and args and args[0] in ("gcloud", "stdin"):
             AUTH["mode"] = args.pop(0)
         elif flag == "--project" and args:
             AUTH["project"] = args.pop(0)
+        elif flag == "--providers" and args and args[0] in ("google", "elevenlabs", "all"):
+            providers = args.pop(0)
+        elif flag == "--voice-id" and args:
+            voice_id = args.pop(0)
         else:
             sys.exit(usage)
-    if command not in COMMANDS:
+    if command == "brief":
+        brief(providers, voice_id)
+    elif command in COMMANDS:
+        COMMANDS[command]()
+    else:
         sys.exit(usage)
-    COMMANDS[command]()

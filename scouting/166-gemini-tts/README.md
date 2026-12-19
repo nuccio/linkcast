@@ -139,3 +139,27 @@ open ~/linkcast-scouting/166-gemini-tts/compare.html
 ### Retry
 
 `samples.py` now retries a request three times, with a growing pause, on `OSError` (connection reset, timeout, DNS) as it does on 429 and 5xx, so a rerun of `synth` does not stop on a `ConnectionResetError`.
+
+## Phase 2: the same Italian text on every model (decided 2026-12-19)
+
+The maintainer's decision, in chat on 2026-12-19: synthesize one brief with some ElevenLabs models too, and make every sample, Gemini included, in Italian, so that voices are compared and not texts.
+
+**Text.** Brief 6 of `scripts/digests/2026-12-07.md`, "Ticketing system come livello di comunicazione tra persone e agenti": it has quotes and English terms inside Italian, which is a good test. It is already Italian, so there is no translation. The script reads the title and the line of the brief from the digest file at run time (title first, then the text, as the audio step builds its input; no link) and the text is never copied into the repository. It is 615 characters.
+
+**Google** (4 requests, 615 characters each, about 0.1 USD in all): Chirp 3 HD `it-IT-Chirp3-HD-Sadachbia`, and `gemini-2.5-flash-tts`, `gemini-2.5-pro-tts`, `gemini-3.1-flash-tts-preview` with the voice `Sadachbia`. Every request has `languageCode: it-IT`, and the Gemini ones a style prompt written in Italian that asks for a reading in Italian ([`prompts_it.txt`](prompts_it.txt), kept in its own file because it is Italian text; it is an exception in `tests/test_repository_language.py`). Run with `--auth gcloud`, as above.
+
+**ElevenLabs** (4 requests, 615 characters each, 2,460 characters in all, within the free plan): `eleven_v3`, `eleven_multilingual_v2` and `eleven_flash_v2_5` through `POST /v1/text-to-speech/{voice_id}`, and `eleven_v4` through `POST /v1/text-to-dialogue` with one input (the docs say v4 is served by the Text to Dialogue API). `language_code` is `it`, except for Multilingual v2, which does not accept it. `eleven_v4_turbo` is only on a WebSocket, so it is not in the run. The voice is the same for every model: MarcoTrox, an Italian narration voice of the public library found in Phase 1 (`--voice-id` changes it). A library voice may have to be added to the account's "My voices" before the API accepts it, and a free plan may refuse library voices through the API: that is the maintainer's choice to make in their own account. A model that the account or the key refuses is skipped with its error and the others go on.
+
+**The key.** The maintainer creates it in their ElevenLabs account and saves it as `ELEVENLABS_API_KEY=...` in `~/.config/linkcast/elevenlabs.env`, outside the repository. Same rules as the scouting key of [`scouting/README.md`](../README.md): the script loads the file itself, sends the key only in the `xi-api-key` header, and fails without printing anything about it when it is missing; a session never opens, reads or prints the file, and never runs the ElevenLabs part. Recommended: create the key in the account's API keys page with only the Text to Speech permission, and set a credit limit on it, a few thousand credits, enough for this run.
+
+**Run**, in the maintainer's terminal (the Google part needs `gcloud auth login` first and `gcloud auth revoke` after):
+
+```bash
+cd /Users/nuccio/Dev/LinkCast/.claude/worktrees/friendly-lewin-28e990 && python3 -I scouting/166-gemini-tts/samples.py brief --providers elevenlabs
+```
+
+```bash
+cd /Users/nuccio/Dev/LinkCast && source setup.sh && cd /Users/nuccio/Dev/LinkCast/.claude/worktrees/friendly-lewin-28e990 && python3 -I scouting/166-gemini-tts/samples.py brief --providers google --auth gcloud --project "$PROJECT_ID"
+```
+
+`--providers all` does both. The MP3s are written next to the others, as `~/linkcast-scouting/166-gemini-tts/brief06-<model>.mp3`; a file that exists is not made again. `compare.py` puts them in `compare.html` as rows with the source "our text, brief 6 of the digest".
