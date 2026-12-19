@@ -200,7 +200,10 @@ The dev episodes are the real ones (in prod the steps are mocks); each is the br
 | gemini-3.8-flash-tts | 1304 / 521 | 35.50 / 14.20 USD | no free tier |
 | gemini-3.1-flash-tts-preview | 1426 / 570 | 43.07 / 17.23 USD | no free tier |
 | gemini-2.5-pro-tts | 1452 / 581 | 43.87 / 17.55 USD | no free tier |
-| ElevenLabs v3, Multilingual v2, Flash v2.5, v4 | 1366 to 1919 / 546 to 768 | 299 (Scale) / 99 (Pro) USD | 10,000 credits, Free plan, non-commercial only: about 1.2 episodes a month |
+| ElevenLabs Flash v2.5 (Turbo class, 0.04 USD per 1,000 characters) | 1919 / 768 | 48.20 (Creator + extra) / 19.28 (Starter + extra) USD | Free API plan, 20,000 characters, non-commercial only: about 2.5 episodes a month |
+| ElevenLabs v3, Multilingual v2, v4 (0.08 USD per 1,000 characters) | 1366 to 1787 / 546 to 715 | 96.39 (Starter + extra) / 38.56 (Starter + extra) USD | Free API plan, 10,000 characters, non-commercial only: about 1.2 episodes a month |
+
+ElevenLabs is priced with the **API plans** of https://elevenlabs.io/pricing/api (read 2026-12-19, monthly billing; annual billing gives two months free): Free 0, Starter 6, Creator 22, Pro 99, Scale 299, Business 990 USD a month, with 10,000 / 75,000 / 275,000 / 1,238,000 / 3,738,000 / 12,375,000 characters of the v4 class (20,000 / 150,000 / 550,000 / 2,475,000 / 7,475,000 / 24,750,000 of the Turbo class), and extra characters at the model's price. Each cell is the cheaper of a plan that covers the volume and a smaller plan plus extra characters. Voice Library voices (MarcoTrox) cannot be used through the API on the Free plan. The website plans (ElevenCreative) used by an earlier version of this table are not what the pipeline would call.
 
 **Caveat.** The outliers are left out of the mean but are paid for: with the mean of 13.2 minutes, about 1.76 times the characters, the 5-a-day scenario would be roughly 2.1 million characters, so about 34 USD for Chirp 3 HD (the 2-a-day scenario, about 0.85 million, still fits the free tier), and the other models cost proportionally more.
 

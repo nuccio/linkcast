@@ -135,7 +135,7 @@ function cost(m, n) {  // monthly figures for n episodes; null when there is no 
   const chars = n * u.mean_chars, seconds = chars * m.spc, r = {chars, minutes: seconds / 60};
   if (m.kind === 'chirp') { r.cost = Math.max(0, chars - m.free_chars) * m.per_char; r.covers = chars <= m.free_chars; r.plan = ''; }
   else if (m.kind === 'gemini') { r.cost = chars / C.text_chars_per_token / 1e6 * m.text_price + seconds * C.audio_tokens_per_second / 1e6 * m.audio_price; r.covers = false; r.plan = ''; }
-  else { const p = C.eleven_plans.find(p => p.credits >= chars); r.cost = p ? p.usd : Infinity; r.covers = chars <= m.free_chars; r.plan = p ? p.name : 'above Business'; }
+  else { let best = null; C.eleven_plans.forEach(p => { const inc = m.plan_col === 3 ? p.turbo : p.v4; if (p.name === 'Free' && chars > inc) return; const extra = Math.max(0, chars - inc), v = p.usd + extra / 1000 * m.per_1k; if (!best || v < best.v) best = {v, name: p.name + (extra ? ' + ' + Math.round(extra).toLocaleString() + ' extra characters' : '')}; }); r.cost = best.v; r.covers = chars <= m.free_chars; r.plan = best.name; }
   return r;
 }
 function setSpeed(a) { a.defaultPlaybackRate = a.playbackRate = speed; }
@@ -199,7 +199,7 @@ function renderInputs() {
   else ul.append(el('li', '', 'No usage data yet.'));
   x.append(ul, el('b', '', `Price lists (read ${C.price_read}; prices in force from ${C.prices_from})`));
   const pl = el('ul'); Object.entries(C.links).forEach(([k, v]) => { const li = el('li'), a = el('a', '', k); a.href = v; a.rel = 'noreferrer'; li.append(a, ' — ' + v); pl.append(li); });
-  const plans = el('li', '', 'ElevenLabs plans (credits a month, USD a month): ' + C.eleven_plans.map(p => `${p.name} ${p.credits.toLocaleString()}, ${p.usd}`).join('; '));
+  const plans = el('li', '', 'ElevenLabs API plans (USD a month, characters included for the v4 class / the Turbo class): ' + C.eleven_plans.map(p => `${p.name} ${p.usd}, ${p.v4.toLocaleString()} / ${p.turbo.toLocaleString()}`).join('; '));
   pl.append(plans); x.append(pl);
 }
 function renderAll() { $('dval').textContent = perDay + ' a day'; $('slider').value = perDay; document.querySelectorAll('button[data-d]').forEach(b => b.classList.toggle('on', Number(b.dataset.d) === perDay)); renderTop(); renderList(); }

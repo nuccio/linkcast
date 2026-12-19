@@ -56,9 +56,14 @@ GEMINI = {
     "gemini38flash": (1.00, 18.0),
     "gemini38flashlite": (1.00, 12.0),
 }
-# https://elevenlabs.io/pricing : plan, credits a month, USD a month; 1 credit is 1 character here
-ELEVEN_PLANS = [("Free", 10_000, 0), ("Starter", 30_000, 6), ("Creator", 121_000, 22), ("Pro", 600_000, 99),
-                ("Scale", 1_800_000, 299), ("Business", 6_000_000, 990)]
+# https://elevenlabs.io/pricing/api (read 2026-12-19), monthly billing: plan, USD a month, characters included
+# for the v4 class (v4, v3, Multilingual v2: 0.08 USD per 1,000 characters) and for the Turbo class (Flash, Turbo,
+# v4 Turbo: 0.04 USD per 1,000 characters, half a credit per character). Extra characters are bought at the model's price.
+ELEVEN_PLANS = [("Free", 0, 10_000, 20_000), ("Starter", 6, 75_000, 150_000), ("Creator", 22, 275_000, 550_000),
+                ("Pro", 99, 1_238_000, 2_475_000), ("Scale", 299, 3_738_000, 7_475_000), ("Business", 990, 12_375_000, 24_750_000)]
+# 1,000-character price and plan column of each ElevenLabs model of the comparison
+ELEVEN_MODELS = {"el-v3": (0.08, 2), "el-multilingual2": (0.08, 2), "el-v4": (0.08, 2), "el-flash25": (0.04, 3)}
+# The website plans (ElevenCreative: 30,000 / 121,000 / 600,000 / 1.8M / 6M credits) are not what the pipeline would use.
 MODEL_NAMES = {
     "chirp3hd": "Chirp 3 HD", "gemini25flash": "gemini-2.5-flash-tts", "gemini25flashlite": "gemini-2.5-flash-lite-tts (preview)", "gemini25pro": "gemini-2.5-pro-tts",
     "gemini31flash": "gemini-3.1-flash-tts-preview", "gemini38flash": "gemini-3.8-flash-tts",
@@ -156,8 +161,20 @@ def seconds_per_char(samples) -> tuple[dict[str, float], dict[str, str], int]:
     return ratios, source, chars
 
 
-def plan_for(credits: float):
-    return next((p for p in ELEVEN_PLANS if p[1] >= credits), ELEVEN_PLANS[-1])
+def eleven_cost(chars: float, per_1k: float, col: int):
+    """Cheapest way to buy chars a month: a plan that covers them, or a smaller plan plus extra characters at per_1k.
+    Free is only an option when it covers the volume (non-commercial, and library voices are not usable on it).
+    Returns (USD, label, extra characters billed)."""
+    best = None
+    for plan in ELEVEN_PLANS:
+        name, usd_month, included = plan[0], plan[1], plan[col]
+        if name == "Free" and chars > included:
+            continue
+        extra = max(0.0, chars - included)
+        cost = usd_month + extra / 1000 * per_1k
+        if best is None or cost < best[0]:
+            best = (cost, name + (f" + {extra:,.0f} extra characters" if extra else ""), extra)
+    return best
 
 
 def usage_inputs() -> dict | None:
@@ -205,10 +222,10 @@ def compute() -> dict:
                           + seconds * AUDIO_TOKENS_PER_SECOND / 1e6 * audio_price)
                 cost, plan = billed, ""
             else:
-                plan_name, _, price = plan_for(chars)
-                billed, cost, plan = max(0, chars - 10_000), price, plan_name
+                per_1k, col = ELEVEN_MODELS[key]
+                cost, plan, billed = eleven_cost(chars, per_1k, col)
             row["scenarios"][label] = {"minutes": seconds / 60, "chars": chars, "billed": billed, "cost": cost, "plan": plan}
-        free = CHIRP_FREE_CHARS if key == "chirp3hd" else 0 if key in GEMINI else 10_000
+        free = CHIRP_FREE_CHARS if key == "chirp3hd" else 0 if key in GEMINI else ELEVEN_PLANS[0][ELEVEN_MODELS[key][1]]
         row["free_tier"] = free
         row["free_stop_episodes"] = free / mean_chars
         models[key] = row
@@ -218,10 +235,11 @@ def compute() -> dict:
 PRICE_READ = "2026-12-19"  # date the price lists were read
 PRICES_FROM = "2027-01-01"  # the prices of the page are the ones in force from this date
 GOOGLE_PRICES = "https://cloud.google.com/text-to-speech/pricing"
-ELEVEN_PRICES = "https://elevenlabs.io/pricing"
+ELEVEN_PRICES = "https://elevenlabs.io/pricing"  # website plans (ElevenCreative), not used by the pipeline
 _GEMINI_FREE = "none: Gemini-TTS has no free tier"
-_EL_FREE = "Free plan, 10,000 credits a month, non-commercial use only (Terms of Service of 2026-10-09)"
-_EL_NOTE = ["1 credit per character was charged for the 615-character brief; no price or plan change is announced (checked 2026-12-19)."]
+_EL_FREE = "Free API plan: 10,000 characters of the v4 class (20,000 of the Turbo class) a month; non-commercial use only (Terms of Service of 2026-10-09); Voice Library voices, MarcoTrox included, cannot be used through the API on Free"
+_EL_NOTE = ["Priced with the API plans of https://elevenlabs.io/pricing/api (monthly billing, read 2026-12-19); annual billing gives two months free. The cheaper of a plan that covers the volume and a smaller plan plus extra characters is shown. The website plans (ElevenCreative) are not used by the pipeline.",
+            "The 615 credits charged for the brief come from the website or the connector, not from the API."]
 # key -> provider, kind, limits per request, free tier terms, notes
 DETAILS = {
     "chirp3hd": ("Google", "chirp", "5,000 bytes of text (the pipeline sends 4,500)", "1,000,000 characters a month per billing account; dev, prod and scouting share it", ["Today's voice of the pipeline."]),
@@ -237,7 +255,7 @@ DETAILS = {
                            "Price change: 0.50 / 6 USD through 31 December 2026, 1.00 / 12 USD from 1 January 2027 (the figure used here)."]),
     "el-v3": ("ElevenLabs", "eleven", "5,000 characters", _EL_FREE, _EL_NOTE),
     "el-multilingual2": ("ElevenLabs", "eleven", "10,000 characters; no language_code", _EL_FREE, _EL_NOTE),
-    "el-flash25": ("ElevenLabs", "eleven", "40,000 characters", _EL_FREE, _EL_NOTE + ["Billed like the others on the plans (615 credits for the brief), although the API price per character is half."]),
+    "el-flash25": ("ElevenLabs", "eleven", "40,000 characters", _EL_FREE, _EL_NOTE + ["Turbo class through the API: 0.04 USD per 1,000 characters, half a credit per character, and the plans include twice the characters."]),
     "el-v4": ("ElevenLabs", "eleven", "100,000 characters; through the Text to Dialogue API", _EL_FREE, _EL_NOTE),
 }
 
@@ -259,7 +277,9 @@ def catalog() -> dict:
             model.update(text_price=text_price, audio_price=audio_price, free_chars=0,
                          basis=f"{text_price:.2f} USD per million text tokens in, {audio_price:g} USD per million audio tokens out (25 a second), from {PRICES_FROM}")
         else:
-            model.update(free_chars=10_000, basis="credits of the plan, 1 credit per character; the cheapest plan that covers the volume")
+            per_1k, col = ELEVEN_MODELS[key]
+            model.update(free_chars=ELEVEN_PLANS[0][col], per_1k=per_1k, plan_col=col,
+                         basis=f"API price {per_1k} USD per 1,000 characters; cheapest of a plan covering the volume and a smaller plan plus extra characters")
         if source[key].startswith("Chirp"):
             model["notes"].append("No brief 6 sample yet: the minutes use the Chirp 3 HD seconds per character.")
         models.append(model)
@@ -271,9 +291,9 @@ def catalog() -> dict:
     })
     return {
         "price_read": PRICE_READ, "prices_from": PRICES_FROM, "usage": usage_inputs(), "models": models,
-        "eleven_plans": [{"name": n, "credits": c, "usd": u} for n, c, u in ELEVEN_PLANS],
+        "eleven_plans": [{"name": n, "usd": u, "v4": a, "turbo": b} for n, u, a, b in ELEVEN_PLANS],
         "text_chars_per_token": TEXT_CHARS_PER_TOKEN, "audio_tokens_per_second": AUDIO_TOKENS_PER_SECOND,
-        "links": {"Google Cloud Text-to-Speech prices": GOOGLE_PRICES, "ElevenLabs plans": ELEVEN_PRICES,
+        "links": {"Google Cloud Text-to-Speech prices": GOOGLE_PRICES, "ElevenLabs website plans (not used by the pipeline)": ELEVEN_PRICES,
                   "ElevenLabs API prices": "https://elevenlabs.io/pricing/api",
                   "ElevenLabs Terms of Service": "https://elevenlabs.io/terms-of-use"},
     }
@@ -286,7 +306,7 @@ def usd(v: float) -> str:
 FREE_TEXT = {
     "chirp3hd": "1,000,000 characters a month, per billing account (dev, prod and scouting share it)",
     "gemini": "none",
-    "el": "Free plan: 10,000 credits a month, non-commercial use only (Terms of Service of 2026-10-09)",
+    "el": "Free API plan: 10,000 characters (20,000 for Flash), non-commercial only; library voices not usable",
 }
 
 
@@ -300,7 +320,7 @@ def table_rows(result: dict) -> list[list[str]]:
         cells.append(" / ".join(f"{s['chars']:,.0f}" for s in scen))
         cells.append(FREE_TEXT[kind])
         if kind == "el":
-            cells.append(" / ".join(f"{s['billed']:,.0f} credits over 10,000" for s in scen))
+            cells.append(" / ".join(f"{s['billed']:,.0f} extra characters" for s in scen))
             cells.append(" / ".join(f"{usd(s['cost'])} ({s['plan']})" for s in scen))
         else:
             cells.append(" / ".join(usd(s["billed"]) for s in scen))
