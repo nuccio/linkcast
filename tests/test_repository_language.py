@@ -26,6 +26,10 @@ EXCEPTIONS = {
     "tests/test_repository_language.py",
     # A real digest in Italian, the sample of the format send-digest.sh reads.
     "scripts/digests/2026-12-07.md",
+    # The Italian sample text of the voice comparison: the opening of "I promessi sposi" (Manzoni, public domain).
+    "scouting/voice-compare/sample-text.txt",
+    # The Italian style prompt that the voice comparison sends to the Gemini models.
+    "scouting/voice-compare/prompt-it.txt",
 }
 
 # Files that are still Italian and wait for their translation.

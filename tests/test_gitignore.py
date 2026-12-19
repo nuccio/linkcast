@@ -39,3 +39,12 @@ def test_digest_sender_secret_and_entry_address_files_are_ignored_anywhere():
 def test_digest_sender_script_and_runbook_are_not_ignored():
     assert not is_ignored("scripts/send-link.sh")
     assert not is_ignored("infra/digest-sender.md")
+
+
+def test_voice_compare_results_are_ignored_but_the_scripts_and_the_readme_are_not():
+    assert is_ignored("scouting/voice-compare/results/")
+    assert is_ignored("scouting/voice-compare/results/chirp3hd.mp3")
+    assert is_ignored("scouting/voice-compare/results/usage/episodes.txt")
+    assert is_ignored("scouting/voice-compare/results/compare.html")
+    for name in ("README.md", "samples.py", "costs.py", "page.py", "sample-text.txt", "prompt-it.txt"):
+        assert not is_ignored(f"scouting/voice-compare/{name}")
