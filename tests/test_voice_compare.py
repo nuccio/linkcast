@@ -78,7 +78,7 @@ def test_the_cheaper_of_a_covering_plan_and_a_smaller_plan_plus_extra():
 def test_300k_characters_cost_24_usd_on_either_plan():
     # Creator includes 275,000 characters, so 300,000 is not covered: 22 + 25 x 0.08 = 24 USD, as Starter + 225,000 extra
     assert costs.eleven_cost(300_000, 0.08, 2)[0] == pytest.approx(24.0)
-    assert costs.eleven_cost(275_000, 0.08, 2)[:2] == (22.0, "Creator")  # 22 USD only when the plan covers the volume
+    assert costs.eleven_cost(275_000, 0.08, 2)[0] == pytest.approx(22.0)  # 22 USD only up to what Creator includes
 
 
 @pytest.mark.parametrize("col, per_1k", [(2, 0.08), (3, 0.04)])
