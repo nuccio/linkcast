@@ -75,6 +75,22 @@ def test_the_cheaper_of_a_covering_plan_and_a_smaller_plan_plus_extra():
     assert cost == pytest.approx(21.6) and label.startswith("Starter")
 
 
+def test_300k_characters_cost_24_usd_on_either_plan():
+    # Creator includes 275,000 characters, so 300,000 is not covered: 22 + 25 x 0.08 = 24 USD, as Starter + 225,000 extra
+    assert costs.eleven_cost(300_000, 0.08, 2)[0] == pytest.approx(24.0)
+    assert costs.eleven_cost(275_000, 0.08, 2)[:2] == (22.0, "Creator")  # 22 USD only when the plan covers the volume
+
+
+@pytest.mark.parametrize("col, per_1k", [(2, 0.08), (3, 0.04)])
+def test_the_choice_is_the_lowest_total_over_every_plan(col, per_1k):
+    for chars in (1, 9_999, 10_001, 80_000, 270_000, 300_000, 700_000, 1_204_906, 2_000_000, 5_000_000, 20_000_000):
+        expected = min(
+            plan[1] + max(0, chars - plan[col]) / 1000 * per_1k
+            for plan in costs.ELEVEN_PLANS if not (plan[0] == "Free" and chars > plan[col])
+        )
+        assert costs.eleven_cost(chars, per_1k, col)[0] == pytest.approx(expected)
+
+
 def test_a_smaller_plan_plus_extra_beats_the_bigger_plan():
     # 1,204,906 characters: Starter + 1,129,906 extra at 0.08 per 1,000 is 96.39 USD, Pro is 99 USD
     cost, label, extra = costs.eleven_cost(1_204_906, 0.08, 2)
