@@ -613,3 +613,65 @@ def test_gcp_deploy_stops_on_a_bad_gcp_env(text, named, tmp_path):
 def test_gcp_deploy_no_longer_requires_the_image_line():
     text = read(GCP_DEPLOY)
     assert "seen_image" not in text and "the IMAGE line" not in text
+
+
+# ------------------- the file of the requested environment, whatever the shell exports
+
+
+def other(env: str) -> str:
+    return "prod" if env == "dev" else "dev"
+
+
+def exported_by_the_other_environment(env: str) -> dict[str, str]:
+    """What `set -a; source gcp.env; source config/<other>.env` leaves in the shell."""
+    return dict(config(other(env)))
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+def test_pipeline_deploy_uses_the_file_of_its_argument_not_the_shell(env, tmp_path):
+    result = pipeline_config(
+        tmp_path, env, read(REPO_ROOT / "config" / f"{env}.env"), exported_by_the_other_environment(env)
+    )
+    assert result.returncode == 0, result.stderr
+    values = output_values(result)
+    assert values["ENVIRONMENT"] == env
+    assert values["DAILY_EPISODE_LIMIT"] == config(env)["DAILY_EPISODE_LIMIT"]
+    assert values["TTS_VOICE"] == config(env)["TTS_VOICE"]
+    for name, pattern in NAMES.items():
+        assert values[name] == pattern.format(env=env), name
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+@pytest.mark.parametrize("name", ["ENTRY_SA", "API_SECRET_NAME", "NOTION_TOKEN_SECRET", "TTS_VOICE", "ENVIRONMENT"])
+def test_pipeline_deploy_stops_when_the_file_lacks_what_the_shell_exports(env, name, tmp_path):
+    result = pipeline_config(tmp_path, env, without_line(env, name), exported_by_the_other_environment(env))
+    assert result.returncode == 1
+    assert name in result.stderr
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+def test_gcp_deploy_uses_the_file_of_its_argument_not_the_shell(env, tmp_path):
+    result = gcp_config(
+        tmp_path, env, read(REPO_ROOT / "config" / f"{env}.env"), exported_by_the_other_environment(env)
+    )
+    assert result.returncode == 0, result.stderr
+    values = output_values(result)
+    assert values["FEED_SA"] == f"linkcast-feed-{env}"
+    assert values["FEED_TOKEN_SECRET"] == f"feed-token-{env}"
+    assert values["FEED_TITLE"] == config(env)["FEED_TITLE"]
+    assert values["ENVIRONMENT"] == env
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+@pytest.mark.parametrize("name", ["FEED_SA", "FEED_TOKEN_SECRET", "FEED_TITLE"])
+def test_gcp_deploy_stops_when_the_file_lacks_what_the_shell_exports(env, name, tmp_path):
+    result = gcp_config(tmp_path, env, without_line(env, name), exported_by_the_other_environment(env))
+    assert result.returncode == 1
+    assert name in result.stderr
+
+
+@pytest.mark.parametrize("script", ["send-link.sh", "send-digest.sh"])
+def test_the_send_scripts_use_only_the_files_of_the_user_folder(script):
+    body = re.sub(r"^\s*#.*$", "", read(REPO_ROOT / "scripts" / script), flags=re.MULTILINE)
+    assert "config/" not in body.replace("~/.config/linkcast", "").replace(".config/linkcast", "")
+    assert not re.search(r"\bsource\b|\bFEED_TOKEN_SECRET\b|\bAPI_SECRET_NAME\b", body)

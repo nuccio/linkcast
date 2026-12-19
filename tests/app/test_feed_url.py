@@ -261,3 +261,32 @@ def test_a_missing_config_file_is_reported(shims, tmp_path):
     copy = tree_with_config(tmp_path, "prod", "FEED_TOKEN_SECRET=feed-token-prod\n")
     result = run_copy(shims, copy, "dev")
     assert result.returncode == 2 and "config/dev.env" in result.stderr
+
+
+@pytest.mark.parametrize("env,other", [("dev", "prod"), ("prod", "dev")])
+def test_the_file_of_the_chosen_environment_wins_over_the_shell_and_linkcast_env(shims, env, other):
+    # The shell holds the other environment (as after `set -a; source config/<other>.env`).
+    result = run(
+        shims, env,
+        extra_env={"FEED_TOKEN_SECRET": f"feed-token-{other}", "LINKCAST_ENV": other},
+    )
+    assert result.returncode == 0, result.stderr
+    log = (shims / "gcloud.log").read_text()
+    assert f"--secret=feed-token-{env} " in log and f"feed-token-{other}" not in log
+    assert f"linkcast-feed-{env} " in log
+
+
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_a_secret_name_missing_from_the_file_is_not_taken_from_the_shell(shims, tmp_path, env):
+    copy = tree_with_config(tmp_path, env, "ENVIRONMENT=x\n")
+    result = run_copy(shims, copy, env, extra_env={"FEED_TOKEN_SECRET": "feed-token-other"})
+    assert result.returncode == 2
+    assert "FEED_TOKEN_SECRET" in result.stderr
+    assert not (shims / "gcloud.log").exists()
+
+
+def test_linkcast_env_picks_the_file_and_the_argument_wins(shims):
+    assert run(shims, extra_env={"LINKCAST_ENV": "prod"}).returncode == 0
+    assert "--secret=feed-token-prod " in (shims / "gcloud.log").read_text()
+    assert run(shims, "dev", extra_env={"LINKCAST_ENV": "prod"}).returncode == 0
+    assert "--secret=feed-token-dev " in (shims / "gcloud.log").read_text()

@@ -1110,3 +1110,10 @@ def test_config_default_accepts_a_value_in_one_pair_of_quotes(tmp_path):
     assert ctl.config_default("dev", "abstract_model", tmp_path) == "some-model.1"
     (tmp_path / "dev.env").write_text("ABSTRACT_MODEL='some-model.1'\n", encoding="utf-8")
     assert ctl.config_default("dev", "abstract_model", tmp_path) == "some-model.1"
+
+
+def test_config_default_keeps_a_value_with_spaces_and_uses_the_file_of_the_environment(tmp_path):
+    (tmp_path / "dev.env").write_text('ABSTRACT_MODEL="a model name"\n', encoding="utf-8")
+    (tmp_path / "prod.env").write_text("ABSTRACT_MODEL=prod-model\n", encoding="utf-8")
+    assert ctl.config_default("dev", "abstract_model", tmp_path) == "a model name"
+    assert ctl.config_default("prod", "abstract_model", tmp_path) == "prod-model"
