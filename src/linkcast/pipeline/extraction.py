@@ -2,6 +2,9 @@
 
 Run with gunicorn `linkcast.pipeline.extraction:create_app()`. The output is
 the request line, the title and the text. Static HTML only: no browser.
+Since #176 the step ends with a cleanup (``clean.py``): the structure of the
+page (Trafilatura's XML, plus the figure captions of the HTML) is reduced to
+labelled blocks without the noise, and the text written is derived from them.
 The site name Trafilatura finds (``og:site_name``, else the host) goes into a
 second file, ``<environment>/extraction/<link id>.site.txt``, one line, written
 before the output so that a retry never leaves an output without it (#159).
@@ -12,12 +15,15 @@ import logging
 import os
 import re
 import urllib.robotparser
+import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
 
 import httpx
 import trafilatura
+import trafilatura.utils
 from google.api_core import exceptions as google_exceptions
 
+from linkcast.pipeline import clean
 from linkcast.pipeline.step import StepError, api_error
 from linkcast.pipeline.step import create_app as _create_app
 
@@ -120,8 +126,18 @@ def site_name(body: bytes, url: str) -> str:
     return name[:MAX_SITE_CHARS]
 
 
-def extract(http, url: str) -> tuple[str, str, str]:
-    """Return the title, the text and the site name of the article at the URL."""
+def _captions(body: bytes) -> list[str]:
+    """The figure captions of the page: Trafilatura drops them, the cleanup keeps them labelled."""
+    try:
+        tree = trafilatura.utils.load_html(body)
+        nodes = tree.xpath("//article//figcaption|//main//figcaption") or tree.xpath("//figcaption")
+        return [" ".join(node.text_content().split()) for node in nodes]
+    except Exception:  # noqa: BLE001 - captions are optional, the article is not
+        return []
+
+
+def extract_with_report(http, url: str) -> tuple[str, str, str, list[tuple[str, str]]]:
+    """Return the title, the site name, the plain text and the removed parts (rule, text)."""
     if not robots_allows(http, url):
         raise StepError(422, "robots.txt disallows")
     status, body, content_type = fetch(http, url)
@@ -137,16 +153,20 @@ def extract(http, url: str) -> tuple[str, str, str]:
     result = trafilatura.extract(
         body,
         url=url,
-        output_format="json",
+        output_format="xml",
         with_metadata=True,
         include_comments=False,
-        include_tables=False,
+        include_tables=True,
+        include_images=True,
+        include_formatting=True,
+        include_links=True,
         favor_precision=True,
     )
     if result is None:
         raise StepError(422, "no article text")
-    data = json.loads(result)
-    title, text = data.get("title") or "", data.get("text") or ""
+    blocks, removed = clean.clean(clean.blocks_from_xml(result, _captions(body)))
+    title = ET.fromstring(result).get("title") or ""
+    text = clean.plain_text(blocks)
     if not text.strip():
         raise StepError(422, "no article text")
     words = len(text.split())
@@ -154,7 +174,13 @@ def extract(http, url: str) -> tuple[str, str, str]:
         raise StepError(422, f"too short: {words} words")
     if len(text) > MAX_CHARS:
         raise StepError(422, f"too long: {len(text)} characters")
-    return title, text, site_name(body, url)
+    return title, site_name(body, url), text, removed
+
+
+def extract(http, url: str) -> tuple[str, str, str]:
+    """Return the title, the text and the site name of the article at the URL."""
+    title, site, text, _ = extract_with_report(http, url)
+    return title, text, site
 
 
 def run(ctx, http) -> bytes:

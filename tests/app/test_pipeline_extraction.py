@@ -27,6 +27,50 @@ def test_static_article_gives_title_and_text():
     assert "Copyright of the example site" not in text
 
 
+def test_rich_article_is_cleaned_and_keeps_its_prose():
+    http = FakeHttp({URL: page("article_rich.html")})
+    title, text, site = extraction.extract(http, URL)
+    assert (title, site) == ("Ten Squared Ideas", "Example Journal")
+    lines = text.split("\n")
+    assert lines[0] == "Ten Squared Ideas"
+    for n in "1234":  # ordinary prose is neither lost nor added
+        assert any(f"number {n} met on a rainy evening" in line for line in lines)
+    assert "10\u00b2 percent in a decade." in text and "102" not in text
+    assert "Call run_plan() to start." in text
+    assert "First item of the list that is long enough" in lines
+    assert "A quote from an invented mayor about bridges and bakeries." in lines
+    for gone in ("https://", "@mail", "Figure 1", "Share", "plan = load", "Growth", "bar chart",
+                 "Photo:", "Invented growth by year", "Copyright"):
+        assert gone not in text
+    assert text.count("\n") == len(lines) - 1 and "" not in lines
+
+
+def test_figure_captions_are_recovered_from_the_html():
+    assert extraction._captions((FIXTURES / "article_rich.html").read_bytes()) == [
+        "Invented growth by year. Photo: Jane Doe"
+    ]
+
+
+def test_unreadable_html_gives_no_captions():
+    assert extraction._captions(b"") == []
+
+
+def test_report_lists_what_was_removed():
+    http = FakeHttp({URL: page("article_rich.html")})
+    removed = extraction.extract_with_report(http, URL)[3]
+    assert {rule for rule, _ in removed} >= {"url", "email", "figure-ref", "note-marker", "layout"}
+
+
+def test_length_limits_apply_to_the_text_after_cleanup():
+    urls = " ".join(f"https://b.example/{i}" for i in range(400))
+    words = " ".join(f"word{i}" for i in range(100))
+    html = f"<html><head><title>T</title></head><body><article><p>{words} {urls}</p></article></body></html>"
+    http = FakeHttp({URL: (200, html.encode(), HTML)})
+    with pytest.raises(StepError) as error:
+        extraction.extract(http, URL)
+    assert error.value.reason == "too short: 100 words"
+
+
 def with_site_name(name):
     html = (FIXTURES / "article.html").read_bytes().replace(
         b"<head>", f'<head><meta property="og:site_name" content="{name}">'.encode(), 1
