@@ -178,13 +178,16 @@ function detail(m, r) {
   add('Free tier', m.free_terms);
   if (r) add('At this volume', `${Math.round(r.minutes)} minutes and ${Math.round(r.chars).toLocaleString()} characters a month, ${usd(r.cost)}${r.plan ? ' on the ' + r.plan + ' plan' : ''}; seconds per character from: ${m.spc_source}`);
   if (m.notes.length) { const dt = el('dt', '', 'Notes'), dd = el('dd'); const ul = el('ul'); m.notes.forEach(n => ul.append(el('li', '', n))); dd.append(ul); dl.append(dt, dd); }
-  d.append(dl, el('b', '', 'Samples'));
-  const list = S[m.key] || []; if (!list.length) d.append(el('div', 'mut', 'No sample on disk for this model.'));
-  list.forEach(s => {
+  d.append(dl, el('b', '', 'Sample: brief 6, the same text for every model'));
+  const all = S[m.key] || [], list = all.filter(s => s.brief), extra = all.filter(s => !s.brief);
+  const addSample = (box, s) => {
     const row = el('div', 'sample'), a = document.createElement('audio'); a.controls = true; a.preload = 'none'; a.src = s.src; a.addEventListener('play', () => { player.pause(); setSpeed(a); });
-    const sel = el('select'); [1, 1.25, 1.5, 1.75, 2].forEach(v => sel.append(new Option(v + '×', v))); sel.value = speed; sel.addEventListener('change', () => { a.defaultPlaybackRate = a.playbackRate = Number(sel.value); });
-    row.append(el('span', 'tag ' + (s.own ? 'own' : ''), s.own ? 'our text' : 'vendor demo'), s.label + (s.voice ? ' — ' + s.voice : ''), a, sel); d.append(row);
-  });
+    const sel = el('select'); [1, 1.25, 1.5, 1.75, 2].forEach(v => sel.append(new Option(v + '\u00D7', v))); sel.value = speed; sel.addEventListener('change', () => { a.defaultPlaybackRate = a.playbackRate = Number(sel.value); });
+    row.append(el('span', 'tag ' + (s.own ? 'own' : ''), s.own ? 'our text' : 'vendor demo'), s.label + (s.voice ? ' \u2014 ' + s.voice : ''), a, sel); box.append(row);
+  };
+  if (!list.length) d.append(el('div', 'mut', 'No brief 6 sample for this model yet.'));
+  list.forEach(s => addSample(d, s));
+  if (extra.length) { const x = el('details'); x.append(el('summary', 'mut', 'Other samples, with different texts (' + extra.length + ')')); extra.forEach(s => addSample(x, s)); d.append(x); }
   return d;
 }
 function renderInputs() {
@@ -206,8 +209,7 @@ $('speed').addEventListener('change', e => { speed = Number(e.target.value); set
 ['All', ...new Set(C.models.map(m => m.provider))].forEach(p => { const b = el('button', '', p); b.addEventListener('click', () => { provider = p; document.querySelectorAll('#filters button').forEach(x => x.classList.toggle('on', x === b)); renderList(); }); if (p === 'All') b.classList.add('on'); $('filters').append(b); });
 (function () {
   const box = $('texts');
-  box.append(el('div', 'mut', 'The same text for every model (brief 6 of the digest, title first). The article samples read the Italian translations of articles 7, 6 and 2 instead; they are listed below, collapsed.'), el('div', 'txt', T.brief6));
-  Object.keys(T).filter(k => k !== 'brief6').sort().forEach(k => { const d = el('details'); d.append(el('summary', 'mut', k.replace('article', 'Article ') + ' (' + T[k].length.toLocaleString() + ' characters)'), el('div', 'txt', T[k])); box.append(d); });
+  box.append(el('div', 'mut', 'The same text for every model (brief 6 of the digest, title first).'), el('div', 'txt', T.brief6));
 })();
 renderInputs(); renderAll();
 </script></body></html>
