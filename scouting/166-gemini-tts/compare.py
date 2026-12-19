@@ -54,13 +54,13 @@ def samples_on_disk(keys: set[str]) -> dict[str, list[dict]]:
     for path in sorted(OUT_DIR.glob("brief*.*")):
         stem, _, key = path.stem.partition("-")
         if key in found and path.suffix in (".mp3", ".wav"):
-            found[key].append({"src": path.name, "label": "brief 6, our text", "own": True, "brief": True, "voice": ""})
+            found[key].append({"src": path.name, "label": "brief 6, our text", "own": True, "brief": True, "voice": "", "text": "brief6"})
     for path in sorted(OUT_DIR.glob("[0-9][0-9]-*.mp3")):
         number, _, name = path.stem.partition("-")
         if name in ARTICLE_SAMPLES and ARTICLE_SAMPLES[name][0] in found:
             key, variant = ARTICLE_SAMPLES[name]
             label = f"article {int(number)}, our text" + (f" ({variant})" if variant else "")
-            found[key].append({"src": path.name, "label": label, "own": True, "brief": False, "voice": "Sadachbia"})
+            found[key].append({"src": path.name, "label": label, "own": True, "brief": False, "voice": "Sadachbia", "text": f"article{int(number)}"})
     for rel, (key, voice, source) in PUBLIC.items():
         if key in found and (OUT_DIR / rel).exists():
             found[key].append({"src": rel, "label": source, "own": False, "brief": False, "voice": voice})
@@ -75,7 +75,17 @@ def main() -> None:
         if model["kind"] != "none" and not any(s["brief"] for s in samples[model["key"]]):
             if "No brief 6 sample yet" not in " ".join(model["notes"]):
                 model["notes"].append("No brief 6 sample yet.")
-    data = json.dumps({"catalog": catalog, "samples": samples}).replace("</", "<\\/")
+    # The Italian text that was read, as the audio step builds it (title, then text), for the samples of our own text.
+    spec = importlib.util.spec_from_file_location("samples", HERE / "samples.py")
+    sm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sm)
+    sm.OUT_DIR = OUT_DIR
+    texts = {"brief6": sm.brief_text()}
+    for numbers in {s["text"] for v in samples.values() for s in v if s.get("text", "").startswith("article")}:
+        number = int(numbers.removeprefix("article"))
+        if sm.italian_path(number).exists():
+            texts[numbers] = sm.italian(number)
+    data = json.dumps({"catalog": catalog, "samples": samples, "texts": texts}).replace("</", "<\\/")
     (OUT_DIR / "compare.html").write_text(PAGE.replace("__DATA__", data), encoding="utf-8")
     print(f"wrote {OUT_DIR / 'compare.html'} ({sum(len(v) for v in samples.values())} samples)")
 
@@ -97,7 +107,7 @@ button.on{background:var(--acc);color:#fff;border-color:var(--acc)}input[type=ra
 .row.head{cursor:default;font-weight:600;color:var(--mut);border-top:0}.row:not(.head):hover{background:rgba(127,127,127,.1)}
 .detail{padding:.4em 1em 1em;border-top:1px dashed var(--line)}.detail dt{font-weight:600;margin-top:.5em}.detail dd{margin:0}
 .sample{display:flex;flex-wrap:wrap;gap:.4em .8em;align-items:center;margin:.4em 0}.sample audio{max-width:100%}
-.tag{font-size:.8em;padding:0 .5em;border-radius:99px;border:1px solid var(--line)}.tag.own{border-color:var(--ok);color:var(--ok)}
+.txt{white-space:pre-wrap;max-height:16em;overflow:auto;padding:.4em .6em;border:1px solid var(--line);border-radius:6px;font-size:.9em}details.text{margin:0 0 .5em}.tag{font-size:.8em;padding:0 .5em;border-radius:99px;border:1px solid var(--line)}.tag.own{border-color:var(--ok);color:var(--ok)}
 details summary{cursor:pointer;font-weight:600}table{border-collapse:collapse}td,th{border:1px solid var(--line);padding:.2em .5em;text-align:left}
 @media (max-width:640px){.row{grid-template-columns:1fr 1fr;grid-template-areas:"n n" "c f" "p b"}
 .row.head{display:none}.row .n{grid-area:n;font-weight:600}.row .c{grid-area:c}.row .f{grid-area:f}.row .p{grid-area:p}.row .b{grid-area:b}}
@@ -114,7 +124,7 @@ details summary{cursor:pointer;font-weight:600}table{border-collapse:collapse}td
 </main>
 <script type="application/json" id="data">__DATA__</script>
 <script>
-const D = JSON.parse(document.getElementById('data').textContent), C = D.catalog, S = D.samples;
+const D = JSON.parse(document.getElementById('data').textContent), C = D.catalog, S = D.samples, T = D.texts;
 const $ = id => document.getElementById(id), el = (t, c, x) => { const e = document.createElement(t); if (c) e.className = c; if (x != null) e.textContent = x; return e; };
 let perDay = 5, provider = 'All', open = null, speed = 1, current = null;
 const player = new Audio();
@@ -173,6 +183,7 @@ function detail(m, r) {
     const row = el('div', 'sample'), a = document.createElement('audio'); a.controls = true; a.preload = 'none'; a.src = s.src; a.addEventListener('play', () => { player.pause(); setSpeed(a); });
     const sel = el('select'); [1, 1.25, 1.5, 1.75, 2].forEach(v => sel.append(new Option(v + '×', v))); sel.value = speed; sel.addEventListener('change', () => { a.defaultPlaybackRate = a.playbackRate = Number(sel.value); });
     row.append(el('span', 'tag ' + (s.own ? 'own' : ''), s.own ? 'our text' : 'vendor demo'), s.label + (s.voice ? ' — ' + s.voice : ''), a, sel); d.append(row);
+    if (s.text && T[s.text]) { const dt = el('details', 'text'); dt.append(el('summary', 'mut', 'Text read (' + T[s.text].length.toLocaleString() + ' characters)'), el('div', 'txt', T[s.text])); d.append(dt); }
   });
   return d;
 }
