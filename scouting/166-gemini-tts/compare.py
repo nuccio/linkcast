@@ -64,9 +64,33 @@ OWN_PREFIX = {
 }
 
 
+SPEEDS = (1, 1.25, 1.5, 1.75, 2)
+SPEED_SELECT = (
+    '<select class="{cls}" title="speed">'
+    + "".join(f'<option value="{v}">{v}&times;</option>' for v in SPEEDS)
+    + "</select>"
+)
+# Inline script, nothing from the network. The top selector sets every player and every row
+# selector; a row selector sets its own player; a player that starts takes its row's speed.
+# preservesPitch stays at its default (true), so the voice does not change pitch.
+SCRIPT = """<script>
+const rows = [...document.querySelectorAll('tr')].filter(r => r.querySelector('audio'));
+function setSpeed(row, v) { const a = row.querySelector('audio'); row.querySelector('select').value = v; a.defaultPlaybackRate = a.playbackRate = Number(v); }
+document.getElementById('all').addEventListener('change', e => rows.forEach(r => setSpeed(r, e.target.value)));
+rows.forEach(r => {
+  r.querySelector('select').addEventListener('change', e => setSpeed(r, e.target.value));
+  r.querySelector('audio').addEventListener('play', () => setSpeed(r, r.querySelector('select').value));
+});
+</script>"""
+
+
 def row(provider, model, voice, language, source, cost, limit, audio):
     cells = [provider, model, voice, language, source, f"{cost} USD" if cost[0].isdigit() else cost, limit]
-    player = f'<audio controls preload="none" src="{html.escape(audio)}"></audio>' if audio else "<em>no public sample</em>"
+    player = (
+        f'<audio controls preload="none" src="{html.escape(audio)}"></audio> {SPEED_SELECT.format(cls="row")}'
+        if audio
+        else "<em>no public sample</em>"
+    )
     own = " class=own" if source.startswith("our ") else ""
     return f"<tr{own}>" + "".join(f"<td>{html.escape(c)}</td>" for c in cells) + f"<td>{player}</td></tr>"
 
@@ -100,8 +124,10 @@ tr.own{{background:#eef7ee}}th{{background:#eee}}</style>
 <p>Green rows: our own Italian article text, the same text for every model, so they compare like for like. The other rows are demos
 that the providers publish on their own pages: different texts, voices and (for Google) a language that is not stated, so they
 show the voice, not the model on our text. Cost: a 10-minute episode, about 9,000 characters, from the official price lists of 2026-12-19.</p>
+<p><label>Speed of all players: {SPEED_SELECT.format(cls="top").replace('class="top"','id="all"')}</label></p>
 <table><tr><th>Provider<th>Model<th>Voice<th>Language<th>Source of the sample<th>Cost, 10 min<th>Limit per request<th>Audio</tr>
-{chr(10).join(rows)}</table></html>"""
+{chr(10).join(rows)}</table>
+{SCRIPT}</html>"""
     (OUT_DIR / "compare.html").write_text(page, encoding="utf-8")
     print(f"wrote {OUT_DIR / 'compare.html'} ({len(rows)} rows)")
 
