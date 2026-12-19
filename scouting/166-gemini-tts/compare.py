@@ -103,14 +103,14 @@ main{max-width:980px;margin:0 auto;padding:1em}h1{font-size:1.3em;margin:.2em 0 
 .bar{display:flex;flex-wrap:wrap;gap:.6em 1em;align-items:center}
 button,select{font:inherit;padding:.25em .6em;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg)}
 button.on{background:var(--acc);color:#fff;border-color:var(--acc)}input[type=range]{width:12em}
-.row{display:grid;grid-template-columns:7em 1fr 8em 6em 7em;gap:.4em .8em;align-items:center;padding:.5em .6em;border-top:1px solid var(--line);cursor:pointer}
+.row{display:grid;grid-template-columns:7em 1fr 8em 7em;gap:.4em .8em;align-items:center;padding:.5em .6em;border-top:1px solid var(--line);cursor:pointer}
 .row.head{cursor:default;font-weight:600;color:var(--mut);border-top:0}.row:not(.head):hover{background:rgba(127,127,127,.1)}
 .detail{padding:.4em 1em 1em;border-top:1px dashed var(--line)}.detail dt{font-weight:600;margin-top:.5em}.detail dd{margin:0}
 .sample{display:flex;flex-wrap:wrap;gap:.4em .8em;align-items:center;margin:.4em 0}.sample audio{max-width:100%}
 .txt{white-space:pre-wrap;max-height:16em;overflow:auto;padding:.4em .6em;border:1px solid var(--line);border-radius:6px;font-size:.9em}details.text{margin:0 0 .5em}.tag{font-size:.8em;padding:0 .5em;border-radius:99px;border:1px solid var(--line)}.tag.own{border-color:var(--ok);color:var(--ok)}
 details summary{cursor:pointer;font-weight:600}table{border-collapse:collapse}td,th{border:1px solid var(--line);padding:.2em .5em;text-align:left}
-@media (max-width:640px){.row{grid-template-columns:1fr 1fr;grid-template-areas:"n n" "c f" "p b"}
-.row.head{display:none}.row .n{grid-area:n;font-weight:600}.row .c{grid-area:c}.row .f{grid-area:f}.row .p{grid-area:p}.row .b{grid-area:b}}
+@media (max-width:640px){.row{grid-template-columns:1fr 1fr;grid-template-areas:"n n" "c b" "p p"}
+.row.head{display:none}.row .n{grid-area:n;font-weight:600}.row .c{grid-area:c}.row .p{grid-area:p}.row .b{grid-area:b}}
 </style></head><body><main>
 <h1>Voices for LinkCast: cost and samples</h1>
 <details class="card" id="texts"><summary>Text read in every brief 6 sample</summary></details>
@@ -138,11 +138,10 @@ function cost(m, n) {  // monthly figures for n episodes; null when there is no 
   else { let best = null; C.eleven_plans.forEach(p => { const inc = m.plan_col === 3 ? p.turbo : p.v4; if (p.name === 'Free' && chars > inc) return; const extra = Math.max(0, chars - inc), v = p.usd + extra / 1000 * m.per_1k; if (!best || v < best.v) best = {v, name: p.name + (extra ? ' + ' + Math.round(extra).toLocaleString() + ' extra characters' : '')}; }); r.cost = best.v; r.covers = chars <= m.free_chars; r.plan = best.name; }
   return r;
 }
-function freeState(m, r) {  // [text, class, tooltip] of the free tier column
-  if (m.provider === 'ElevenLabs') return ['not usable', 'mut', 'The Free API plan is non-commercial only and cannot use Voice Library voices (MarcoTrox), so the pipeline cannot use it.'];
-  if (!m.free_chars) return ['none', 'mut', 'This model has no free tier.'];
-  const share = Math.min(1, m.free_chars / r.chars);
-  return share >= 1 ? ['covers it', 'ok', ''] : ['covers ' + Math.floor(share * 100) + '%', 'amber', 'The free tier covers this share of the monthly characters.'];
+function freeLine(m) {  // one line: how the free tier enters the cost
+  if (m.provider === 'ElevenLabs') return 'ElevenLabs Free not usable by the pipeline: non-commercial, no library voices on the API';
+  if (!m.free_chars) return 'No free tier';
+  return 'Cost includes the free tier of ' + m.free_chars.toLocaleString() + ' characters a month';
 }
 function setSpeed(a) { a.defaultPlaybackRate = a.playbackRate = speed; }
 function play(src, btn) {
@@ -157,19 +156,18 @@ function renderTop() {
   const rows = C.models.map(m => [m, cost(m, perDay * 30)]).filter(x => x[1] && isFinite(x[1].cost)).sort((a, b) => a[1].cost - b[1].cost);
   const [m, r] = rows[0]; const chirp = rows.find(x => x[0].key === 'chirp3hd');
   t.append(el('div', 'mut', `At ${perDay} episodes a day (${perDay * 30} a month), prices in force from ${C.prices_from}:`));
-  const b = el('div'); b.append(el('b', '', m.name), ' costs ', el('b', '', usd(r.cost) + ' a month'), r.plan ? ` (${r.plan} plan)` : '', ' — free tier coverage: ');
-  const fs = freeState(m, r), fb = el('b', fs[1], fs[0]); fb.title = fs[2]; b.append(fb); t.append(b);
+  const b = el('div'); b.append(el('b', '', m.name), ' costs ', el('b', '', usd(r.cost) + ' a month'), r.plan ? ` (${r.plan} plan)` : '', '');
+  t.append(b);
   if (chirp && chirp[0] !== m) t.append(el('div', 'mut', `Chirp 3 HD, today's voice: ${usd(chirp[1].cost)} a month.`));
   t.append(el('div', 'mut', `About ${Math.round(r.minutes)} minutes of audio and ${Math.round(r.chars).toLocaleString()} characters a month.`));
 }
 function renderList() {
   const list = $('list'); list.textContent = '';
-  const head = el('div', 'row head'); ['Provider', 'Model', 'Monthly cost', 'Free tier coverage', 'Brief 6'].forEach(h => head.append(el('div', '', h))); list.append(head);
+  const head = el('div', 'row head'); ['Provider', 'Model', 'Monthly cost', 'Brief 6'].forEach(h => head.append(el('div', '', h))); list.append(head);
   C.models.filter(m => provider === 'All' || m.provider === provider).forEach(m => {
     const r = cost(m, perDay * 30), row = el('div', 'row');
     row.append(el('div', 'mut', m.provider), el('div', 'n', m.name));
     row.append(el('div', 'c', r ? usd(r.cost) + (r.plan ? ` (${r.plan})` : '') : (m.kind === 'none' ? 'n/a' : '—')));
-    const f = el('div', 'f', '—'); if (r) { const fs = freeState(m, r); f.textContent = fs[0]; f.className = 'f ' + fs[1]; f.title = fs[2]; } row.append(f);
     const p = el('div', 'p'), brief = (S[m.key] || []).find(s => s.brief);
     if (brief) { const b = el('button', '', '▶'); b.title = 'Play brief 6'; b.addEventListener('click', e => { e.stopPropagation(); play(brief.src, b); }); p.append(b); } else p.append(el('span', 'mut', 'none'));
     row.append(p); row.addEventListener('click', () => { open = open === m.key ? null : m.key; renderList(); }); list.append(row);
@@ -181,7 +179,7 @@ function detail(m, r) {
   const add = (k, v) => { dl.append(el('dt', '', k), el('dd', '', v)); };
   add('Price basis', `${m.basis} (price lists read ${C.price_read})`);
   add('Limit per request', m.limits);
-  add('Free tier', m.free_terms);
+  add('Free tier', freeLine(m));
   if (r) add('At this volume', `${Math.round(r.minutes)} minutes and ${Math.round(r.chars).toLocaleString()} characters a month, ${usd(r.cost)}${r.plan ? ' on the ' + r.plan + ' plan' : ''}; seconds per character from: ${m.spc_source}`);
   if (m.notes.length) { const dt = el('dt', '', 'Notes'), dd = el('dd'); const ul = el('ul'); m.notes.forEach(n => ul.append(el('li', '', n))); dd.append(ul); dl.append(dt, dd); }
   d.append(dl, el('b', '', 'Sample: brief 6, the same text for every model'));
