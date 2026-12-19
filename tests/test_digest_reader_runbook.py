@@ -25,7 +25,7 @@ STEPS = [
     "Rotation",
     "Removal",
 ]
-ACCOUNT = '--member="serviceAccount:linkcast-digest-dev@${PROJECT_ID}.iam.gserviceaccount.com"'
+ACCOUNT = '--member="serviceAccount:${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com"'
 
 
 def text() -> str:
@@ -63,7 +63,7 @@ def test_every_step_is_present_and_in_order():
 
 def test_preconditions_name_the_limit_the_scheduler_api_and_the_budget():
     step = section("Preconditions")
-    for needle in ("#14", "cloudscheduler.googleapis.com", "source setup.sh", "budget",
+    for needle in ("#14", "cloudscheduler.googleapis.com", "gcp.env", "config/dev.env", "budget",
                    "DIGEST_PARENT_PAGE_ID", "DIGEST_TITLE_PREFIX"):
         assert needle in step, needle
 
@@ -73,7 +73,7 @@ def test_notion_token_is_stored_without_printing_it():
     assert "Read content" in step
     commands = joined(step)
     assert "read -rs NOTION_TOKEN_VALUE" in commands
-    assert "gcloud secrets create linkcast-notion-token-dev --data-file=-" in commands
+    assert 'gcloud secrets create "$NOTION_TOKEN_SECRET" --data-file=-' in commands
     assert "unset NOTION_TOKEN_VALUE" in commands
     assert "echo" not in commands
     assert "versions access" not in text()
@@ -86,7 +86,7 @@ def test_grants_are_the_four_of_the_issue_and_nothing_else():
     expected = [
         ("gcloud projects add-iam-policy-binding", "roles/workflows.invoker"),
         ("gcloud projects add-iam-policy-binding", "roles/datastore.user"),
-        ("gcloud secrets add-iam-policy-binding linkcast-notion-token-dev", "roles/secretmanager.secretAccessor"),
+        ('gcloud secrets add-iam-policy-binding "$NOTION_TOKEN_SECRET"', "roles/secretmanager.secretAccessor"),
         ("gcloud run services add-iam-policy-binding linkcast-digest-reader-dev", "roles/run.invoker"),
     ]
     for (command, role), line in zip(expected, grants):
@@ -111,8 +111,8 @@ def test_manual_resend_and_removal():
     for needle in (
         "gcloud scheduler jobs delete linkcast-digest-reader-dev",
         "gcloud run services delete linkcast-digest-reader-dev",
-        "gcloud secrets delete linkcast-notion-token-dev",
-        "gcloud iam service-accounts delete linkcast-digest-dev@",
+        'gcloud secrets delete "$NOTION_TOKEN_SECRET"',
+        'gcloud iam service-accounts delete "${DIGEST_SA}@',
         "./linkcast-ctl.sh reset digest --env dev",
     ):
         assert needle in removal, needle
@@ -121,7 +121,7 @@ def test_manual_resend_and_removal():
 def test_rotation_adds_a_version_without_printing_it():
     commands = joined(section("Rotation"))
     assert "read -rs NOTION_TOKEN_VALUE" in commands
-    assert "gcloud secrets versions add linkcast-notion-token-dev --data-file=-" in commands
+    assert 'gcloud secrets versions add "$NOTION_TOKEN_SECRET" --data-file=-' in commands
     assert "./pipeline-deploy.sh dev digest-reader" in section("Rotation")
 
 
@@ -129,7 +129,7 @@ def test_runbook_has_no_identifiers_and_known_variables_only():
     body = text()
     assert runbook.identifier_problems(body) == []
     assert not re.search(r"[0-9a-f]{32}", body)
-    allowed = {"PROJECT_ID", "REGION", "NOTION_TOKEN_VALUE"}
+    allowed = {"PROJECT_ID", "REGION", "NOTION_TOKEN_VALUE", "NOTION_TOKEN_SECRET", "DIGEST_SA"}
     for block in runbook.bash_blocks(body):
         assert not re.search(r"<[A-Za-z_]+>", block), block
         used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", block))
@@ -145,22 +145,23 @@ def test_internal_links_are_valid():
         assert (RUNBOOK.parent / file_part).exists(), target
 
 
-def test_notion_step_says_how_to_write_the_two_values_in_setup():
+def test_notion_step_says_how_to_write_the_two_values_in_gcp_env():
     step = section("Notion integration")
     for needle in (
-        'export DIGEST_PARENT_PAGE_ID="<DIGEST_PARENT_PAGE_ID>"',
-        'export DIGEST_TITLE_PREFIX="<DIGEST_TITLE_PREFIX>"',
+        'DIGEST_PARENT_PAGE_ID="<DIGEST_PARENT_PAGE_ID>"',
+        'DIGEST_TITLE_PREFIX="<DIGEST_TITLE_PREFIX>"',
         "last 32",
-        "double quotes",
+        "one pair of quotes",
         "lowercase",
-        "reports it as missing",
+        "stops with the number of the line",
+        "no `export`",
     ):
         assert needle in step, needle
     checks = joined(step)
-    assert """grep -cE '^export DIGEST_PARENT_PAGE_ID="([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"$' setup.sh""" in checks
-    assert """grep -cE '^export DIGEST_TITLE_PREFIX="[^"@]+"$' setup.sh""" in checks
+    assert """grep -cE '^DIGEST_PARENT_PAGE_ID="([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"$' gcp.env""" in checks
+    assert """grep -cE '^DIGEST_TITLE_PREFIX="[^"@$`\\\\]+"$' gcp.env""" in checks
     # The checks count lines and never print a value.
-    assert "grep -c" in checks and "cat setup.sh" not in checks
+    assert "grep -c" in checks and "cat gcp.env" not in checks
     assert step.index("DIGEST_PARENT_PAGE_ID") < step.index("Internal Integration Secret")
 
 

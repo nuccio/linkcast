@@ -4,7 +4,7 @@
 
 **Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards; `./linkcast-ctl.sh digest show --help` explains the record of the digest reader. The help needs no variables and touches nothing.
 
-**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `setup.sh` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME`. `reset` uses your Application Default Credentials; `start`, `stop` and `status` need only `PROJECT_ID` and `REGION`, and call `gcloud` with your own login; `digest show` and `settings show|set` need only `PROJECT_ID` and your Application Default Credentials.
+**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `gcp.env` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME` (the line is in "Loading the variables" of [setup.md](setup.md#loading-the-variables)). `reset` uses your Application Default Credentials; `start`, `stop` and `status` need only `PROJECT_ID` and `REGION`, and call `gcloud` with your own login; `digest show` and `settings show|set` need only `PROJECT_ID` and your Application Default Credentials.
 
 ## Opening and closing the public services
 
@@ -15,7 +15,8 @@ A service is **closed** only when its ingress is exactly `internal`. Any other v
 1. Load the variables:
 
    ```bash
-   cd linkcast && source setup.sh
+   cd linkcast
+   set -a; source gcp.env; source config/dev.env; set +a
    ```
 
 2. See where the two services are:
@@ -72,7 +73,8 @@ The tool reads the ingress of the entry function `linkcast-entry-<env>` with `gc
 1. Load the variables and log in for the client libraries:
 
    ```bash
-   cd linkcast && source setup.sh
+   cd linkcast
+   set -a; source gcp.env; source config/dev.env; set +a
    gcloud auth application-default login
    ```
 

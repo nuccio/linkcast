@@ -12,7 +12,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 RUNBOOK = REPO_ROOT / "infra" / "setup.md"
 GCP_DOC = REPO_ROOT / "docs" / "gcp-project.md"
 TEST_MP3 = REPO_ROOT / "infra" / "test-episode.mp3"
-ENV_EXAMPLE = REPO_ROOT / "infra" / "env.example.sh"
+ENV_EXAMPLE = REPO_ROOT / "gcp.example.env"
+CONFIG_FILES = [REPO_ROOT / "config" / "dev.env", REPO_ROOT / "config" / "prod.env"]
 STORAGE_SOURCE = REPO_ROOT / "src" / "linkcast" / "storage.py"
 
 STEPS = [
@@ -38,10 +39,16 @@ PLACEHOLDERS = {
     "<FEED_TOKEN>",
 }
 
-VARIABLES = {
-    "PROJECT_ID", "REGION", "BUCKET_NAME", "IMAGE", "PIPELINE_BUCKET",
+GCP_VARIABLES = {
+    "PROJECT_ID", "REGION", "BUCKET_NAME", "PIPELINE_BUCKET",
     "DIGEST_PARENT_PAGE_ID", "DIGEST_TITLE_PREFIX",
 }
+# The names of the secrets and of the service accounts, in config/<env>.env.
+NAME_VARIABLES = {
+    "FEED_TOKEN_SECRET", "API_SECRET_NAME", "NOTION_TOKEN_SECRET",
+    "FEED_SA", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "DIGEST_SA",
+}
+VARIABLES = GCP_VARIABLES | NAME_VARIABLES
 READ_VALUES = {"FEED_TOKEN", "SERVICE_URL", "HOME"}
 
 # The forms of the shell variables that stand for an identifier, with or
@@ -104,7 +111,7 @@ def test_runbooks_name_a_shell_and_its_prerequisites():
             "Google Cloud SDK",
             "`bq`",
             "`jq`",
-            "`setup.sh` loaded",
+            "`gcp.env` and `config/dev.env` loaded",
         ):
             assert needle in start, f"{path.name}: {needle}"
 
@@ -235,17 +242,17 @@ def test_runbook_holds_the_pieces_of_the_first_run():
     assert "printf '%s\\n'" in body
 
 
-def test_env_example_has_the_variables_and_placeholders_only():
+def test_gcp_example_has_the_variables_and_placeholders_only():
     body = text(ENV_EXAMPLE)
     assert identifier_problems(body) == []
-    exports = dict(re.findall(r'^export (\w+)="([^"]*)"$', body, flags=re.MULTILINE))
-    assert set(exports) == VARIABLES
-    assert exports["PROJECT_ID"] == "<PROJECT_ID>"
-    assert exports["BUCKET_NAME"] == "<BUCKET_NAME>"
-    assert exports["PIPELINE_BUCKET"] == "<PIPELINE_BUCKET>"
-    assert exports["DIGEST_PARENT_PAGE_ID"] == "<DIGEST_PARENT_PAGE_ID>"
-    assert exports["DIGEST_TITLE_PREFIX"] == "<DIGEST_TITLE_PREFIX>"
-    assert "${PROJECT_ID}" in exports["IMAGE"] and "${REGION}" in exports["IMAGE"]
+    values = dict(re.findall(r'^(\w+)="?([^"\n]*)"?$', body, flags=re.MULTILINE))
+    assert set(values) == GCP_VARIABLES
+    assert values["PROJECT_ID"] == "<PROJECT_ID>"
+    assert values["BUCKET_NAME"] == "<BUCKET_NAME>"
+    assert values["PIPELINE_BUCKET"] == "<PIPELINE_BUCKET>"
+    assert values["DIGEST_PARENT_PAGE_ID"] == "<DIGEST_PARENT_PAGE_ID>"
+    assert values["DIGEST_TITLE_PREFIX"] == "<DIGEST_TITLE_PREFIX>"
+    assert "export" not in re.sub(r"#.*", "", body)
     assert "FEED_TOKEN" not in re.sub(r"#.*", "", body)
     assert "SERVICE_URL" not in re.sub(r"#.*", "", body)
 
@@ -283,8 +290,10 @@ def identifier_problems(body: str) -> list[str]:
         ("PROJECT_ID", "<PROJECT_ID>"),
         ("BUCKET_NAME", "<BUCKET_NAME>"),
     ):
-        for match in re.findall(rf"^\s*export {name}=(.*)$", body, flags=re.MULTILINE):
-            if clean(match) != placeholder:
+        # The line of an old setup.sh (export NAME=value) and of gcp.env (NAME=value).
+        for match in re.findall(rf"^\s*(?:export )?{name}=(.*)$", body, flags=re.MULTILINE):
+            # An empty value is a script's initialisation of its own variable.
+            if clean(match) not in {placeholder, ""}:
                 problems.append(f"export {name}: {clean(match)}")
     for match in re.findall(r"/feed/([^/\s\"]*)/", body):
         if match not in {"<FEED_TOKEN>", "$FEED_TOKEN", "wrong-token", ""}:
@@ -296,7 +305,8 @@ def identifier_problems(body: str) -> list[str]:
 
 
 def test_no_identifiers_or_tokens():
-    for path in (RUNBOOK, GCP_DOC, ENV_EXAMPLE):
+    # The identifier checks cover the template of gcp.env and the config files too.
+    for path in (RUNBOOK, GCP_DOC, ENV_EXAMPLE, *CONFIG_FILES):
         assert identifier_problems(text(path)) == [], path
 
 
@@ -317,6 +327,8 @@ def test_identifier_check_fails_on_real_looking_values():
         'AUDIO_BUCKET="$BUCKET_NAME",x AUDIO_BUCKET=real-b,y\n'
         'export PROJECT_ID="linkcast-123456"\n'
         "export BUCKET_NAME=my-real-bucket\n"
+        'PROJECT_ID="linkcast-654321"\n'
+        "BUCKET_NAME=another-real-bucket\n"
     )
     problems = identifier_problems(sample)
     for expected in (
@@ -336,6 +348,8 @@ def test_identifier_check_fails_on_real_looking_values():
         "AUDIO_BUCKET: real-b",
         "export PROJECT_ID: linkcast-123456",
         "export BUCKET_NAME: my-real-bucket",
+        "export PROJECT_ID: linkcast-654321",
+        "export BUCKET_NAME: another-real-bucket",
     ):
         assert expected in problems, expected
 
@@ -347,13 +361,13 @@ def test_identifier_check_accepts_the_variable_forms():
         "gcloud storage rm gs://${BUCKET_NAME}/x\n"
         'gcloud storage rm --recursive "gs://${PROJECT_ID}_cloudbuild"\n'
         '--set-env-vars="AUDIO_BUCKET=$BUCKET_NAME,AUDIO_PREFIX=test/"\n'
-        '--member="serviceAccount:$SA"\n'
+        '--member="serviceAccount:${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"\n'
         'gcloud projects add-iam-policy-binding "${PROJECT_ID}" --member=x\n'
         'docker push "${REGION}-docker.pkg.dev/$PROJECT_ID/linkcast/linkcast:v1"\n'
         'logName="projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests"\n'
         "linkcast-run@${PROJECT_ID}.iam.gserviceaccount.com\n"
         'gcloud storage rm --recursive "gs://${BUCKET_NAME:?}" "gs://${PROJECT_ID:?}_cloudbuild"\n'
-        'export PROJECT_ID="<PROJECT_ID>"\nexport BUCKET_NAME="<BUCKET_NAME>"\n'
+        'PROJECT_ID="<PROJECT_ID>"\nBUCKET_NAME="<BUCKET_NAME>"\n'
         'curl "$SERVICE_URL/feed/$FEED_TOKEN/feed.xml"\n'
     )
     assert identifier_problems(sample) == []
@@ -387,16 +401,21 @@ def test_runbook_uses_the_names_of_the_dev_environment():
             r"^## Step (\d+):(.*?)(?=^## )", body, flags=re.MULTILINE | re.DOTALL
         )
     }
-    assert "service-accounts create linkcast-feed-dev" in step[4]
-    assert "gcloud secrets create feed-token-dev" in step[7]
-    assert "serviceAccount:linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com" in step[7]
+    # The names come from config/dev.env, which holds the names in use today.
+    config = (REPO_ROOT / "config" / "dev.env").read_text(encoding="utf-8")
+    assert "\nFEED_SA=linkcast-feed-dev\n" in config
+    assert "\nFEED_TOKEN_SECRET=feed-token-dev\n" in config
+    assert 'service-accounts create "$FEED_SA"' in step[4]
+    assert 'gcloud secrets create "$FEED_TOKEN_SECRET"' in step[7]
+    assert "serviceAccount:${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com" in step[7]
     assert '"gs://$BUCKET_NAME/dev/test-episode.mp3"' in step[8]
     for needle in (
         "gcloud run deploy linkcast-feed-dev",
-        '--service-account="linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com"',
+        '--service-account="${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"',
         "AUDIO_PREFIX=dev/,FEED_TITLE=LinkCast (dev)",
-        "--set-secrets=FEED_TOKEN=feed-token-dev:latest",
+        '--set-secrets="FEED_TOKEN=${FEED_TOKEN_SECRET}:latest"',
         "--allow-unauthenticated",
+        '--image="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1"',
     ):
         assert needle in step[10], needle
     assert "LinkCast (dev)" in step[12]
