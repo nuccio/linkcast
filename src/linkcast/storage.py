@@ -112,31 +112,35 @@ class AudioStorage:
         blob = self._bucket.get_blob(self._prefix + name + _EXTENSION)
         return None if blob is None else blob.size or 0
 
-    def read_range(self, name: str, start: int, end: int) -> bytes:
-        """Read bytes ``start`` to ``end`` inclusive of an episode."""
+    def _episode_blob(self, name: str):
         blob = self._bucket.get_blob(self._prefix + name + _EXTENSION)
         if blob is None:
             raise FileNotFoundError(name)
-        return blob.download_as_bytes(start=start, end=end)
+        return blob
+
+    def read_range(self, name: str, start: int, end: int) -> bytes:
+        """Read bytes ``start`` to ``end`` inclusive of an episode."""
+        return self._episode_blob(name).download_as_bytes(start=start, end=end)
 
     def iter_range(self, name: str, start: int, end: int) -> Iterator[bytes]:
-        """Yield bytes ``start`` to ``end`` inclusive in chunks."""
+        """Yield bytes ``start`` to ``end`` inclusive in chunks.
+
+        The blob is fetched once, when the first chunk is asked for.
+        """
+        blob = self._episode_blob(name)
         position = start
         while position <= end:
             last = min(position + CHUNK_SIZE - 1, end)
-            yield self.read_range(name, position, last)
+            yield blob.download_as_bytes(start=position, end=last)
             position = last + 1
 
-    def get_file(self, name: str) -> bytes | None:
-        """Return the bytes of a file directly under the prefix, read-only.
+    def _read_small(self, object_name: str) -> bytes | None:
+        """Read a whole small object, or None.
 
-        Returns None if the name is not servable, the object is missing, its size is
-        unknown or bigger than ``MAX_FILE_BYTES``, or the bytes read do not match.
-        The bucket is never listed.
+        None when the object is missing, its size is unknown or bigger than
+        ``MAX_FILE_BYTES``, or the bytes read do not match the size.
         """
-        if file_content_type(name) is None:
-            return None
-        blob = self._bucket.get_blob(self._prefix + name)
+        blob = self._bucket.get_blob(self._prefix + object_name)
         # An unknown size counts as too big: the cap must hold in every case.
         if blob is None or blob.size is None or blob.size > MAX_FILE_BYTES:
             return None
@@ -149,22 +153,18 @@ class AudioStorage:
             return None
         return data
 
-    def get_transcript(self, name: str) -> bytes | None:
-        """Return the bytes of the transcript of an episode, or None.
+    def get_file(self, name: str) -> bytes | None:
+        """Return the bytes of a file directly under the prefix, read-only.
 
-        None when the name is not valid, the object is missing, its size is
-        unknown or bigger than ``MAX_FILE_BYTES``, or the bytes read do not match.
+        Returns None if the name is not servable or ``_read_small`` gives
+        nothing. The bucket is never listed.
         """
+        if file_content_type(name) is None:
+            return None
+        return self._read_small(name)
+
+    def get_transcript(self, name: str) -> bytes | None:
+        """Return the bytes of the transcript of an episode, or None."""
         if not is_valid_name(name):
             return None
-        blob = self._bucket.get_blob(self._prefix + name + _TRANSCRIPT_EXTENSION)
-        if blob is None or blob.size is None or blob.size > MAX_FILE_BYTES:
-            return None
-        options = {"start": 0, "end": MAX_FILE_BYTES - 1, "raw_download": True}
-        generation = getattr(blob, "generation", None)
-        if generation is not None:
-            options["if_generation_match"] = generation
-        data = blob.download_as_bytes(**options)
-        if len(data) > MAX_FILE_BYTES or len(data) != blob.size:
-            return None
-        return data
+        return self._read_small(name + _TRANSCRIPT_EXTENSION)
