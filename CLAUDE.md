@@ -1,6 +1,6 @@
 # linkcast
 
-Turns links to articles, mostly in English, into a private podcast feed: the text of each article is extracted, translated into Italian and read by a synthetic voice, one episode per article. Planned stack: Python on Cloud Run, Firebase (Firestore) for the data, Cloud Storage for the MP3 files, Cloud Translation and Cloud Text-to-Speech, all on a personal GCP project. The repository holds the first piece of application code, the feed service (see `README.md`); the backlog is in the issues, with the milestones `MVP` and `Release 1`.
+Turns links to articles, mostly in English, into a private podcast feed: the text of each article is extracted, translated into Italian and read by a synthetic voice, one episode per article. Planned stack: Python on Cloud Run, Firebase (Firestore) for the data, Cloud Storage for the MP3 files, and Google Cloud APIs for the text and the voice, all on a personal GCP project; the design is in `docs/core-workflow.md` and the APIs enabled are in `docs/gcp-project.md`. The repository holds the first piece of application code, the feed service (see `README.md`); the backlog is in the issues, with the milestones `MVP` and `Release 1`.
 
 ## Language
 

@@ -142,7 +142,7 @@ First group:
 
 - the code that checks the API secret, the feed token, the daily episode limit and IAP, and the tests that enforce them: `src/linkcast/token.py`, `src/linkcast/app.py`, `src/linkcast/feed.py`, `tests/app/test_token.py`, `tests/app/test_routes.py`, `tests/app/test_feed.py`;
 - the code that reads, writes or deletes the data in Firestore and Cloud Storage, and its data model: `src/linkcast/storage.py`, `tests/app/test_storage.py`;
-- the code that calls a paid Google API (Cloud Translation, Text-to-Speech) or another external service;
+- the code that calls a paid API or another external service;
 - `infra/`, `Dockerfile`, `.dockerignore` and any Cloud Run or Firebase configuration: what is created in the GCP project and with which permissions;
 - `gcp-deploy.sh`, `tests/test_gcp_deploy.py`, `pipeline-deploy.sh`, `tests/pipeline/test_pipeline_files.py`: the scripts that deploy the service and the pipeline, and their tests;
 - `pyproject.toml`, `uv.lock`, `requirements*.txt`, `.env.example`: dependencies and configuration template;
