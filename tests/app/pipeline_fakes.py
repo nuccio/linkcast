@@ -73,30 +73,6 @@ class FakeHttp:
         return self._response(url)
 
 
-class FakeTranslation:
-    def __init__(self, translated_text):
-        self.translated_text = translated_text
-
-
-class FakeTranslateResponse:
-    def __init__(self, content):
-        self.translations = [FakeTranslation("IT:" + content)]
-
-
-class FakeTranslate:
-    """Records every translate_text request; answers "IT:" plus the content."""
-
-    def __init__(self, error=None):
-        self.requests = []
-        self.error = error
-
-    def translate_text(self, request):
-        self.requests.append(request)
-        if self.error is not None:
-            raise self.error
-        return FakeTranslateResponse(request["contents"][0])
-
-
 class FakeTTSResponse:
     def __init__(self, audio_content):
         self.audio_content = audio_content

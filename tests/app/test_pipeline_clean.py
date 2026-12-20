@@ -11,9 +11,9 @@ from linkcast.pipeline import clean
 from linkcast.pipeline.clean import Block
 
 
-def blocks(body: str, captions=()):
+def blocks(body: str, figures=()):
     """The blocks of a tree like the ``body`` of Trafilatura (tags p, head, list, item, quote, code, lb)."""
-    return clean.blocks_from_tree(ET.fromstring(f"<main>{body}</main>"), captions)
+    return clean.blocks_from_tree(ET.fromstring(f"<main>{body}</main>"), figures)
 
 
 def cleaned(*texts, kind="paragraph"):
@@ -40,7 +40,7 @@ def test_kinds_come_from_the_tree():
         "<head rend='h2'>A heading</head><p>A paragraph.</p>"
         "<list rend='ul'><item>One</item><item>Two <list><item>Nested</item></list></item></list>"
         "<quote>Quoted words.</quote><code>x = 1\ny = 2</code>",
-        captions=["A caption"],
+        figures=[("", Block("caption", "A caption"))],
     )
     assert [(b.kind, b.text) for b in result] == [
         ("heading", "A heading"),
@@ -421,7 +421,7 @@ def test_local_command_prints_removed_parts_and_text(monkeypatch, capsys):
     from linkcast.pipeline.step import StepError
 
     monkeypatch.setattr(
-        extraction, "extract_with_report", lambda http, url: ("T", "S", "Plain text", [("url", "https://b.example")])
+        extraction, "extract_with_report", lambda http, url: ("T", "S", "Plain text", [("url", "https://b.example")], [])
     )
     assert clean.main(["https://example.com/a"]) == 0
     out = capsys.readouterr().out
@@ -434,3 +434,43 @@ def test_local_command_prints_removed_parts_and_text(monkeypatch, capsys):
     assert clean.main(["https://example.com/a"]) == 1
     assert "paywalled" in capsys.readouterr().err
     assert clean.main([]) == 2
+
+
+# --- tables and the place of captions (#177) ---------------------------------------------
+
+
+def test_figures_go_after_the_block_of_their_anchor_and_the_text_is_unchanged():
+    body = "<p>First paragraph here.</p><p>Second paragraph here.</p><p>Third paragraph here.</p>"
+    figures = [
+        ("Second paragraph here.", Block("caption", "A chart")),
+        ("Second paragraph here.", Block("table", "a | b\n1 | 2")),
+        ("Third paragraph here.", Block("caption", "Another chart")),
+    ]
+    placed = blocks(body, figures)
+    assert [(b.kind, b.text) for b in placed] == [
+        ("paragraph", "First paragraph here."),
+        ("paragraph", "Second paragraph here."),
+        ("caption", "A chart"),
+        ("table", "a | b\n1 | 2"),
+        ("paragraph", "Third paragraph here."),
+        ("caption", "Another chart"),
+    ]
+    assert clean.plain_text(placed) == clean.plain_text(blocks(body))
+
+
+def test_a_caption_with_no_anchor_goes_to_the_end_and_a_table_is_dropped():
+    body = "<p>First paragraph here.</p><p>Second paragraph here.</p>"
+    figures = [
+        ("Not in the article.", Block("caption", "Lost caption")),
+        ("", Block("table", "a | b\n1 | 2")),
+        ("First paragraph here.", Block("table", "c | d\n3 | 4")),
+    ]
+    placed = blocks(body, figures)
+    assert [b.kind for b in placed] == ["paragraph", "table", "paragraph", "caption"]
+    assert placed[-1].text == "Lost caption"
+
+
+def test_a_table_keeps_its_lines_and_is_not_spoken():
+    kept, removed = clean.clean([Block("table", "a | b\n1 | 2"), Block("table", " ")])
+    assert kept == [Block("table", "a | b\n1 | 2")] and removed == []
+    assert clean.plain_text(kept) == ""

@@ -100,7 +100,7 @@ The tool reads the ingress of the entry function `linkcast-entry-<env>` with `gc
 
 ## The run-time settings
 
-The Firestore document `settings/<env>` holds the run-time settings, which change with no deploy. For now it has one: `abstract_model`, the Gemini model of the abstract step (#159). When the document or the field is missing the default `ABSTRACT_MODEL` of `config/<env>.env` applies. Both commands need only `PROJECT_ID` and Application Default Credentials.
+The Firestore document `settings/<env>` holds the run-time settings, which change with no deploy. For now it has two: `abstract_model`, the Gemini model of the abstract step (#159), and `rewrite_model`, that of the rewrite step (#177). When the document or the field is missing the default `ABSTRACT_MODEL` or `REWRITE_MODEL` of `config/<env>.env` applies. Both commands need only `PROJECT_ID` and Application Default Credentials.
 
 1. Show each setting with its value and where it comes from, `(set)` in Firestore or `(default)` of `config/<env>.env`:
 
@@ -113,11 +113,12 @@ The Firestore document `settings/<env>` holds the run-time settings, which chang
    ```bash
    ./linkcast-ctl.sh settings set abstract_model gemini-3.5-flash --env dev --dry-run
    ./linkcast-ctl.sh settings set abstract_model gemini-3.5-flash --env dev
+   ./linkcast-ctl.sh settings set rewrite_model <model id> --env dev
    ```
 
    The abstract step reads it on every call, so the next link uses it. A wrong model id gives episodes with no abstract (the step logs `abstract <link id> empty: HTTP 404`): set the right one, or go back to the default by deleting the field `abstract_model` in the Firestore console.
 
-`reset all` does not delete `settings/<env>`: settings are not data of the episodes. `reset work` deletes the pipeline objects under `<env>/`, so the files `extraction/<link id>.site.txt` and `abstract/<link id>.txt` go with them.
+`reset all` does not delete `settings/<env>`: settings are not data of the episodes. `reset work` deletes the pipeline objects under `<env>/`, so the files `extraction/<link id>.site.txt`, `extraction/<link id>.blocks.json`, `rewrite/<link id>.txt` and `abstract/<link id>.txt` go with them.
 
 ## The digest reader's cap
 

@@ -6,14 +6,14 @@ import pytest
 
 from pipeline_fakes import LINK_ID, FakeBucket
 
-STEPS = ["extraction", "translation", "audio", "mp3", "feed"]
+STEPS = ["extraction", "rewrite", "audio", "mp3", "feed"]
 REQUEST = f"dev/request/{LINK_ID}.txt"
 
 
 @pytest.fixture
 def env(monkeypatch):
     monkeypatch.setenv("ENVIRONMENT", "dev")
-    monkeypatch.setenv("MOCK_STEPS", "extraction,translation,audio,mp3,feed")
+    monkeypatch.setenv("MOCK_STEPS", "extraction,rewrite,audio,mp3,feed")
     monkeypatch.setenv("PIPELINE_BUCKET", "a-bucket")
 
 
@@ -53,14 +53,14 @@ def test_a_retry_writes_the_same_name_again(env):
 
 
 def test_permanent_failure_at_every_attempt(env):
-    url = "https://example.com/a?mock_fail=translation:permanent"
+    url = "https://example.com/a?mock_fail=rewrite:permanent"
     bucket = FakeBucket({REQUEST: f"{url} brief"})
-    http = client("translation", bucket)
+    http = client("rewrite", bucket)
     for attempt in (1, 2, 3):
         response = call(http, REQUEST, attempt)
         assert response.status_code == 422
-        assert response.get_json() == {"error": "mock_fail permanent at translation"}
-    assert f"dev/translation/{LINK_ID}.txt" not in bucket.objects
+        assert response.get_json() == {"error": "mock_fail permanent at rewrite"}
+    assert f"dev/rewrite/{LINK_ID}.txt" not in bucket.objects
     # Another step ignores the instruction.
     assert call(client("audio", bucket), REQUEST).status_code == 200
 
@@ -114,6 +114,6 @@ def test_the_environment_is_the_root_folder(env, monkeypatch):
 
 
 def test_a_missing_input_file_is_a_permanent_error(env):
-    response = call(client("translation", FakeBucket()), REQUEST)
+    response = call(client("rewrite", FakeBucket()), REQUEST)
     assert response.status_code == 422
     assert response.get_json() == {"error": "the input file does not exist"}

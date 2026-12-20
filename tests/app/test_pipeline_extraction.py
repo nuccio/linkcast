@@ -1,12 +1,13 @@
 """The extraction step: robots.txt, download, paywall, Trafilatura, limits."""
 
+import json
 from pathlib import Path
 
 import pytest
 import trafilatura.utils
 
 from linkcast.pipeline import extraction
-from linkcast.pipeline.step import StepError
+from linkcast.pipeline.step import StepContext, StepError
 from pipeline_fakes import LINK_ID, FakeBucket, FakeHttp
 
 URL = "https://example.com/story"
@@ -46,12 +47,62 @@ def test_rich_article_is_cleaned_and_keeps_its_prose():
     assert text.count("\n") == len(lines) - 1 and "" not in lines
 
 
-def test_figure_captions_are_recovered_from_the_html():
+def test_figures_are_recovered_from_the_html_with_their_anchor():
     tree = trafilatura.utils.load_html((FIXTURES / "article_rich.html").read_bytes())
-    assert extraction._captions(tree) == [
-        "Invented growth by year. Photo: Jane Doe",
-        "A bar chart of invented growth",
+    figures = extraction._figures(tree)
+    assert [(b.kind, b.text) for _, b in figures] == [
+        ("caption", "A bar chart of invented growth"),
+        ("caption", "Invented growth by year. Photo: Jane Doe"),
+        ("table", "Year | Growth\n2020 | 5\n2021 | 9"),
     ]
+    assert figures[0][0]  # the paragraph or heading before the figure
+
+
+TABLE_HTML = (
+    "<p>Prices rose in every region last year.</p>"
+    "<table><tr><th>Region</th><th>Rise</th></tr><tr><td>North</td><td>4%</td></tr></table>"
+    "<p>The table is followed by a paragraph.</p>"
+)
+
+
+def test_data_tables_are_read_from_the_html_after_their_paragraph():
+    tree = trafilatura.utils.load_html(f"<html><body><article>{TABLE_HTML}</article></body></html>".encode())
+    ((anchor, block),) = extraction._figures(tree)
+    assert anchor == "Prices rose in every region last year."
+    assert block.kind == "table" and block.text == "Region | Rise\nNorth | 4%"
+
+
+@pytest.mark.parametrize(
+    "table",
+    [
+        "<table><tr><td>one</td><td>two</td></tr></table>",  # one row
+        "<table><tr><td>a</td></tr><tr><td>b</td></tr></table>",  # one column
+        "<table><tr><td><table><tr><td>a</td></tr></table></td><td>x</td></tr>"
+        "<tr><td>y</td><td>z</td></tr></table>",  # holds another table (the inner one has one cell)
+    ],
+)
+def test_layout_like_tables_are_not_data_tables(table):
+    tree = trafilatura.utils.load_html(f"<html><body><article><p>Intro.</p>{table}</article></body></html>".encode())
+    assert [b for _, b in extraction._figures(tree) if b.kind == "table"] == []
+
+
+def test_tables_do_not_change_the_plain_text_and_are_stored_in_the_blocks():
+    table = TABLE_HTML[TABLE_HTML.index("<table>") : TABLE_HTML.index("</table>") + 8]
+    plain = extraction.extract_with_report(article_with(TABLE_HTML.replace(table, "")), URL)
+    withtable = extraction.extract_with_report(article_with(TABLE_HTML), URL)
+    assert not any(b.kind == "table" for b in plain[4])
+    assert [b.text for b in withtable[4] if b.kind == "table"] == ["Region | Rise\nNorth | 4%"]
+    assert withtable[2] == plain[2] and "North" not in withtable[2]
+
+
+def test_blocks_file_is_written_before_the_output_in_article_order():
+    ctx = StepContext(LINK_ID, "dev", FakeBucket(), "dev/request/x.txt", URL, "")
+    out = extraction.run(ctx, article_with(TABLE_HTML)).decode()
+    data = json.loads(ctx.bucket.objects[f"dev/extraction/{LINK_ID}.blocks.json"])
+    assert data["version"] == 1 and data["blocks"][0]["kind"] == "paragraph"
+    assert [b["kind"] for b in data["blocks"]].count("table") == 1
+    spoken = "\n".join(b["text"] for b in data["blocks"] if b["kind"] in ("paragraph", "heading", "list_item", "quote"))
+    assert out.split("\n", 2)[2] == spoken
 
 
 def article_with(body: str):
@@ -143,8 +194,8 @@ def test_docstring_does_not_speak_of_xml():
     assert "XML" not in extraction.__doc__
 
 
-def test_unreadable_tree_gives_no_captions():
-    assert extraction._captions(None) == []
+def test_unreadable_tree_gives_no_figures():
+    assert extraction._figures(None) == []
 
 
 def test_report_lists_what_was_removed():
