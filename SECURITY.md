@@ -12,10 +12,10 @@ Fixes go to `main`. Older commits are not patched.
 
 LinkCast runs on a personal GCP project. The feed service already serves a private bucket behind the feed token. Once built, it will hold:
 
-- the links and briefs sent by the digest, the extracted and translated texts, and the MP3 files, in Firestore and Cloud Storage;
+- the links and briefs sent by the digest, the texts of the articles, extracted and processed, and the MP3 files, in Firestore and Cloud Storage;
 - a dedicated API secret that only allows adding links, and the token in the feed URL that gives access to the feed and the files of the feed.
 
-Anyone with the API secret can add links, and so spend money up to the daily episode limit. Anyone with the feed token can listen to the feed. Both are revocable and never committed. The paid APIs (Cloud Translation, Text-to-Speech) are limited by the daily episode limit enforced by the server; the GCP budget only sends alerts.
+Anyone with the API secret can add links, and so spend money up to the daily episode limit. Anyone with the feed token can listen to the feed. Both are revocable and never committed. The paid APIs are limited by the daily episode limit enforced by the server; the GCP budget only sends alerts.
 
 ## The feed token
 
@@ -33,7 +33,7 @@ Anyone with the API secret can add links, and so spend money up to the daily epi
 
 ## Threat model of the agent sessions
 
-The project defends against a Claude session doing something the maintainer did not ask for without a prompt: using a lasting login (GitHub as the owner, Google Cloud), reaching a secret (the API secret, the feed token, a key), deploying or changing the GCP project, merging to `main`, or changing its own rules. The controls are the role tokens, the rulesets, the `deny` entries, the absence of a lasting Google Cloud login and the maintainer's approval of every PR to `main`. Out of scope: hostile processes of the maintainer's own macOS user (another process writing files, git config, hooks or the environment). If those exist, the Mac is compromised and LinkCast is not the first concern. Findings that rely on them are not blocking. A restricted API key for scouting (Cloud Translation and Text-to-Speech only, low project quotas) is on the maintainer's Mac outside the repository, as `scouting/README.md` describes; a session that misuses it is limited by the restriction and the quotas.
+The project defends against a Claude session doing something the maintainer did not ask for without a prompt: using a lasting login (GitHub as the owner, Google Cloud), reaching a secret (the API secret, the feed token, a key), deploying or changing the GCP project, merging to `main`, or changing its own rules. The controls are the role tokens, the rulesets, the `deny` entries, the absence of a lasting Google Cloud login and the maintainer's approval of every PR to `main`. Out of scope: hostile processes of the maintainer's own macOS user (another process writing files, git config, hooks or the environment). If those exist, the Mac is compromised and LinkCast is not the first concern. Findings that rely on them are not blocking. A restricted API key for scouting (restricted to the APIs listed in `scouting/README.md`, low project quotas) is on the maintainer's Mac outside the repository, as `scouting/README.md` describes; a session that misuses it is limited by the restriction and the quotas.
 
 ## What protects the repository
 

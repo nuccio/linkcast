@@ -384,3 +384,18 @@ def test_both_files_state_the_ci_only_fix_case():
     ) in check
     assert "`Check: CI only (behaviour-neutral fix of reviewed work: syntax)`" in check
     assert "or the PR is a CI-only fix under [Checks](#checks)" in text
+
+
+def test_agents_rules_do_not_name_pipeline_services():
+    """The agents' rules do not name the services the pipeline calls (#183)."""
+    claude_intro = CLAUDE_MD.read_text().split("\n## ", 1)[0]
+    texts = {
+        "SECURITY.md": (REPO_ROOT / "SECURITY.md").read_text(),
+        "CONTRIBUTING.md": (REPO_ROOT / "CONTRIBUTING.md").read_text(),
+        "docs/maintainer-agent-workflow.md": WORKFLOW_DOC.read_text(),
+        "CLAUDE.md introduction": claude_intro,
+    }
+    services = ("Cloud Translation", "Text-to-Speech", "Vertex AI", "Gemini")
+    for name, text in texts.items():
+        for service in services:
+            assert service not in text, f"{name} names {service}"
