@@ -16,13 +16,19 @@ FIXTURES = Path(__file__).parent / "fixtures"
 HTML = "text/html; charset=utf-8"
 
 
+def extract(http, url):
+    """(title, text, site) from the function the step uses."""
+    title, site, text, _, _ = extraction.extract_with_report(http, url)
+    return title, text, site
+
+
 def page(name):
     return (200, (FIXTURES / name).read_bytes(), HTML)
 
 
 def test_static_article_gives_title_and_text():
     http = FakeHttp({URL: page("article.html")})
-    title, text, _ = extraction.extract(http, URL)
+    title, text, _ = extract(http, URL)
     assert title == "The Warehouse That Taught a Village"
     assert "Harrowgate" in text
     assert len(text.split()) >= extraction.MIN_WORDS
@@ -31,7 +37,7 @@ def test_static_article_gives_title_and_text():
 
 def test_rich_article_is_cleaned_and_keeps_its_prose():
     http = FakeHttp({URL: page("article_rich.html")})
-    title, text, site = extraction.extract(http, URL)
+    title, text, site = extract(http, URL)
     assert (title, site) == ("Ten Squared Ideas", "Example Journal")
     lines = text.split("\n")
     assert lines[0] == "Ten Squared Ideas"
@@ -39,9 +45,10 @@ def test_rich_article_is_cleaned_and_keeps_its_prose():
         assert any(f"number {n} met on a rainy evening" in line for line in lines)
     assert "10\u00b2 percent in a decade." in text and "102" not in text
     assert "Call run_plan() to start." in text
+    assert "(see Figure 1)" in text  # a reference to a figure is left as the author wrote it
     assert "First item of the list that is long enough" in lines
     assert "A quote from an invented mayor about bridges and bakeries." in lines
-    for gone in ("https://", "@mail", "Figure 1", "Share", "plan = load", "Growth", "bar chart",
+    for gone in ("https://", "@mail", "Share", "plan = load", "Growth", "bar chart",
                  "Photo:", "Invented growth by year", "Copyright"):
         assert gone not in text
     assert text.count("\n") == len(lines) - 1 and "" not in lines
@@ -112,7 +119,7 @@ def article_with(body: str):
 
 
 def lines_of(body: str) -> list[str]:
-    return extraction.extract(article_with(body), URL)[1].split("\n")
+    return extract(article_with(body), URL)[1].split("\n")
 
 
 def test_words_around_inline_elements_are_not_glued():
@@ -201,7 +208,7 @@ def test_unreadable_tree_gives_no_figures():
 def test_report_lists_what_was_removed():
     http = FakeHttp({URL: page("article_rich.html")})
     removed = extraction.extract_with_report(http, URL)[3]
-    assert {rule for rule, _ in removed} >= {"url", "email", "figure-ref", "note-marker", "layout"}
+    assert {rule for rule, _ in removed} >= {"url", "email", "note-marker", "layout"}
 
 
 def test_length_limits_apply_to_the_text_after_cleanup():
@@ -210,7 +217,7 @@ def test_length_limits_apply_to_the_text_after_cleanup():
     html = f"<html><head><title>T</title></head><body><article><p>{words} {urls}</p></article></body></html>"
     http = FakeHttp({URL: (200, html.encode(), HTML)})
     with pytest.raises(StepError) as error:
-        extraction.extract(http, URL)
+        extract(http, URL)
     assert error.value.reason == "too short: 100 words"
 
 
@@ -223,18 +230,18 @@ def with_site_name(name):
 
 def test_site_name_comes_from_the_page():
     http = FakeHttp({URL: with_site_name("Caf\u00e9 &amp; Blog")})
-    assert extraction.extract(http, URL)[2] == "Caf\u00e9 & Blog"
+    assert extract(http, URL)[2] == "Caf\u00e9 & Blog"
 
 
 def test_page_without_site_name_gives_the_host_without_www():
     http = FakeHttp({"https://www.example.com/story": page("article.html"),
                      "https://www.example.com/robots.txt": (404, b"", "text/plain")})
-    assert extraction.extract(http, "https://www.example.com/story")[2] == "example.com"
+    assert extract(http, "https://www.example.com/story")[2] == "example.com"
 
 
 def test_site_name_is_one_line_and_cut():
     http = FakeHttp({URL: with_site_name("A   B " + "x" * 400)})
-    site = extraction.extract(http, URL)[2]
+    site = extract(http, URL)[2]
     assert site.startswith("A B xxx") and len(site) == extraction.MAX_SITE_CHARS
 
 
@@ -245,7 +252,7 @@ def test_windows_1252_page_keeps_its_characters():
         f"<body><article><p>The caf\u00e9 owner\u2019s story {words}</p></article></body></html>"
     )
     http = FakeHttp({URL: (200, html.encode("cp1252"), "text/html; charset=windows-1252")})
-    title, text, _ = extraction.extract(http, URL)
+    title, text, _ = extract(http, URL)
     assert "caf\u00e9 owner\u2019s story" in text
     assert "\ufffd" not in title + text
 
@@ -255,7 +262,7 @@ def test_robots_disallow_is_refused():
         {URL: page("article.html"), ROBOTS: (200, b"User-agent: *\nDisallow: /\n", "text/plain")}
     )
     with pytest.raises(StepError) as error:
-        extraction.extract(http, URL)
+        extract(http, URL)
     assert (error.value.status, error.value.reason) == (422, "robots.txt disallows")
     assert URL not in http.requests
 
@@ -277,7 +284,7 @@ def test_robots_timeout_is_allowed():
 
 def test_unreachable_robots_still_extracts_the_page(caplog):
     http = FakeHttp({URL: page("article.html"), ROBOTS: "timeout"})
-    title, _, _ = extraction.extract(http, URL)
+    title, _, _ = extract(http, URL)
     assert title == "The Warehouse That Taught a Village"
     assert URL in http.requests
     assert "robots.txt of example.com unavailable" in caplog.text
@@ -286,7 +293,7 @@ def test_unreachable_robots_still_extracts_the_page(caplog):
 def test_paywalled_page_is_refused():
     http = FakeHttp({URL: page("paywalled.html")})
     with pytest.raises(StepError) as error:
-        extraction.extract(http, URL)
+        extract(http, URL)
     assert (error.value.status, error.value.reason) == (422, "paywalled")
 
 
@@ -313,7 +320,7 @@ def test_free_or_broken_json_ld_is_not_a_paywall():
 def test_short_page_is_refused():
     http = FakeHttp({URL: page("short.html")})
     with pytest.raises(StepError) as error:
-        extraction.extract(http, URL)
+        extract(http, URL)
     assert error.value.status == 422
     assert error.value.reason.startswith("too short:")
 
@@ -323,7 +330,7 @@ def test_long_page_is_refused():
     html = f"<html><head><title>Long</title></head><body><article><p>{words}</p></article></body></html>"
     http = FakeHttp({URL: (200, html.encode(), HTML)})
     with pytest.raises(StepError) as error:
-        extraction.extract(http, URL)
+        extract(http, URL)
     assert error.value.status == 422
     assert error.value.reason.startswith("too long:")
 
@@ -331,7 +338,7 @@ def test_long_page_is_refused():
 def test_pdf_link_has_no_article_text():
     http = FakeHttp({URL: (200, b"%PDF-1.4", "application/pdf")})
     with pytest.raises(StepError) as error:
-        extraction.extract(http, URL)
+        extract(http, URL)
     assert (error.value.status, error.value.reason) == (422, "no article text")
 
 
@@ -346,7 +353,7 @@ def test_page_over_5mb_is_refused():
 def test_download_timeout_is_transient():
     http = FakeHttp({URL: "timeout"})
     with pytest.raises(StepError) as error:
-        extraction.extract(http, URL)
+        extract(http, URL)
     assert error.value.status == 503
 
 
@@ -354,7 +361,7 @@ def test_download_timeout_is_transient():
 def test_download_status_mapping(status, expected):
     http = FakeHttp({URL: (status, b"", HTML)})
     with pytest.raises(StepError) as error:
-        extraction.extract(http, URL)
+        extract(http, URL)
     assert error.value.status == expected
     if expected == 422:
         assert error.value.reason == f"download failed: {status}"
@@ -363,7 +370,7 @@ def test_download_status_mapping(status, expected):
 def test_page_without_article_text_is_refused():
     http = FakeHttp({URL: (200, b"<html><body></body></html>", HTML)})
     with pytest.raises(StepError) as error:
-        extraction.extract(http, URL)
+        extract(http, URL)
     assert (error.value.status, error.value.reason) == (422, "no article text")
 
 

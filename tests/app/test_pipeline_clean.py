@@ -284,7 +284,7 @@ def test_rules_are_fast_on_very_long_text(token):
 def test_inline_code_is_not_touched_by_the_text_rules():
     text = "Index `a[1]` and `https://x.example/a` or `me@x.example` stay."
     assert cleaned(text)[0] == [text]
-    assert plain("Index `a[1]` and see (Figure 2).") == "Index a[1] and see."
+    assert plain("Index `a[1]` and see (Figure 2).") == "Index a[1] and see (Figure 2)."
 
 
 def test_tidy_only_where_something_was_removed():
@@ -293,61 +293,15 @@ def test_tidy_only_where_something_was_removed():
     assert cleaned(text)[0] == [text]
 
 
-# --- spoken rules: references to figures ------------------------------------------------
+# --- references to figures stay ---------------------------------------------------------
 
 
-def test_structured_form_keeps_figure_references_and_the_report_lists_them():
-    kept, removed = clean.clean([Block("paragraph", "Sales doubled (see Figure 2).")])
-    assert kept == [Block("paragraph", "Sales doubled (see Figure 2).")]
-    report = []
-    assert clean.plain_text(kept, report) == "Sales doubled."
-    assert report == [("figure-ref", "(see Figure 2)")]
-
-
-@pytest.mark.parametrize(
-    "text,expected",
-    [
-        ("Sales doubled (see Figure 2).", "Sales doubled."),
-        ("Sales doubled (Fig. 3a) in a year.", "Sales doubled in a year."),
-        ("Sales doubled (see Tables 1-2).", "Sales doubled."),
-        ("Sales doubled (see the chart below).", "Sales doubled."),
-        ("Sales doubled (see Figure 2 and Table 3).", "Sales doubled."),
-        ("Sales doubled (Figures 2\u20133).", "Sales doubled."),
-        ("As shown in Figure 3, the cost fell.", "The cost fell."),
-        ("It rose. As shown in Figures 2 and 3, the cost fell.", "It rose. The cost fell."),
-        ("Sales doubled, as shown in Figure 2, in a year.", "Sales doubled, in a year."),
-        ("The cost fell, as shown in Figure 3.", "The cost fell."),
-        ("It rose, as shown in Figures 2, 3 and 4, a lot.", "It rose, a lot."),
-    ],
-)
-def test_figure_references_are_removed_from_the_plain_text(text, expected):
-    assert plain(text) == expected
-
-
-@pytest.mark.parametrize(
-    "text",
-    [
-        "As shown in Figure 3.2, the cost fell.",
-        "The cost fell, as shown in Figure 3.2.",
-        "As shown in Figure 2(a), the cost fell.",
-        "As shown in Table 2 of the report, the cost fell.",
-        "As shown in Figure 2 below, the cost fell.",
-        "See Figure 7 for details.",
-        "(see Table 1 for details)",
-        "Figure skating drew a crowd of ten thousand.",
-        "She has a figure that shows strength, and the table was set.",
-        "The table below the window was old.",
-        "We looked at the numbers in figure form.",
-        "Prices rose. Figure 2 shows the work of Dr. Rossi in Rome. Then they fell.",
-        "Table 3 of the old report was lost.",
-    ],
-)
-def test_doubtful_figure_sentences_are_left_alone(text):
-    assert plain(text) == text
-
-
-def test_a_block_that_only_describes_a_figure_is_dropped():
-    assert plain("Figure 2 shows the monthly average.", "Then prices fell.") == "Then prices fell."
+def test_figure_references_stay_in_the_blocks_and_in_the_plain_text():
+    text = "Sales doubled (see Figure 2). As shown in Figure 3, the cost fell."
+    kept, removed = clean.clean([Block("paragraph", text)])
+    assert kept == [Block("paragraph", text)] and removed == []
+    assert clean.plain_text(kept) == text
+    assert plain("Figure 2 shows the monthly average.", "Then prices fell.") == "Figure 2 shows the monthly average.\nThen prices fell."
 
 
 # --- block rules ------------------------------------------------------------------------
@@ -407,7 +361,6 @@ def test_paragraph_breaks_survive():
 def test_the_chains_are_plain_tuples_of_named_functions():
     assert [f.__name__ for f in clean.BLOCK_RULES] == ["keep_code", "drop_symbols", "drop_leftovers"]
     assert [f.__name__ for f in clean.TEXT_RULES] == ["urls", "emails", "note_markers", "credits"]
-    assert [f.__name__ for f in clean.SPOKEN_RULES] == ["figure_parentheses", "figure_lead_in", "figure_sentence"]
 
 
 def test_removed_parts_are_listed_with_their_rule():
