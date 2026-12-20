@@ -8,20 +8,9 @@ step publishes the same two pieces as the transcript of the episode (#182), so
 they are defined here and nowhere else.
 """
 
-from google.api_core import exceptions as google_exceptions
-
-from linkcast.pipeline.step import api_error
-
-
 def read_rewrite(ctx) -> str | None:
     """The output of the rewrite step for the link, or None when it does not exist."""
-    blob = ctx.bucket.blob(f"{ctx.environment}/rewrite/{ctx.link_id}.txt")
-    try:
-        if not blob.exists():
-            return None
-        return blob.download_as_bytes().decode("utf-8", errors="replace")
-    except google_exceptions.GoogleAPICallError as exc:
-        raise api_error(exc, "rewrite output") from None
+    return ctx.read_text(f"{ctx.environment}/rewrite/{ctx.link_id}.txt", "rewrite output")
 
 
 def parts(rewrite: str) -> tuple[str, str, str]:

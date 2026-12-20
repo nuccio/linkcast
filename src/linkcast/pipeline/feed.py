@@ -39,20 +39,9 @@ def cut_bytes(text: str, limit: int) -> str:
     return text.encode("utf-8")[:limit].decode("utf-8", errors="ignore")
 
 
-def read_text(ctx, name: str) -> str | None:
-    """The text of an object of the pipeline bucket, or None when it does not exist."""
-    blob = ctx.bucket.blob(name)
-    try:
-        if not blob.exists():
-            return None
-        return blob.download_as_bytes().decode("utf-8", errors="replace")
-    except google_exceptions.GoogleAPICallError as exc:
-        raise api_error(exc, "pipeline output") from None
-
-
 def episode_title(ctx) -> str:
     """The title extracted from the page, as it is, or the URL when there is none."""
-    content = read_text(ctx, f"{ctx.environment}/extraction/{ctx.link_id}.txt")
+    content = ctx.read_text(f"{ctx.environment}/extraction/{ctx.link_id}.txt", "pipeline output")
     if content is None:
         return cut_bytes(ctx.url[:MAX_TITLE_CHARS], MAX_TITLE_BYTES)
     lines = content.split("\n", 2)
@@ -62,7 +51,7 @@ def episode_title(ctx) -> str:
 
 def episode_source(ctx) -> str:
     """The site name found by the extraction, else the host of the URL without ``www.``."""
-    site = read_text(ctx, f"{ctx.environment}/extraction/{ctx.link_id}.site.txt")
+    site = ctx.read_text(f"{ctx.environment}/extraction/{ctx.link_id}.site.txt", "pipeline output")
     name = " ".join((site or "").split())
     if not name:
         try:
@@ -76,7 +65,7 @@ def episode_abstract(ctx) -> str:
     """The brief sent with the link when there is one, else the brief of the rewrite output (line 3)."""
     text = ctx.brief
     if not text.strip():
-        rewrite = read_text(ctx, f"{ctx.environment}/rewrite/{ctx.link_id}.txt")
+        rewrite = ctx.read_text(f"{ctx.environment}/rewrite/{ctx.link_id}.txt", "pipeline output")
         text = brief(rewrite) if rewrite is not None else ""
     return cut_bytes(" ".join(text.split()), MAX_ABSTRACT_BYTES)
 
@@ -101,7 +90,7 @@ def episode_transcript(ctx, episode: bytes) -> str | None:
     the output of the audio step, so the two are measured apart; if it is not,
     the text is spread over the whole.
     """
-    rewrite = read_text(ctx, f"{ctx.environment}/rewrite/{ctx.link_id}.txt")
+    rewrite = ctx.read_text(f"{ctx.environment}/rewrite/{ctx.link_id}.txt", "pipeline output")
     if rewrite is None:
         return None
     intro, article = opening_speech(rewrite), body_speech(rewrite)

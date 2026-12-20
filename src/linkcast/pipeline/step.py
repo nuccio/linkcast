@@ -59,6 +59,27 @@ class StepContext:
     def read_input(self) -> bytes:
         return self.bucket.blob(self.input_name).download_as_bytes()
 
+    def read_text(self, name: str, what: str) -> str | None:
+        """The text of an object of the bucket, or None when it does not exist.
+
+        A failure of the storage API is a ``StepError`` (see ``api_error``) that names ``what``.
+        """
+        try:
+            return read_text(self.bucket, name)
+        except google_exceptions.GoogleAPICallError as exc:
+            raise api_error(exc, what) from None
+
+
+def read_text(bucket, name: str) -> str | None:
+    """The text of an object, or None when it does not exist: the one rule for a missing file.
+
+    Bytes that are not UTF-8 become the replacement character.
+    """
+    blob = bucket.blob(name)
+    if not blob.exists():
+        return None
+    return blob.download_as_bytes().decode("utf-8", errors="replace")
+
 
 def api_error(exc: Exception, what: str) -> StepError:
     """503 for a transient failure of an API or a download, 422 for anything else."""
@@ -126,10 +147,9 @@ def create_app(step: str, bucket=None, run=None, extension: str = "txt") -> Flas
             if run is None:
                 return jsonify(error=f"the real {step} step does not exist yet"), 501
             return real_step(link_id)
-        blob = bucket.blob(source)
-        if not blob.exists():
+        text = read_text(bucket, source)
+        if text is None:
             return jsonify(error="the input file does not exist"), 422
-        text = blob.download_as_text()
         result, error = mock_step(step, link_id, attempt, text)
         if error:
             return jsonify(error=error[1]), error[0]
@@ -143,10 +163,10 @@ def create_app(step: str, bucket=None, run=None, extension: str = "txt") -> Flas
         if bucket.blob(output).exists():
             return jsonify(output=output), 200
         request_name = f"{prefix}request/{link_id}.txt"
-        blob = bucket.blob(request_name)
-        if not blob.exists():
+        request_text = read_text(bucket, request_name)
+        if request_text is None:
             return jsonify(error="the request file does not exist"), 422
-        first_line = blob.download_as_bytes().decode("utf-8").split("\n", 1)[0]
+        first_line = request_text.split("\n", 1)[0]
         url, _, brief = first_line.partition(" ")
         source = request.get_json()["input"]
         context = StepContext(link_id, config["ENVIRONMENT"], bucket, source, url, brief)
