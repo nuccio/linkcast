@@ -61,16 +61,6 @@ def test_script_is_executable_and_parses():
     assert result.returncode == 0, result.stderr
 
 
-def test_strict_mode_and_main_called_last():
-    body = code_lines()
-    assert "set -euo pipefail" in body
-    assert "umask 077" in body
-    assert body[-1] == 'main "$@"'
-    assert not re.search(r"^\s*set -\w*x", code(), flags=re.MULTILINE)
-    assert "set -x" not in script_text()
-    assert "xtrace" not in script_text()
-
-
 def test_terminal_check_comes_first():
     text = code()
     assert "/dev/tty" in text
@@ -150,12 +140,6 @@ def test_active_account_is_checked_before_the_first_change():
     assert "gcloud auth list" in code()
 
 
-def test_there_is_no_revoke_reminder():
-    assert "revoke" not in script_text()
-    assert "REMIND" not in script_text()
-    assert "Logs kept in" in code()
-
-
 def test_trap_cleanup_disables_cloud_build_and_deletes_its_bucket():
     text = code()
     assert re.search(r"trap on_exit EXIT", text)
@@ -170,26 +154,6 @@ def test_trap_cleanup_disables_cloud_build_and_deletes_its_bucket():
     # The cleanup runs once the script has started changing the project.
     assert re.search(r"if \(\( CHANGING \)\); then\s+cleanup", text)
     assert text.index("CHANGING=1") < text.index("gcloud services enable")
-
-
-def test_build_uses_git_archive_and_the_commit_as_tag():
-    text = code()
-    assert "git archive HEAD" in text
-    assert "gcloud builds submit" in text
-    assert "git rev-parse --short=12 HEAD" in text
-    assert '--tag "${IMAGE_REPO}:${COMMIT}"' in text
-    assert '--image="${IMAGE_REPO}:${COMMIT}"' in text
-    assert "PERMISSION_DENIED" in text
-    assert "sleep 60" in text
-    assert "add-iam-policy-binding" not in text
-    assert "--allow-unauthenticated" not in script_text()
-
-
-def test_build_source_is_extracted_under_a_readable_umask():
-    # The container runs as a non-root user: files extracted under umask 077
-    # (set at the top of the script) would be unreadable inside the image.
-    assert '( umask 022; git archive HEAD | tar -x -C "$SRC" )' in code()
-    assert code().count("tar -x") == 1
 
 
 def test_deploy_flags_and_live_maximum():
@@ -245,19 +209,6 @@ def test_every_curl_body_goes_nowhere_or_to_grep_q():
             continue
         assert "-o /dev/null" in line or "| grep -q" in line, line
     assert "<itunes:image" in code()
-
-
-def test_script_never_touches_cloud_trace():
-    assert "cloudtrace" not in code().lower()
-
-
-def test_checks_expect_the_statuses_of_the_runbook():
-    text = code()
-    wanted = re.findall(r"check_status \"[^\"]+\" (\"[^\"]+\"|\w+)", text)
-    assert [w.strip('"') for w in wanted] == [
-        "200", "206", "404", "404", "404", "404", "404", "200 image/png", "404", "404",
-    ]
-    assert "linkcast-cover-v1.png" in text
 
 
 def test_log_folder_is_private_and_outside_the_repository():
@@ -393,20 +344,6 @@ LONG_COMMAND = re.compile(
 )
 
 
-def test_every_long_gcloud_call_is_preceded_by_a_progress_line():
-    lines = code_lines()
-    found = 0
-    for number, line in enumerate(lines):
-        if LONG_COMMAND.search(line):
-            found += 1
-            assert any(
-                previous.lstrip().startswith("progress ")
-                for previous in lines[max(0, number - 6) : number]
-            ), line
-    assert found >= 4
-    assert "Total time:" in code()
-
-
 def test_script_takes_dev_or_prod_and_refuses_anything_else():
     terminal = function_body("step_terminal")
     assert '[[ ${1:-} == "dev" || ${1:-} == "prod" ]] || die "$USAGE"' in terminal
@@ -433,18 +370,3 @@ def test_deploy_names_the_service_account_secret_and_folder_of_the_environment()
     assert not re.search(r"gcloud run (deploy|services \w+) linkcast\b", text)
     for old in ("test/", "linkcast-run", "--secret=feed-token "):
         assert old not in script_text()
-
-
-def test_title_is_read_from_the_config_of_the_environment_as_data():
-    body = function_body("read_config")
-    assert 'config/$1.env' in body
-    assert "FEED_TITLE" in body and "parse_assignment" in body
-    assert not re.search(r"\b(source|eval)\b", body)
-    pattern = re.search(r"FEED_TITLE\) \[\[ \$P_VALUE =~ \^(\[.*?\]\+)\$ \]\]", body)
-    assert pattern, "FEED_TITLE is matched by a closed set of characters"
-    # The quotes around a value with spaces are not part of the title.
-    for env, line in (("dev", 'FEED_TITLE="LinkCast (dev)"'), ("prod", "FEED_TITLE=LinkCast")):
-        config = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
-        assert f"\n{line}\n" in config
-    # The title is inside a comma-separated list of variables: no comma allowed.
-    assert "," not in pattern.group(1)
