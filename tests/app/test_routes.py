@@ -188,20 +188,14 @@ def test_storage_error_logs_no_path_or_token(bucket, caplog, attr, path):
     _assert_clean(caplog, response)
 
 
-def test_error_while_streaming_logs_no_path_or_token(bucket, caplog, monkeypatch):
-    from linkcast.storage import AudioStorage
-
+def test_error_while_streaming_logs_no_path_or_token(bucket, caplog):
     caplog.set_level(logging.INFO)
-    monkeypatch.setattr("linkcast.storage.CHUNK_SIZE", 100)
-    calls = []
 
     def flaky(self, name, start, end):
-        calls.append(start)
-        if len(calls) > 1:
-            raise RuntimeError(f"failure for /feed/{TOKEN}/episodes/{name}.mp3")
-        return b"x" * (end - start + 1)
+        yield b"x" * 100
+        raise RuntimeError(f"failure for /feed/{TOKEN}/episodes/{name}.mp3")
 
-    client = _client_with(bucket, read_range=flaky)
+    client = _client_with(bucket, iter_range=flaky)
     response = client.get(EPISODE)
     _assert_clean(caplog, response)
     assert len(response.data) == 100
@@ -212,8 +206,9 @@ def test_error_on_the_first_chunk_logs_no_path_or_token(bucket, caplog):
 
     def broken(self, name, start, end):
         raise RuntimeError(f"failure for /feed/{TOKEN}/episodes/{name}.mp3")
+        yield  # a generator, like iter_range
 
-    client = _client_with(bucket, read_range=broken)
+    client = _client_with(bucket, iter_range=broken)
     response = client.get(EPISODE)
     _assert_clean(caplog, response)
     assert response.data == b""

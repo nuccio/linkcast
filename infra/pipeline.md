@@ -300,7 +300,7 @@ Checks of the skeleton:
 
 This section is for a `dev` that still runs the rewrite of #177 and is being moved to the version of #191; a new project skips steps 1 to 3 and starts at the test links.
 
-Issue #191 changes what the episode says. The rewrite step writes the text with a chain of seven requests to Gemini (an eighth one shortens a body over 880 words): first the title and the context, then the approach, the implementations, the results, the limits and the open questions, which make the body, and last a brief of four short fields (who made it, what is new, how mature it is, the key result). The brief is spoken first, after the title, then the body. The brief sent with the link is no longer spoken: it goes into the episode notes, and without one the notes show the new brief. The abstract step of #159 is removed, so the workflow calls five steps. The design is in the issue #192. No new API and no new grant: the step uses the roles of "Pipeline 4". The step also saves `rewrite/<link id>.sections.json`, the answer to each request with its tokens, which you read to compare two versions of the prompts.
+Issue #191 changes what the episode says. The rewrite step writes the text with a chain of seven requests to Gemini: first the title and the context, then the approach, the implementations, the results, the limits and the open questions, which make the body, and last a brief of four short fields (who made it, what is new, how mature it is, the key result). The brief is spoken first, after the title, then the body. The brief sent with the link is no longer spoken: it goes into the episode notes, and without one the notes show the new brief. The abstract step of #159 is removed, so the workflow calls five steps. The design is in the issue #192. No new API and no new grant: the step uses the roles of "Pipeline 4". The step also saves `rewrite/<link id>.sections.json`, the answer to each request with its tokens, which you read to compare two versions of the prompts.
 
 Run it in this order. Load the variables first, as in "Loading the variables" of [setup.md](setup.md), with `config/dev.env`.
 
@@ -324,7 +324,7 @@ Expected: the four services and the workflow deployed. No new grant is needed: t
 gcloud storage cat "gs://$PIPELINE_BUCKET/dev/rewrite/<link id>.sections.json"
 ```
 
-and in the console the `metadata` of the link in Firestore: `rewrite_prompt_version`, `rewrite_article_words`, `rewrite_requests` (7, or 8 with a shortening), `rewrite_words` and `rewrite_over_ceiling` (more than 1,000 words), `rewrite_words_<field>` for the ten fields (0 means absent), `rewrite_marks` (the characters that the punctuation rule forbids, only counted), and `rewrite_tokens_in`, `rewrite_tokens_cached`, `rewrite_tokens_out`. A `rewrite_tokens_cached` of 0 on a long article means the automatic cache of the model is not working; below about 6,000 tokens it is expected. After a later change of the prompts, send the five links once more and compare the saved answers and the numbers first, then by ear.
+and in the console the `metadata` of the link in Firestore: `rewrite_prompt_version`, `rewrite_article_words`, `rewrite_requests` (always 7), `rewrite_words` and `rewrite_over_ceiling` (more than 1,000 words), `rewrite_words_<field>` for the ten fields (0 means absent), `rewrite_marks` (the characters that the punctuation rule forbids, only counted), and `rewrite_tokens_in`, `rewrite_tokens_cached`, `rewrite_tokens_out`. A `rewrite_tokens_cached` of 0 on a long article means the automatic cache of the model is not working; below about 6,000 tokens it is expected. After a later change of the prompts, send the five links once more and compare the saved answers and the numbers first, then by ear.
 
 Checks:
 
@@ -332,7 +332,7 @@ Checks:
 - [ ] The episode opens with the Italian title and a brief of about 20 to 30 seconds, then the body; a field the article does not cover is simply not said; no figure or name in it is missing from the article.
 - [ ] The episode is under about five minutes (`rewrite_words` under 1,000). The article of the test set that is only an abstract of a paper gives a short text with some empty fields.
 - [ ] The transcript in Castamatic is the same text as the audio, with the brief and the body in order.
-- [ ] A failure shows as `failed rewrite: <reason>` with no article text: `rewrite has no body` or `rewrite blocked: ...` is permanent (`422`); an unusable answer, `429`, `5xx`, or a timeout are `503` and are retried, resuming from `sections.json`.
+- [ ] A failure shows as `failed rewrite: <reason>` with no article text: `rewrite has no body` or `rewrite blocked: ...` is permanent (`422`); an unusable answer, `429`, `5xx`, or a timeout are `503` and are retried from the first request.
 
 The command of both rounds, from the repository root. It sends to `dev`, without a brief, and prints one `202 execution=...` line per link:
 
