@@ -118,23 +118,23 @@ def test_episode_reads_source_url_and_abstract_metadata(bucket):
     assert (episodes["old"].source, episodes["old"].url, episodes["old"].abstract) == (None, None, None)
 
 
-# Transcripts of the episodes (#182).
+# Transcripts of the episodes (#182), as WebVTT (#188).
 
 TEXT = "Title text.\nPrimo paragrafo.".encode("utf-8")
 
 
-def test_a_text_file_next_to_an_mp3_marks_the_episode_and_is_not_an_episode(bucket):
-    _put(bucket, "test-episode.txt", TEXT)
+def test_a_vtt_file_next_to_an_mp3_marks_the_episode_and_is_not_an_episode(bucket):
+    _put(bucket, "test-episode.vtt", TEXT)
     episodes = {e.name: e for e in AudioStorage(bucket, "dev/").list_episodes()}
     assert sorted(episodes) == ["second", "test-episode"]
     assert episodes["test-episode"].transcript is True
     assert episodes["second"].transcript is False
 
 
-def test_a_text_file_with_no_mp3_and_one_in_another_folder_mark_nothing(bucket):
-    _put(bucket, "lonely.txt", TEXT)
-    bucket.blobs["other/second.txt"] = FakeBlob(
-        "other/second.txt", TEXT, datetime(2026, 11, 3, tzinfo=timezone.utc)
+def test_a_vtt_file_with_no_mp3_and_one_in_another_folder_mark_nothing(bucket):
+    _put(bucket, "lonely.vtt", TEXT)
+    bucket.blobs["other/second.vtt"] = FakeBlob(
+        "other/second.vtt", TEXT, datetime(2026, 11, 3, tzinfo=timezone.utc)
     )
     episodes = AudioStorage(bucket, "dev/").list_episodes()
     assert [e.name for e in episodes] == ["test-episode", "second"]
@@ -142,9 +142,9 @@ def test_a_text_file_with_no_mp3_and_one_in_another_folder_mark_nothing(bucket):
 
 
 def test_get_transcript_returns_the_bytes(bucket):
-    _put(bucket, "test-episode.txt", TEXT)
+    _put(bucket, "test-episode.vtt", TEXT)
     assert AudioStorage(bucket, "dev/").get_transcript("test-episode") == TEXT
-    assert bucket.reads == [("get", "dev/test-episode.txt")]
+    assert bucket.reads == [("get", "dev/test-episode.vtt")]
 
 
 def test_get_transcript_gives_nothing_for_missing_invalid_unknown_size_or_big(bucket):
@@ -152,13 +152,19 @@ def test_get_transcript_gives_nothing_for_missing_invalid_unknown_size_or_big(bu
     assert storage.get_transcript("nope") is None
     for bad in ["../other/second", "a/b", "..", ".hidden", "a b"]:
         assert storage.get_transcript(bad) is None
-    _put(bucket, "unknown.txt", TEXT, size=None)
-    _put(bucket, "over.txt", b"x" * (MAX_FILE_BYTES + 1))
+    _put(bucket, "unknown.vtt", TEXT, size=None)
+    _put(bucket, "over.vtt", b"x" * (MAX_FILE_BYTES + 1))
     assert storage.get_transcript("unknown") is None
     assert storage.get_transcript("over") is None
-    assert ("get", "dev/..txt") not in bucket.reads
+    assert ("get", "dev/..vtt") not in bucket.reads
 
 
 def test_get_transcript_serves_exactly_the_cap(bucket):
-    _put(bucket, "exact.txt", b"x" * MAX_FILE_BYTES)
+    _put(bucket, "exact.vtt", b"x" * MAX_FILE_BYTES)
     assert len(AudioStorage(bucket, "dev/").get_transcript("exact")) == MAX_FILE_BYTES
+
+
+def test_an_old_plain_text_file_is_neither_an_episode_nor_a_transcript(bucket):
+    _put(bucket, "test-episode.txt", TEXT)
+    episodes = AudioStorage(bucket, "dev/").list_episodes()
+    assert [(e.name, e.transcript) for e in episodes] == [("test-episode", False), ("second", False)]

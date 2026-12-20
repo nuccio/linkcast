@@ -8,7 +8,7 @@ from datetime import datetime
 # Object names served to the podcast app: a plain file name, no slashes.
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _EXTENSION = ".mp3"
-_TRANSCRIPT_EXTENSION = ".txt"
+_TRANSCRIPT_EXTENSION = ".vtt"
 CHUNK_SIZE = 1024 * 1024
 
 # Files other than episodes served by the file route: the allow-list maps an
@@ -27,7 +27,7 @@ class Episode:
     for an episode published before it. ``source``, ``url`` and ``abstract`` are
     the metadata of the same names (#159): the site, the address of the article
     and the abstract; None for an episode published before it. ``transcript`` is
-    True when a text file of the same name sits next to the MP3 (#182).
+    True when a WebVTT file of the same name sits next to the MP3 (#182, #188).
     """
 
     name: str

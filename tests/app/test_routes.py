@@ -419,10 +419,10 @@ def test_feed_uses_the_configured_cover(bucket):
     assert f'href="https://svc.example.test/feed/{TOKEN}/linkcast-cover-v2.png"' in body
 
 
-# The transcript route (#182).
+# The transcript route (#182), as WebVTT (#188).
 
 TRANSCRIPT = "Title text.\nPrimo paragrafo. ü".encode("utf-8")
-TRANSCRIPT_PATH = f"/feed/{TOKEN}/episodes/test-episode.txt"
+TRANSCRIPT_PATH = f"/feed/{TOKEN}/episodes/test-episode.vtt"
 
 
 @pytest.fixture
@@ -431,8 +431,8 @@ def with_transcript(bucket):
 
     from conftest import FakeBlob
 
-    bucket.blobs["dev/test-episode.txt"] = FakeBlob(
-        "dev/test-episode.txt", TRANSCRIPT, datetime(2026, 11, 1, tzinfo=timezone.utc)
+    bucket.blobs["dev/test-episode.vtt"] = FakeBlob(
+        "dev/test-episode.vtt", TRANSCRIPT, datetime(2026, 11, 1, tzinfo=timezone.utc)
     )
     return bucket
 
@@ -440,7 +440,7 @@ def with_transcript(bucket):
 def test_transcript_with_the_right_token(client, with_transcript):
     response = client.get(TRANSCRIPT_PATH)
     assert response.status_code == 200
-    assert response.mimetype == "text/plain"
+    assert response.mimetype == "text/vtt"
     assert response.data == TRANSCRIPT
     assert response.headers["Content-Length"] == str(len(TRANSCRIPT))
     assert response.headers["X-Content-Type-Options"] == "nosniff"
@@ -456,19 +456,19 @@ def test_transcript_head_has_the_same_headers_and_no_body(client, with_transcrip
 
 def test_missing_transcript_is_404(client):
     assert client.get(TRANSCRIPT_PATH).status_code == 404
-    assert client.get(f"/feed/{TOKEN}/episodes/second.txt").status_code == 404
+    assert client.get(f"/feed/{TOKEN}/episodes/second.vtt").status_code == 404
 
 
 def test_transcript_with_a_wrong_token_is_404_and_does_not_touch_the_bucket(client, with_transcript):
     with_transcript.reads.clear()
-    response = client.get("/feed/wrong-token/episodes/test-episode.txt")
+    response = client.get("/feed/wrong-token/episodes/test-episode.vtt")
     assert response.status_code == 404
-    assert response.data == client.get("/feed/wrong-token/episodes/nope.txt").data
+    assert response.data == client.get("/feed/wrong-token/episodes/nope.vtt").data
     assert with_transcript.reads == []
 
 
 @pytest.mark.parametrize(
-    "name", ["..%2Ftest-episode.txt", ".txt", "a%2Fb.txt", ".hidden.txt"]
+    "name", ["..%2Ftest-episode.vtt", ".vtt", "a%2Fb.vtt", ".hidden.vtt"]
 )
 def test_transcript_with_a_bad_name_is_404_and_does_not_touch_the_bucket(client, with_transcript, name):
     with_transcript.reads.clear()
@@ -480,7 +480,7 @@ def test_transcript_with_a_bad_name_is_404_and_does_not_touch_the_bucket(client,
 def test_other_methods_on_the_transcript_give_the_same_404(client, with_transcript, method):
     response = getattr(client, method)(TRANSCRIPT_PATH)
     assert response.status_code == 404
-    assert response.data == client.get("/feed/wrong-token/episodes/nope.txt").data
+    assert response.data == client.get("/feed/wrong-token/episodes/nope.vtt").data
 
 
 def test_the_feed_links_the_transcript_of_an_episode_that_has_one(client, with_transcript):
@@ -488,7 +488,7 @@ def test_the_feed_links_the_transcript_of_an_episode_that_has_one(client, with_t
     ns = "{https://podcastindex.org/namespace/1.0}transcript"
     urls = {i.findtext("guid"): i.find(ns) for i in root.iter("item")}
     assert urls["test-episode"].get("url") == (
-        f"https://svc.example.test/feed/{TOKEN}/episodes/test-episode.txt"
+        f"https://svc.example.test/feed/{TOKEN}/episodes/test-episode.vtt"
     )
     assert urls["second"] is None
 
@@ -499,3 +499,12 @@ def test_the_transcript_is_never_logged(client, with_transcript, caplog):
     assert "Primo paragrafo" not in caplog.text
     assert TOKEN not in caplog.text
     assert "route=transcript status=200" in caplog.text
+
+
+def test_the_plain_text_transcript_is_no_longer_served(client, with_transcript):
+    """Only the WebVTT file is public: an old ``.txt`` left in the bucket is not (#188)."""
+    blob = with_transcript.blobs["dev/test-episode.vtt"]
+    with_transcript.blobs["dev/test-episode.txt"] = blob
+    with_transcript.reads.clear()
+    assert client.get(f"/feed/{TOKEN}/episodes/test-episode.txt").status_code == 404
+    assert with_transcript.reads == []

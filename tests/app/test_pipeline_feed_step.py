@@ -5,10 +5,10 @@ from datetime import datetime, timezone
 import pytest
 from google.api_core import exceptions as google_exceptions
 
-from linkcast.pipeline import feed
+from linkcast.pipeline import audio, feed, mp3
 from linkcast.pipeline.step import StepContext, StepError
 from linkcast.storage import AudioStorage
-from pipeline_fakes import LINK_ID, FakeBucket
+from pipeline_fakes import LINK_ID, FakeBucket, FakeTTS, FakeTTSResponse
 
 MP3 = b"ID3-the-episode"
 
@@ -257,47 +257,77 @@ def test_real_step_publishes_through_the_app(monkeypatch):
     }
 
 
-# The transcript of the episode (#182): the text the MP3 was made from.
+# The transcript of the episode (#182): the text the MP3 was made from, as WebVTT (#188).
 
 REWRITE = f"{URL} a brief\nTitle text\nPrimo paragrafo.\nSecondo paragrafo."
+FRAME = bytes([0xFF, 0xF3, 0x84, 0xC4]) + b"\0" * 188  # an MP3 frame of 24 ms
+ARTICLE = ["Title text.", "Primo paragrafo.", "Secondo paragrafo."]
 
 
-def with_rewrite(extra=None):
-    files = {**extraction("The Title"), f"dev/rewrite/{LINK_ID}.txt": REWRITE}
-    files.update(extra or {})
-    return context(files=files)
+def episode(env="dev", intro=100, article=1000, brief="a brief", extra=None, audio_output=True):
+    """A link ready to publish; ``intro`` and ``article`` are numbers of frames."""
+    files = {f"{env}/rewrite/{LINK_ID}.txt": REWRITE, **(extra or {})}
+    if audio_output:
+        files[f"{env}/audio/{LINK_ID}.mp3"] = FRAME * article
+    ctx = context(env, files)
+    ctx.bucket.objects[f"{env}/mp3/{LINK_ID}.mp3"] = FRAME * (intro + article)
+    ctx.brief = brief
+    return ctx
+
+
+def publish(ctx):
+    feed_bucket = FeedBucket()
+    feed.run(ctx, feed_bucket)
+    return feed_bucket
+
+
+def cues(ctx):
+    """The published cues as (times, text)."""
+    vtt = publish(ctx).objects[f"dev/{LINK_ID}.vtt"].decode("utf-8")
+    header, *blocks = vtt.split("\n\n")
+    assert header == "WEBVTT"
+    return [tuple(block.strip().split("\n")) for block in blocks]
 
 
 def test_transcript_is_the_brief_then_the_title_and_the_text():
-    feed_bucket = FeedBucket()
-    feed.run(with_rewrite(), feed_bucket)
-    assert feed_bucket.objects[f"dev/{LINK_ID}.txt"] == (
-        b"a brief\n\nTitle text.\nPrimo paragrafo.\nSecondo paragrafo."
-    )
-    assert feed_bucket.content_types[f"dev/{LINK_ID}.txt"] == "text/plain; charset=utf-8"
+    assert [text for _, text in cues(episode())] == ["a brief", *ARTICLE]
 
 
 def test_transcript_has_the_abstract_instead_of_the_brief_when_there_is_one():
-    feed_bucket = FeedBucket()
-    feed.run(with_rewrite({f"dev/abstract/{LINK_ID}.txt": "  Un riassunto.\n"}), feed_bucket)
-    assert feed_bucket.objects[f"dev/{LINK_ID}.txt"].decode().startswith("Un riassunto.\n\nTitle text.")
-    assert b"a brief" not in feed_bucket.objects[f"dev/{LINK_ID}.txt"]
+    ctx = episode(extra={f"dev/abstract/{LINK_ID}.txt": "  Un riassunto.\n"})
+    assert [text for _, text in cues(ctx)] == ["Un riassunto.", *ARTICLE]
 
 
 def test_transcript_has_no_intro_when_the_brief_is_empty():
-    ctx = with_rewrite()
-    ctx.brief = ""
-    feed_bucket = FeedBucket()
-    feed.run(ctx, feed_bucket)
-    assert feed_bucket.objects[f"dev/{LINK_ID}.txt"] == b"Title text.\nPrimo paragrafo.\nSecondo paragrafo."
+    found = cues(episode(intro=0, brief=""))
+    assert [text for _, text in found] == ARTICLE
+    assert found[0][0].startswith("00:00:00.000 --> ")
 
 
 def test_transcript_without_a_title_is_the_text_alone():
-    ctx = context(files={f"dev/rewrite/{LINK_ID}.txt": f"{URL} a brief\n\nOnly text."})
-    ctx.brief = ""
-    feed_bucket = FeedBucket()
-    feed.run(ctx, feed_bucket)
-    assert feed_bucket.objects[f"dev/{LINK_ID}.txt"] == b"Only text."
+    ctx = episode(intro=0, brief="", extra={f"dev/rewrite/{LINK_ID}.txt": f"{URL} a brief\n\nOnly text."})
+    assert cues(ctx) == [("00:00:00.000 --> 00:00:24.000", "Only text.")]
+
+
+def test_the_article_starts_where_its_audio_starts_and_ends_with_the_episode():
+    found = cues(episode())
+    assert found[0][0] == "00:00:00.000 --> 00:00:02.400"
+    assert found[1][0].startswith("00:00:02.400 --> ")
+    assert found[-1][0].endswith(" --> 00:00:26.400")
+
+
+def test_without_the_audio_output_the_text_is_spread_over_the_episode():
+    found = cues(episode(audio_output=False))
+    assert [text for _, text in found] == ["a brief", *ARTICLE]
+    assert found[0][0].startswith("00:00:00.000 --> ")
+    assert found[-1][0].endswith(" --> 00:00:26.400")
+
+
+def test_only_the_episode_and_its_vtt_are_published():
+    """The text files are work files: they stay in the pipeline bucket (#188)."""
+    feed_bucket = publish(episode())
+    assert sorted(feed_bucket.objects) == [f"dev/{LINK_ID}.mp3", f"dev/{LINK_ID}.vtt"]
+    assert feed_bucket.content_types[f"dev/{LINK_ID}.vtt"] == "text/vtt; charset=utf-8"
 
 
 def test_no_rewrite_output_means_no_transcript_and_the_episode_is_still_published():
@@ -306,29 +336,53 @@ def test_no_rewrite_output_means_no_transcript_and_the_episode_is_still_publishe
     assert list(feed_bucket.objects) == [f"dev/{LINK_ID}.mp3"]
 
 
+def test_an_unreadable_duration_means_no_transcript_and_the_episode_is_still_published():
+    ctx = context(files={f"dev/rewrite/{LINK_ID}.txt": REWRITE})
+    assert list(publish(ctx).objects) == [f"dev/{LINK_ID}.mp3"]
+
+
 def test_publishing_twice_gives_the_same_objects():
-    feed_bucket = FeedBucket()
-    feed.run(with_rewrite(), feed_bucket)
+    feed_bucket = publish(episode())
     first = dict(feed_bucket.objects)
-    feed.run(with_rewrite(), feed_bucket)
+    feed.run(episode(), feed_bucket)
     assert feed_bucket.objects == first
 
 
 def test_transcript_goes_to_the_environment_folder():
-    feed_bucket = FeedBucket()
-    ctx = context("prod", {f"prod/rewrite/{LINK_ID}.txt": REWRITE})
-    feed.run(ctx, feed_bucket)
-    assert f"prod/{LINK_ID}.txt" in feed_bucket.objects
+    assert f"prod/{LINK_ID}.vtt" in publish(episode("prod")).objects
 
 
 def test_a_failed_transcript_write_is_a_503_and_publishes_no_episode():
     feed_bucket = FeedBucket(error=google_exceptions.ServiceUnavailable("down"))
     with pytest.raises(StepError) as raised:
-        feed.run(with_rewrite(), feed_bucket)
+        feed.run(episode(), feed_bucket)
     assert raised.value.status == 503
     assert feed_bucket.objects == {}
 
 
 def test_the_transcript_is_never_logged(caplog):
-    feed.run(with_rewrite(), FeedBucket())
+    publish(episode())
     assert "Primo paragrafo" not in caplog.text
+
+
+class FramesTTS(FakeTTS):
+    """A voice that answers with real frames, one for each character."""
+
+    def synthesize_speech(self, input, voice, audio_config):
+        super().synthesize_speech(input, voice, audio_config)
+        return FakeTTSResponse(FRAME * len(input.text))
+
+
+def test_the_transcript_is_exactly_what_the_speech_steps_speak():
+    """The real audio and mp3 steps feed the real feed step."""
+    client, ctx = FramesTTS(), episode()
+    objects = ctx.bucket.objects
+    ctx.input_name = f"dev/rewrite/{LINK_ID}.txt"
+    objects[f"dev/audio/{LINK_ID}.mp3"] = audio.run(ctx, client, "voice")
+    ctx.input_name = f"dev/audio/{LINK_ID}.mp3"
+    objects[f"dev/mp3/{LINK_ID}.mp3"] = mp3.run(ctx, client, "voice")
+    ctx.input_name = f"dev/mp3/{LINK_ID}.mp3"
+    found = cues(ctx)
+    article, intro = (call["input"].text for call in client.calls)
+    assert "\n".join(text for _, text in found) == f"{intro}\n{article}"
+    assert found[1][0].startswith("00:00:00.168 --> ")  # "a brief" is 7 frames

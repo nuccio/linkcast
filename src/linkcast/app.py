@@ -1,4 +1,4 @@
-"""The Flask application: three token-protected routes and one log line per request."""
+"""The Flask application: the token-protected routes and one log line per request."""
 
 import logging
 import os
@@ -188,7 +188,7 @@ def create_app(config: Config | None = None, storage: AudioStorage | None = None
         )
 
     @app.get(
-        "/feed/<token>/episodes/<name>.txt",
+        "/feed/<token>/episodes/<name>.vtt",
         endpoint="transcript",
         provide_automatic_options=False,
     )
@@ -205,7 +205,7 @@ def create_app(config: Config | None = None, storage: AudioStorage | None = None
             "Cache-Control": "private, max-age=31536000, immutable",
             "X-Content-Type-Options": "nosniff",
         }
-        mimetype = "text/plain"
+        mimetype = "text/vtt"
         if request.method == "HEAD":
             return Response(status=200, mimetype=mimetype, headers=headers)
         return Response(data, mimetype=mimetype, headers=headers)

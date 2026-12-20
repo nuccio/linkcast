@@ -9,8 +9,9 @@ extraction, else the host of the URL without ``www.``), ``abstract`` (the file
 of the abstract step, else the brief) and ``url``. The feed service builds the
 title and the notes from them. Each value is cut by bytes so that the metadata
 stays well below the 8 KiB limit of Cloud Storage; a URL that is too long is
-left out, never cut. Since #182 the step also publishes the transcript of the
-episode, ``<environment>/<link id>.txt``: the text the MP3 was made from.
+left out, never cut. The step also publishes the transcript of the episode
+(#182), ``<environment>/<link id>.vtt``: the text the MP3 was made from, as
+WebVTT with estimated times (#188).
 """
 
 import os
@@ -18,7 +19,8 @@ from urllib.parse import urlsplit
 
 from google.api_core import exceptions as google_exceptions
 
-from linkcast.pipeline.spoken import spoken_abstract, transcript
+from linkcast.pipeline.captions import mp3_seconds, webvtt
+from linkcast.pipeline.spoken import article_speech, spoken_abstract
 from linkcast.pipeline.step import StepError, api_error
 from linkcast.pipeline.step import create_app as _create_app
 
@@ -88,32 +90,45 @@ def episode_metadata(ctx) -> dict[str, str]:
     return {key: value for key, value in metadata.items() if value or key == "title"}
 
 
-def episode_transcript(ctx) -> str | None:
-    """The text the MP3 was made from, or None when the rewrite output is missing.
+def episode_transcript(ctx, episode: bytes) -> str | None:
+    """The text the MP3 was made from, as WebVTT (#182, #188).
 
-    It is the abstract or the brief, then the article, as the speech steps speak
-    them (``spoken.py``, #182).
+    None when the rewrite output is missing or the duration cannot be read. The
+    text is what the speech steps speak (``spoken.py``): the abstract or the
+    brief, then the article. The episode is the spoken intro followed by the
+    output of the audio step, so the two are measured apart; if it is not, the
+    text is spread over the whole.
     """
-    article = read_text(ctx, f"{ctx.environment}/rewrite/{ctx.link_id}.txt")
-    if article is None:
+    rewrite = read_text(ctx, f"{ctx.environment}/rewrite/{ctx.link_id}.txt")
+    if rewrite is None:
         return None
-    return transcript(spoken_abstract(ctx), article)
+    intro, article = spoken_abstract(ctx), article_speech(rewrite)
+    try:
+        blob = ctx.bucket.blob(f"{ctx.environment}/audio/{ctx.link_id}.mp3")
+        audio = blob.download_as_bytes() if blob.exists() else b""
+    except google_exceptions.GoogleAPICallError as exc:
+        raise api_error(exc, "audio output") from None
+    if not audio or not episode.endswith(audio):
+        return webvtt([(f"{intro}\n{article}", mp3_seconds(episode))])
+    return webvtt(
+        [(intro, mp3_seconds(episode[: -len(audio)])), (article, mp3_seconds(audio))]
+    )
 
 
 def run(ctx, feed_bucket) -> bytes:
     """Copy the episode to ``<environment>/<link id>.mp3`` and return that name.
 
-    The transcript goes first to ``<environment>/<link id>.txt``, so that an
+    The transcript goes first to ``<environment>/<link id>.vtt``, so that an
     episode is never listed without it; both writes replace what is there.
     """
     data = ctx.read_input()
     metadata = episode_metadata(ctx)
-    text = episode_transcript(ctx)
+    text = episode_transcript(ctx, data)
     name = f"{ctx.environment}/{ctx.link_id}.mp3"
     try:
         if text is not None:
-            feed_bucket.blob(f"{ctx.environment}/{ctx.link_id}.txt").upload_from_string(
-                text.encode("utf-8"), content_type="text/plain; charset=utf-8"
+            feed_bucket.blob(f"{ctx.environment}/{ctx.link_id}.vtt").upload_from_string(
+                text.encode("utf-8"), content_type="text/vtt; charset=utf-8"
             )
         blob = feed_bucket.blob(name)
         blob.metadata = metadata

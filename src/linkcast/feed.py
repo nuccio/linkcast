@@ -101,8 +101,8 @@ def build_feed(
                 item,
                 f"{{{PODCAST_NS}}}transcript",
                 {
-                    "url": f"{base_url}/feed/{token}/episodes/{episode.name}.txt",
-                    "type": "text/plain",
+                    "url": f"{base_url}/feed/{token}/episodes/{episode.name}.vtt",
+                    "type": "text/vtt",
                     "language": "it",
                 },
             )
