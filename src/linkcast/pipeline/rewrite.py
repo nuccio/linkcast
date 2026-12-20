@@ -1,21 +1,19 @@
-"""The rewrite step: the spoken text of the episode, written by a chain of requests to Gemini (#191).
+"""The rewrite step: the spoken text of the episode, written by a chain of requests to Gemini.
 
-Run with gunicorn `linkcast.pipeline.rewrite:create_app()`. It replaces the
-translation and the faithful rewrite of #177. It reads the blocks of the
-article (``<environment>/extraction/<link id>.blocks.json``), the title and the
-source name, and asks Gemini on Vertex AI (location ``global``) for the fields
-of the episode, one step at a time: the title and the context, then the
-approach, the implementations, the results, the limits and the open questions
-(the body), and last the opening (who, what, maturity, key result: the brief).
-The code never cuts the text. The design and the prompts are in the issue
-#192; a change to a prompt is the maintainer's.
+Run with gunicorn `linkcast.pipeline.rewrite:create_app()`. It reads the blocks
+of the article (``<environment>/extraction/<link id>.blocks.json``), the title
+and the source name, and makes one request to Gemini on Vertex AI (location
+``global``) per step of ``CHAIN``, then one for the opening. The chain, the fields and the limits are
+described in docs/core-workflow.md; the prompts are constants of this module, and
+a change to one is the maintainer's.
 
 Every request has the same system instruction, schema and thinking level, and
 one user message that only grows: the message of the request before, its
 answer between ``<written>`` markers, and the next step. The code, never the
 model, counts the words, checks the names of the fields and assembles the text:
 the request line, the Italian title, the brief on one line, then the body, one
-paragraph per line. An absent field is an empty string and is left out.
+paragraph per line. An absent field is an empty string and is left out; the
+code never cuts the text.
 
 ``<environment>/rewrite/<link id>.sections.json`` is saved after every request.
 It is there to read a failed run and to compare prompts; a retry never reads it
