@@ -30,6 +30,23 @@ def test_iter_range_joins_chunks(bucket, monkeypatch):
     assert b"".join(storage.iter_range("test-episode", 10, 1500)) == AUDIO[10:1501]
 
 
+def test_iter_range_fetches_the_blob_once(bucket, monkeypatch):
+    monkeypatch.setattr("linkcast.storage.CHUNK_SIZE", 100)
+    storage = AudioStorage(bucket, "dev/")
+    bucket.reads.clear()
+    chunks = list(storage.iter_range("test-episode", 10, 1500))
+    assert len(chunks) > 1
+    assert bucket.reads == [("get", "dev/test-episode.mp3")]
+
+
+def test_iter_range_of_a_missing_episode_raises(bucket):
+    try:
+        list(AudioStorage(bucket, "dev/").iter_range("nope", 0, 10))
+    except FileNotFoundError:
+        return
+    raise AssertionError("expected FileNotFoundError")
+
+
 def test_name_validation():
     assert is_valid_name("test-episode")
     for bad in ["", "a/b", "..", "a..b", ".hidden", "a b", "ok\n"]:
