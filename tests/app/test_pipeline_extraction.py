@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+import trafilatura.utils
 
 from linkcast.pipeline import extraction
 from linkcast.pipeline.step import StepError
@@ -46,13 +47,66 @@ def test_rich_article_is_cleaned_and_keeps_its_prose():
 
 
 def test_figure_captions_are_recovered_from_the_html():
-    assert extraction._captions((FIXTURES / "article_rich.html").read_bytes()) == [
-        "Invented growth by year. Photo: Jane Doe"
+    tree = trafilatura.utils.load_html((FIXTURES / "article_rich.html").read_bytes())
+    assert extraction._captions(tree) == [
+        "Invented growth by year. Photo: Jane Doe",
+        "A bar chart of invented growth",
     ]
 
 
-def test_unreadable_html_gives_no_captions():
-    assert extraction._captions(b"") == []
+def article_with(body: str):
+    filler = " ".join(f"The invented committee number {n} met on a rainy evening and talked about bridges." for n in range(12))
+    html = f"<html><head><title>Invented</title></head><body><article><p>{filler}</p>{body}</article></body></html>"
+    return FakeHttp({URL: (200, html.encode(), HTML)})
+
+
+def lines_of(body: str) -> list[str]:
+    return extraction.extract(article_with(body), URL)[1].split("\n")
+
+
+def test_words_around_inline_elements_are_not_glued():
+    body = (
+        '<p>The <a href="/q">council</a> <em>really</em> agreed with <strong>Anna</strong> <a href="/r">Rossi</a>'
+        " after a long and tiring evening of talks.</p>"
+    )
+    assert "The council really agreed with Anna Rossi after a long and tiring evening of talks." in lines_of(body)
+
+
+def test_a_heading_that_is_a_link_keeps_its_words():
+    assert "Abstract heading" in lines_of('<h2><a href="#abstract">Abstract heading</a></h2><p>Some words follow here.</p>')
+
+
+def test_anchor_superscripts_are_removed_and_the_words_of_links_stay():
+    body = (
+        '<p>The mayor said it plainly<sup><a href="#fn1">1</a></sup> and the <a href="/x">council report</a> agreed, '
+        "while 10<sup>2</sup> boats waited for a long time in the harbour.</p>"
+    )
+    line = [l for l in lines_of(body) if l.startswith("The mayor")][0]
+    assert line == "The mayor said it plainly and the council report agreed, while 10\u00b2 boats waited for a long time in the harbour."
+
+
+def test_text_of_a_quote_with_a_list_survives():
+    lines = lines_of("<blockquote><p>Intro words:</p><ul><li>point one</li></ul><p>End words.</p></blockquote>")
+    assert {"Intro words:", "point one", "End words."} <= set(lines)
+
+
+def test_space_after_an_inline_element_is_kept():
+    body = "<p>A <i>hallway usability test</i> is where you grab the next person in the hall and ask them to try it.</p>"
+    assert "A hallway usability test is where you grab the next person in the hall and ask them to try it." in lines_of(body)
+
+
+def test_figure_caption_is_not_read_aloud_once_as_a_paragraph():
+    body = "<figure><img src='a.png' alt=''><figcaption>Figure 4-1: The memory of a string value</figcaption></figure>"
+    assert not any("Figure 4-1" in line for line in lines_of(body))
+
+
+def test_code_in_the_page_is_not_read_aloud():
+    text = "\n".join(lines_of("<pre>plain pre line one\nline two</pre><pre><code>a = 1\nb = 2</code></pre>"))
+    assert "plain pre" not in text and "a = 1" not in text
+
+
+def test_unreadable_tree_gives_no_captions():
+    assert extraction._captions(None) == []
 
 
 def test_report_lists_what_was_removed():

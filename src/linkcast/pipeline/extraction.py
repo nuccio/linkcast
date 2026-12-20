@@ -15,7 +15,6 @@ import logging
 import os
 import re
 import urllib.robotparser
-import xml.etree.ElementTree as ET
 from urllib.parse import urlsplit
 
 import httpx
@@ -126,12 +125,17 @@ def site_name(body: bytes, url: str) -> str:
     return name[:MAX_SITE_CHARS]
 
 
-def _captions(body: bytes) -> list[str]:
-    """The figure captions of the page: Trafilatura drops them, the cleanup keeps them labelled."""
+def _captions(tree) -> list[str]:
+    """The figure captions and image alt texts of the page.
+
+    Trafilatura drops the captions, and with its image option on it adds
+    caption-like paragraphs to the text, so both come from the HTML instead.
+    """
     try:
-        tree = trafilatura.utils.load_html(body)
-        nodes = tree.xpath("//article//figcaption|//main//figcaption") or tree.xpath("//figcaption")
-        return [" ".join(node.text_content().split()) for node in nodes]
+        scope = tree.xpath("//article|//main") or [tree]
+        texts = [n.text_content() for node in scope for n in node.xpath(".//figcaption")]
+        texts += [alt for node in scope for alt in node.xpath(".//img/@alt")]
+        return [" ".join(t.split()) for t in texts if t.strip()]
     except Exception:  # noqa: BLE001 - captions are optional, the article is not
         return []
 
@@ -149,24 +153,30 @@ def extract_with_report(http, url: str) -> tuple[str, str, str, list[tuple[str, 
         raise StepError(422, "no article text")
     if is_paywalled(_decode(body, content_type)):
         raise StepError(422, "paywalled")
-    # Trafilatura gets the raw bytes and detects the encoding itself.
-    result = trafilatura.extract(
-        body,
+    # Trafilatura detects the encoding itself; the tree is read with its own helper.
+    tree = trafilatura.utils.load_html(body)
+    if tree is None:
+        raise StepError(422, "no article text")
+    captions = _captions(tree)
+    clean.mark_superscripts(tree)
+    # Tables are off as before: with them on Trafilatura loses the text of pages laid out in tables.
+    # Links and formatting are off: a heading that is a link keeps its words, and the space
+    # after an inline element stays. Superscripts are marked in the tree before.
+    document = trafilatura.bare_extraction(
+        tree,
         url=url,
-        output_format="xml",
         with_metadata=True,
         include_comments=False,
-        include_tables=True,
-        include_images=True,
-        include_formatting=True,
-        include_links=True,
+        include_tables=False,
+        include_formatting=False,
+        include_links=False,
         favor_precision=True,
     )
-    if result is None:
+    if document is None or document.body is None:
         raise StepError(422, "no article text")
-    blocks, removed = clean.clean(clean.blocks_from_xml(result, _captions(body)))
-    title = ET.fromstring(result).get("title") or ""
-    text = clean.plain_text(blocks)
+    blocks, removed = clean.clean(clean.blocks_from_tree(document.body, captions))
+    title = document.title or ""
+    text = clean.plain_text(blocks, removed)
     if not text.strip():
         raise StepError(422, "no article text")
     words = len(text.split())
