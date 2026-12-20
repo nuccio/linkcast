@@ -2,41 +2,57 @@
 
 This runbook sets up the LinkCast infrastructure of issue #1 and proves that the privacy model (feed token in the address, private bucket) works in Castamatic. **The maintainer runs it by hand**, from the Google Cloud console and from a shell. Sessions never run any of it.
 
-**Where the commands run.** In a shell logged in with `gcloud` as the owner of the project: Cloud Shell, or the owner's own terminal (one where `AGENT_ROLE` is empty). It needs the Google Cloud SDK with `gcloud` (its `gcloud storage` commands replace `gsutil`) and `bq`, plus `jq`, and the variables of `setup.sh` loaded (see "Before you start"); step 9 also uses Docker. Cloud Shell has all of these tools.
+**Where the commands run.** In a shell logged in with `gcloud` as the owner of the project: Cloud Shell, or the owner's own terminal (one where `AGENT_ROLE` is empty). It needs the Google Cloud SDK with `gcloud` (its `gcloud storage` commands replace `gsutil`) and `bq`, plus `jq`, and the variables of `gcp.env` and `config/dev.env` loaded (see "Loading the variables"); step 9 also uses Docker. Cloud Shell has all of these tools.
 
 ![Architecture of #1](../docs/diagrams/issue-1-architecture.svg)
 
-This runbook is the single source of truth for the setup. It can be run again, unchanged, from `main` on a new project: every command uses shell variables, set once from a local file. Read the whole runbook before starting. Do the steps in order: the Logging exclusion (step 3) must exist before the service is deployed (step 10), so that no request carrying the token is ever logged.
+This runbook is the single source of truth for the setup. It can be run again, unchanged, from `main` on a new project: every command uses shell variables, loaded from a local file and from the tracked configuration of the environment. Read the whole runbook before starting. Do the steps in order: the Logging exclusion (step 3) must exist before the service is deployed (step 10), so that no request carrying the token is ever logged.
 
 ## Variables
 
-Nothing real is written in this repository, which is public. Every command uses the shell variables below, which you set from a local file (see "Before you start"), so commands can be pasted unchanged. Never paste a real value on GitHub.
+Nothing real is written in this repository, which is public. Every command uses shell variables, which come from two kinds of file (see "Loading the variables"), so commands can be pasted unchanged. Never paste a real value on GitHub.
+
+| File | Tracked | Holds |
+|---|---|---|
+| `config/dev.env`, `config/prod.env` | yes | The parameters of an environment and the names of its secrets and service accounts: `FEED_TOKEN_SECRET`, `API_SECRET_NAME`, `NOTION_TOKEN_SECRET`, `FEED_SA`, `STEP_SA`, `WORKFLOW_SA`, `ENTRY_SA`, `DIGEST_SA`. The service accounts are short names: the address is `<name>@<project id>.iam.gserviceaccount.com`. |
+| `gcp.env` | no, ignored by git | The real values of your project, shared by both environments |
+| `gcp.example.env` | yes | The template of `gcp.env`, with placeholders |
+
+The variables of `gcp.env`:
 
 | Variable | Meaning |
 |---|---|
 | `PROJECT_ID` | The id of the existing GCP project named LinkCast |
 | `REGION` | The region of every regional resource (`europe-west1`) |
 | `BUCKET_NAME` | A globally unique bucket name you choose (used in step 5) |
-| `IMAGE` | The full name of the container image of step 9; derived from `REGION` and `PROJECT_ID` |
+| `PIPELINE_BUCKET` | The bucket of the pipeline, see [pipeline.md](pipeline.md) |
+| `DIGEST_PARENT_PAGE_ID`, `DIGEST_TITLE_PREFIX` | The Notion page of the digest, see [digest-reader.md](digest-reader.md) |
 
-Two more values are read from GCP into the shell and are never written in a file: `FEED_TOKEN` (step 7) and `SERVICE_URL` (step 10). In a new shell session, go back to the checkout and load the variables again, then repeat the two read lines you need:
+Two more values are read from GCP into the shell and are never written in a file: `FEED_TOKEN` (step 7) and `SERVICE_URL` (step 10). The image of step 9 has no variable: its address is `${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1`.
+
+### Loading the variables
+
+Every runbook starts a shell session with the same line, run from the repository root:
 
 ```bash
-cd linkcast && source setup.sh
+cd linkcast
+set -a; source gcp.env; source config/dev.env; set +a
 ```
+
+It exports the variables of both files to the commands started from the shell. For the production environment the line is `set -a; source gcp.env; source config/prod.env; set +a`. **Run the line again every time you change environment**, in the same session or in a new one: the names of the secrets and of the accounts come from the file of the environment, and the ones of the other environment stay in the shell otherwise. The deploy scripts and `scripts/feed-url.sh` read the files themselves, for the environment you pass to them, and ignore these variables.
 
 The only angle-bracket placeholders left are in prose, where a value is typed in the console (step 1: the project id in the budget scope; step 9: the name `<project id>_cloudbuild` of the Cloud Build bucket) or described in words (the full feed address of step 12). They are never in a command.
 
 ## Environments
 
-Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. For `prod`, run the commands of steps 4, 5 (only the grant), 7, 8, 10, 11 and 12 again with `prod` in place of `dev` everywhere, `FEED_TITLE=LinkCast` in step 10, and the cover upload under `prod/`. The budget, the APIs, the Logging exclusion, the bucket, Firestore and the image are shared. A project that has the resources with the old names is moved with [the migration of the dev names](pipeline.md#migration-of-the-dev-names).
+Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. For `prod`, load `config/prod.env` with the line of "Loading the variables", then run the commands of steps 4, 5 (only the grant), 7, 8, 10, 11 and 12 again with `prod` in place of `dev` everywhere (the names of the secret and of the accounts follow the file), `FEED_TITLE=LinkCast` in step 10, and the cover upload under `prod/`. The budget, the APIs, the Logging exclusion, the bucket, Firestore and the image are shared. A project that has the resources with the old names is moved with [the migration of the dev names](pipeline.md#migration-of-the-dev-names).
 
 ## Choices of the design
 
 - Region: `europe-west1` (Belgium) for every regional resource. The location of the bucket and of Firestore cannot be changed afterwards.
 - Budget: **$5 per month**, with alerts at 50%, 90% and 100% of actual spending and at 100% of forecast spending.
-- One service account for the feed service of each environment, `linkcast-feed-<env>`. It gets no `roles/datastore.user` until a feed reads Firestore (#13).
-- The feed token is one secret for each environment, `feed-token-<env>`, with its own value.
+- One service account for the feed service of each environment, `FEED_SA` in `config/<env>.env`. It gets no `roles/datastore.user` until a feed reads Firestore (#13).
+- The feed token is one secret for each environment, named by `FEED_TOKEN_SECRET` in `config/<env>.env`, with its own value.
 - Cloud Run: minimum 0 and maximum 1 instance, 512 MiB, 1 vCPU, CPU only during requests.
 - Cloud Build is a fallback of step 9 for the first setup, used when Docker cannot push the image, and the build of every run of `gcp-deploy.sh` ("Updating the service"). Only the resources and IAM roles named here are created, with one temporary exception: the Cloud Build API and its bucket, enabled and removed again within step 9 or within each run of the script. No service account key is ever created.
 
@@ -46,19 +62,19 @@ In the shell, clone `main`, make your local copy of the variables file, fill it 
 
 ```bash
 git clone https://github.com/nuccio/linkcast.git && cd linkcast
-cp infra/env.example.sh setup.sh
+cp gcp.example.env gcp.env
 ```
 
-Edit `setup.sh` with a text editor: set `PROJECT_ID` and `BUCKET_NAME` (and `REGION` if you chose another one). Git ignores `setup.sh`, so the real values stay out of every commit; never commit it, force-add it or paste it anywhere. Then:
+Edit `gcp.env` with a text editor: set `PROJECT_ID` and `BUCKET_NAME` (and `REGION` if you chose another one), and the other values when a later runbook needs them. Git ignores `gcp.env`, so the real values stay out of every commit; never commit it, force-add it or paste it anywhere. Then, with the line of "Loading the variables":
 
 ```bash
-source setup.sh
-git check-ignore setup.sh
+set -a; source gcp.env; source config/dev.env; set +a
+git check-ignore gcp.env
 gcloud config set project "$PROJECT_ID"
 gcloud config set run/region "$REGION"
 ```
 
-Expected: `git check-ignore` prints `setup.sh` (it is ignored), then `Updated property [core/project].` and `Updated property [run/region].`
+Expected: `git check-ignore` prints `gcp.env` (it is ignored), then `Updated property [core/project].` and `Updated property [run/region].`
 
 ## Step 1: Budget with alerts
 
@@ -108,11 +124,11 @@ Expected: the exclusion is listed on the `_Default` sink, enabled. The service's
 ## Step 4: Service account
 
 ```bash
-gcloud iam service-accounts create linkcast-feed-dev \
+gcloud iam service-accounts create "$FEED_SA" \
   --display-name="LinkCast feed service (dev)"
 ```
 
-Expected: `Created service account [linkcast-feed-dev].` Its address is `linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com`.
+Expected: `Created service account [...]`, with the name `FEED_SA`. Its address is `${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com`.
 
 ## Step 5: Bucket
 
@@ -123,9 +139,9 @@ gcloud storage buckets create "gs://$BUCKET_NAME" \
   --public-access-prevention
 
 gcloud storage buckets add-iam-policy-binding "gs://$BUCKET_NAME" \
-  --member="serviceAccount:linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --member="serviceAccount:${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/storage.objectViewer" \
-  --condition="title=linkcast-feed-dev,expression=resource.type == 'storage.googleapis.com/Bucket' || resource.name.startsWith('projects/_/buckets/$BUCKET_NAME/objects/dev/')"
+  --condition="title=$FEED_SA,expression=resource.type == 'storage.googleapis.com/Bucket' || resource.name.startsWith('projects/_/buckets/$BUCKET_NAME/objects/dev/')"
 ```
 
 Expected: a `Creating` line with your bucket name, then the updated IAM policy listing the binding with its condition. The bucket is private.
@@ -146,29 +162,29 @@ Make the token in the shell and store it directly, without printing it. **The re
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" \
-  | gcloud secrets create feed-token-dev --data-file=-
+  | gcloud secrets create "$FEED_TOKEN_SECRET" --data-file=-
 ```
 
 To keep the secret in the region only, run this command instead of the one above:
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" \
-  | gcloud secrets create feed-token-dev --data-file=- \
+  | gcloud secrets create "$FEED_TOKEN_SECRET" --data-file=- \
     --replication-policy=user-managed --locations="$REGION"
 ```
 
 Then give the service account access:
 
 ```bash
-gcloud secrets add-iam-policy-binding feed-token-dev \
-  --member="serviceAccount:linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+gcloud secrets add-iam-policy-binding "$FEED_TOKEN_SECRET" \
+  --member="serviceAccount:${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/secretmanager.secretAccessor"
 ```
 
-Expected: `Created secret [feed-token-dev].`, `Created version [1] of the secret [feed-token-dev].`, then the policy listing the binding. To use the token in steps 11 and 12 read it into a shell variable of the same shell session, never into a file or a message:
+Expected: `Created secret [...].`, `Created version [1] of the secret [...].`, with the name `FEED_TOKEN_SECRET`, then the policy listing the binding. To use the token in steps 11 and 12 read it into a shell variable of the same shell session, never into a file or a message:
 
 ```bash
-FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token-dev)
+FEED_TOKEN=$(gcloud secrets versions access latest --secret="$FEED_TOKEN_SECRET")
 ```
 
 Never write the token in the repository, on GitHub or in a chat.
@@ -224,8 +240,8 @@ Expected: the command prints the two policies (`keep-last-2` and `delete-others`
 
 ```bash
 gcloud auth configure-docker "${REGION}-docker.pkg.dev"
-docker build -t "$IMAGE" .
-docker push "$IMAGE"
+docker build -t "${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1" .
+docker push "${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1"
 ```
 
 Expected: the build ends with `Successfully tagged ...` and the push with a `digest: sha256:...` line.
@@ -243,12 +259,12 @@ On 2026-11-28 the push ended with a connection refused error, while `curl` to th
 2. Build and push:
 
    ```bash
-   gcloud builds submit --tag "$IMAGE" --region="$REGION" .
+   gcloud builds submit --tag "${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1" --region="$REGION" .
    ```
 
    It asks to enable the Cloud Build API: answering yes is your choice at run time. Right after the API is enabled a `PERMISSION_DENIED` can appear: wait a few minutes and retry. If it persists, stop. Do not grant roles to any account: that is an IAM change, which needs its own issue.
 
-   The command creates a bucket named `<project id>_cloudbuild`, uploads the checkout to it (filtered by `.gitignore`, because the repository has no `.gcloudignore`, so the local `setup.sh` is not uploaded) and runs the build as a Google-managed service account, not as an account of LinkCast.
+   The command creates a bucket named `<project id>_cloudbuild`, uploads the checkout to it (filtered by `.gitignore`, because the repository has no `.gcloudignore`, so the local `gcp.env` is not uploaded) and runs the build as a Google-managed service account, not as an account of LinkCast.
 
 3. Check that the image is there (the `v1` tag is listed):
 
@@ -273,11 +289,11 @@ On 2026-11-28 the push ended with a connection refused error, while `curl` to th
 
 ```bash
 gcloud run deploy linkcast-feed-dev \
-  --image="$IMAGE" \
+  --image="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1" \
   --region="$REGION" \
-  --service-account="linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --service-account="${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
   --set-env-vars="AUDIO_BUCKET=$BUCKET_NAME,AUDIO_PREFIX=dev/,FEED_TITLE=LinkCast (dev)" \
-  --set-secrets=FEED_TOKEN=feed-token-dev:latest \
+  --set-secrets="FEED_TOKEN=${FEED_TOKEN_SECRET}:latest" \
   --min-instances=0 --max-instances=1 --max=1 \
   --memory=512Mi --cpu=1 --cpu-throttling \
   --allow-unauthenticated
@@ -385,6 +401,16 @@ PA16 outcome
 - Point 4 fails: it is a bug in the service: open an issue, fixed by a PR to `main`.
 - A problem found by the checks of step 11 is a new issue and a PR to `main`.
 
+## Moving from setup.sh to gcp.env
+
+For a maintainer who has a local `setup.sh` from before #179. No session reads or converts that file; you do it by hand, in this order:
+
+1. In the checkout, run `git pull --ff-only` on `main` first, and only then create `gcp.env`. On an older `main` git does not ignore `gcp.env`, so the working tree would not be clean and the deploy scripts would refuse to run.
+2. Copy the template and fill it in: `cp gcp.example.env gcp.env`, then type into it the values of `PROJECT_ID`, `REGION`, `BUCKET_NAME`, `PIPELINE_BUCKET`, `DIGEST_PARENT_PAGE_ID` and `DIGEST_TITLE_PREFIX` from the old file. These lines stay; `export` goes, because `gcp.env` is a plain `NAME=value` list.
+3. These lines do not move: `SA` (the name of the service account is `FEED_SA` in `config/<env>.env`), `IMAGE` (the commands and the scripts compose the address from `REGION` and `PROJECT_ID`) and `NOTION_TOKEN_VALUE` (the runbook reads the token with `read -rs`, and no file holds it).
+4. Run the loading line and `git status --short`, which must print nothing. Then run `./gcp-deploy.sh dev`, `./pipeline-deploy.sh dev` and `./pipeline-deploy.sh dev digest-reader` (the last one deploys only the digest reader): a line that is not `NAME=value` stops them with its number, before anything changes.
+5. When all three ran, delete the old file with `rm setup.sh`.
+
 ## Updating the service
 
 After a merge to `main`, `gcp-deploy.sh` rebuilds the image with Cloud Build, redeploys the service and runs the checks of step 11, in one command. You run it yourself, in Terminal.app on the Mac, from the checkout. No session ever runs it. Your `gcloud` login is the one of your own terminal, kept in a separate configuration directory (set-up item 6 of [the workflow document](../docs/maintainer-agent-workflow.md)).
@@ -395,12 +421,12 @@ Run it from your own terminal, logged in with `gcloud` there. The script never l
 ./gcp-deploy.sh dev
 ```
 
-The argument is the environment, `dev` or `prod`; anything else is refused. The script deploys `linkcast-feed-<env>` with `AUDIO_PREFIX=<env>/`, the `FEED_TITLE` of `config/<env>.env`, the secret `feed-token-<env>` and the account `linkcast-feed-<env>`, and its checks read `<env>/test-episode.mp3`, so that file and the cover must be in the folder. It does not make a new service public: the first deploy of an environment is step 10.
+The argument is the environment, `dev` or `prod`; anything else is refused. The script deploys `linkcast-feed-<env>` with `AUDIO_PREFIX=<env>/`, the `FEED_TITLE` of `config/<env>.env`, the secret `FEED_TOKEN_SECRET` and the account `FEED_SA` of `config/<env>.env`, and its checks read `<env>/test-episode.mp3`, so that file and the cover must be in the folder. It does not make a new service public: the first deploy of an environment is step 10.
 
 What it needs:
 
 - The Google Cloud CLI (`gcloud`), `git` and `curl` installed on the Mac. Installing the CLI is not a login.
-- `setup.sh` in the checkout root, with the same values as for the steps above (the script reads it as data and never runs it).
+- `gcp.env` in the checkout root, with the same values as for the steps above (the script reads it and `config/<env>.env` as data and never runs them; it stops with the number of a line that is not `NAME=value`).
 - A clean checkout: the script brings it to the latest `main` and refuses to run with local changes.
 - An active gcloud account in your own terminal, and no application default credentials.
 
@@ -412,7 +438,7 @@ If it fails:
 - If the `cleanup` step failed, finish it by hand on the Mac, in the same terminal, because the commands need the login. The commands of step 9 do not fit here as written (they rely on the project set in the shell and on the API list of that step), so use these. Load the variables, then disable Cloud Build and delete its bucket. The disable is needed only if the script enabled the API (it was not enabled before the run). Of the two `gcloud storage rm` commands one prints an error, because only one of the two bucket name forms exists; that is fine:
 
   ```bash
-  source setup.sh
+  set -a; source gcp.env; source config/dev.env; set +a
   gcloud services disable cloudbuild.googleapis.com --project "$PROJECT_ID"
   gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID:?}_cloudbuild"
   gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID:?}_${REGION:?}_cloudbuild"
@@ -428,11 +454,11 @@ If it fails:
 To subscribe in a podcast app, or to check the feed, the URL is `<service address>/feed/<feed token>/feed.xml`. `scripts/feed-url.sh` builds it and puts it in the clipboard (#172), for `dev` by default:
 
 ```bash
-source setup.sh
+set -a; source gcp.env; source config/dev.env; set +a
 scripts/feed-url.sh dev
 ```
 
-It reads the address of `linkcast-feed-<env>` from Cloud Run and the secret `feed-token-<env>` from Secret Manager, so `gcloud` must be logged in and `PROJECT_ID` and `REGION` set. The URL contains the feed token, so the script prints only a confirmation; `--print` shows the URL too. Paste it in the app, and do not keep it in a file or a message. The token stays in the clipboard (and in a clipboard manager, if you use one) until you copy something else.
+It reads the address of `linkcast-feed-<env>` from Cloud Run and the secret `FEED_TOKEN_SECRET` of `config/<env>.env` from Secret Manager (the script reads the name from that file, whatever the shell holds), so `gcloud` must be logged in and `PROJECT_ID` and `REGION` set. The URL contains the feed token, so the script prints only a confirmation; `--print` shows the URL too. Paste it in the app, and do not keep it in a file or a message. The token stays in the clipboard (and in a clipboard manager, if you use one) until you copy something else.
 
 ## Regenerating the token
 
@@ -440,16 +466,16 @@ Add a new version and deploy a new revision. The old address stops working and C
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" \
-  | gcloud secrets versions add feed-token-dev --data-file=-
+  | gcloud secrets versions add "$FEED_TOKEN_SECRET" --data-file=-
 
 gcloud run services update linkcast-feed-dev --region="$REGION" \
-  --set-secrets=FEED_TOKEN=feed-token-dev:latest
+  --set-secrets="FEED_TOKEN=${FEED_TOKEN_SECRET}:latest"
 ```
 
-Expected: `Created version [2] of the secret [feed-token-dev].` and a new revision serving 100 percent of traffic. Before running the checks of step 11 again, read the new token into the shell variable (the old value no longer works):
+Expected: `Created version [2] of the secret [...].` and a new revision serving 100 percent of traffic. Before running the checks of step 11 again, read the new token into the shell variable (the old value no longer works):
 
 ```bash
-FEED_TOKEN=$(gcloud secrets versions access latest --secret=feed-token-dev)
+FEED_TOKEN=$(gcloud secrets versions access latest --secret="$FEED_TOKEN_SECRET")
 ```
 
 ## Changing the cover
@@ -469,7 +495,7 @@ Expected: a completion line for the upload, then a new revision serving 100 perc
 
 ## Teardown
 
-If the project is abandoned, remove every resource of this runbook. If the Cloud Build fallback of step 9 was used and not cleaned up, start with it. The first line prints an error if one of the variables is empty (for example after skipping `source setup.sh`). In an interactive shell it does not stop the lines pasted after it, so if you see the error, stop, run `source setup.sh` and start again; the `:?` in the bucket address then refuses an empty name as well:
+If the project is abandoned, remove every resource of this runbook. If the Cloud Build fallback of step 9 was used and not cleaned up, start with it. The first line prints an error if one of the variables is empty (for example after skipping the loading line). In an interactive shell it does not stop the lines pasted after it, so if you see the error, stop, run the loading line and start again; the `:?` in the bucket address then refuses an empty name as well:
 
 ```bash
 : "${PROJECT_ID:?}" "${REGION:?}" "${BUCKET_NAME:?}"
@@ -480,15 +506,15 @@ gcloud storage ls | grep _cloudbuild
 
 The `grep` should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too. If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
 
-Then, in this order (if `prod` was set up, run the lines that name `dev` again with `prod`; remove the [pipeline](pipeline.md#pipeline-teardown) first if it was set up):
+Then, in this order (if `prod` was set up, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then run again the lines that name `dev`, with `prod` in place of `dev`, and the lines that use the secret and account variables, which now point to `prod`; remove the [pipeline](pipeline.md#pipeline-teardown) first if it was set up):
 
 ```bash
 gcloud run services delete linkcast-feed-dev --region="$REGION"
 gcloud artifacts repositories delete linkcast --location="$REGION"
-gcloud secrets delete feed-token-dev
+gcloud secrets delete "$FEED_TOKEN_SECRET"
 gcloud storage rm --recursive "gs://${BUCKET_NAME:?}"
 gcloud firestore databases delete --database='(default)'
-gcloud iam service-accounts delete "linkcast-feed-dev@${PROJECT_ID}.iam.gserviceaccount.com"
+gcloud iam service-accounts delete "${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"
 ```
 
 Then in the console: delete the Logging exclusion `linkcast-request-log` from the `_Default` sink, delete the budget, and optionally disable the APIs enabled in step 2 (Cloud Trace cannot be disabled while Cloud Scheduler is enabled, see [SECURITY.md](../SECURITY.md)). The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.
@@ -496,5 +522,5 @@ Then in the console: delete the Logging exclusion `linkcast-request-log` from th
 At the end, delete the local files that held the real values:
 
 ```bash
-rm -f setup.sh "$HOME/cleanup.json" "$HOME/apis-before.txt"
+rm -f gcp.env "$HOME/cleanup.json" "$HOME/apis-before.txt"
 ```

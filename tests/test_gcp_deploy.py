@@ -119,14 +119,18 @@ def test_script_execs_the_pulled_copy():
     assert text.index("git pull --ff-only") < text.index("exec bash")
 
 
-def test_setup_sh_is_read_as_data_and_never_sourced():
+def test_gcp_env_is_read_as_data_and_never_sourced():
     text = code()
-    assert "setup.sh" in text
-    assert not re.search(r"^\s*(source|\.)\s+\S*setup", text, flags=re.MULTILINE)
-    assert not re.search(r"\b(source|eval|bash|sh)\b[^\n]*setup\.sh", text)
+    assert "gcp.env" in text and "setup.sh" not in text
+    assert not re.search(r"^\s*(source|\.)\s+\S*(gcp|config)", text, flags=re.MULTILINE)
+    assert not re.search(r"\b(source|eval|bash|sh)\b[^\n]*(gcp\.env|\.env\b)", text.replace("gcp-deploy.sh", ""))
     for name in ("PROJECT_ID", "REGION", "BUCKET_NAME"):
         assert name in text
     assert "<<<" not in text.split("read_setup()")[1].split("step_account()")[0]
+    # It needs only these two names of config/<env>.env, besides the title.
+    body = function_body("read_config")
+    assert "FEED_SA" in body and "FEED_TOKEN_SECRET" in body
+    assert "STEP_SA" not in text and "API_SECRET_NAME" not in text
 
 
 def test_script_never_logs_in_or_out():
@@ -193,7 +197,7 @@ def test_deploy_flags_and_live_maximum():
     assert "--max-instances=1" in text
     assert "--update-env-vars=" in text
     assert "--set-env-vars" not in script_text()
-    assert '--set-secrets="FEED_TOKEN=feed-token-${ENVIRONMENT}:latest"' in text
+    assert '--set-secrets="FEED_TOKEN=${FEED_TOKEN_SECRET}:latest"' in text
     assert "--min-instances=0" in text
     assert "--memory=512Mi --cpu=1 --cpu-throttling" in text
     assert "autoscaling.knative.dev/maxScale" in text
@@ -220,10 +224,11 @@ def test_secrets_are_never_printed_or_written():
     text = code()
     joined = re.sub(r"\\\n\s*", " ", code()).splitlines()
     for line in joined:
-        if re.search(r"FEED_TOKEN|SERVICE_URL", line):
+        # FEED_TOKEN_SECRET is the name of the secret, not the token.
+        if re.search(r"\b(FEED_TOKEN|SERVICE_URL)\b", line):
             if re.search(r"\b(echo|printf|say)\b", line):
                 assert "| curl" in line, line
-            if re.search(r"\$\{?(FEED_TOKEN|SERVICE_URL)", line):
+            if re.search(r"\$\{?(FEED_TOKEN|SERVICE_URL)\b", line):
                 assert not re.search(r">>?\s*[\"$\w./]", line.replace(">/dev/null", "")), line
     assert not re.search(r"\bexport\s+(FEED_TOKEN|SERVICE_URL)\b", text)
     assert "tee" not in re.findall(r"\b\w+\b", text)
@@ -278,8 +283,9 @@ def test_settings_have_the_deny_entries_and_no_allow():
         assert f"Bash({shell}./gcp-deploy.sh*)" in deny
     for shell in ("bash ", "sh ", "zsh "):
         assert f"Bash({shell}gcp-deploy.sh*)" in deny
-    assert "Read(**/setup.sh)" in deny
-    assert "Edit(**/setup.sh)" in deny
+    for name in ("setup.sh", "gcp.env"):
+        assert f"Read(**/{name})" in deny
+        assert f"Edit(**/{name})" in deny
     assert "Bash(*gcp-deploy.sh*)" not in deny
     assert "allow" not in settings["permissions"]
 
@@ -369,13 +375,17 @@ def matches_deny_pattern(pattern: str, path: str) -> bool:
     return re.fullmatch(regex, path) is not None
 
 
-@pytest.mark.parametrize("pattern", ["Read(**/setup.sh)", "Edit(**/setup.sh)"])
-def test_setup_deny_entries_match_setup_sh_and_not_the_runbook(pattern):
-    # infra/setup.md and infra/env.example.sh stay readable and editable.
+@pytest.mark.parametrize(
+    "pattern", ["Read(**/setup.sh)", "Edit(**/setup.sh)", "Read(**/gcp.env)", "Edit(**/gcp.env)"]
+)
+def test_setup_deny_entries_match_the_local_files_and_not_the_runbook(pattern):
+    # infra/setup.md, gcp.example.env and config/*.env stay readable and editable.
     assert not matches_deny_pattern(pattern, "infra/setup.md")
-    assert not matches_deny_pattern(pattern, "infra/env.example.sh")
-    assert matches_deny_pattern(pattern, "setup.sh")
-    assert matches_deny_pattern(pattern, "infra/setup.sh")
+    assert not matches_deny_pattern(pattern, "gcp.example.env")
+    assert not matches_deny_pattern(pattern, "config/dev.env")
+    name = "setup.sh" if "setup" in pattern else "gcp.env"
+    assert matches_deny_pattern(pattern, name)
+    assert matches_deny_pattern(pattern, f"infra/{name}")
 
 
 LONG_COMMAND = re.compile(
@@ -410,11 +420,16 @@ def test_script_takes_dev_or_prod_and_refuses_anything_else():
 def test_deploy_names_the_service_account_secret_and_folder_of_the_environment():
     text = code()
     assert 'SERVICE="linkcast-feed-${ENVIRONMENT}"' in text
-    assert 'SA="linkcast-feed-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com"' in text
     assert 'gcloud run deploy "$SERVICE"' in text
-    assert '--service-account="$SA"' in text
+    # The account and the secret are the variables of config/<env>.env, which
+    # hold the names in use today, for both environments.
+    assert '--service-account="${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in text
     assert "AUDIO_PREFIX=${ENVIRONMENT}/,FEED_TITLE=${FEED_TITLE}" in text
-    assert '--secret="feed-token-${ENVIRONMENT}"' in text
+    assert '--secret="$FEED_TOKEN_SECRET"' in text
+    for env in ("dev", "prod"):
+        config = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
+        assert f"\nFEED_SA=linkcast-feed-{env}\n" in config
+        assert f"\nFEED_TOKEN_SECRET=feed-token-{env}\n" in config
     assert not re.search(r"gcloud run (deploy|services \w+) linkcast\b", text)
     for old in ("test/", "linkcast-run", "--secret=feed-token "):
         assert old not in script_text()
@@ -423,12 +438,13 @@ def test_deploy_names_the_service_account_secret_and_folder_of_the_environment()
 def test_title_is_read_from_the_config_of_the_environment_as_data():
     body = function_body("read_config")
     assert 'config/$1.env' in body
-    assert "FEED_TITLE" in body and "BASH_REMATCH" in body
+    assert "FEED_TITLE" in body and "parse_assignment" in body
     assert not re.search(r"\b(source|eval)\b", body)
-    pattern = re.search(r"=~ \^FEED_TITLE=\((\[.*?\]\+)\)\$", body)
+    pattern = re.search(r"FEED_TITLE\) \[\[ \$P_VALUE =~ \^(\[.*?\]\+)\$ \]\]", body)
     assert pattern, "FEED_TITLE is matched by a closed set of characters"
-    for env, title in (("dev", "LinkCast (dev)"), ("prod", "LinkCast")):
+    # The quotes around a value with spaces are not part of the title.
+    for env, line in (("dev", 'FEED_TITLE="LinkCast (dev)"'), ("prod", "FEED_TITLE=LinkCast")):
         config = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
-        assert f"\nFEED_TITLE={title}\n" in config
+        assert f"\n{line}\n" in config
     # The title is inside a comma-separated list of variables: no comma allowed.
     assert "," not in pattern.group(1)

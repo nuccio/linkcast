@@ -47,6 +47,17 @@ STEP_CONCURRENCY=""
 DAILY_EPISODE_LIMIT=""
 DIGEST_MAX_ITEMS=""
 NOTION_VERSION=""
+TTS_VOICE=""
+FEED_TOKEN_SECRET=""
+API_SECRET_NAME=""
+NOTION_TOKEN_SECRET=""
+FEED_SA=""
+STEP_SA=""
+WORKFLOW_SA=""
+ENTRY_SA=""
+DIGEST_SA=""
+P_NAME=""
+P_VALUE=""
 DIGEST_PARENT_PAGE_ID=""
 DIGEST_TITLE_PREFIX=""
 STEP_URL_EXTRACTION=""
@@ -230,7 +241,7 @@ step_confirm() {
   # Asked in the copy that actually runs, after the pull and the re-exec; the
   # marker of the pull never skips it.
   STEP="confirm"
-  say "This run will: read setup.sh and config/$1.env as data, then deploy to the $1 environment:"
+  say "This run will: read gcp.env and config/$1.env as data, then deploy to the $1 environment:"
   if [[ -n $SEL_STEPS ]]; then
     local step real=""
     for step in $SEL_STEPS; do
@@ -286,61 +297,108 @@ step_checkout() {
   exec bash "$root/pipeline-deploy.sh" "$@"
 }
 
+parse_assignment() {
+  # Splits a NAME=value line into P_NAME and P_VALUE. The value is bare (letters,
+  # digits and . _ , / : @ + % = -) or inside one pair of double or single quotes,
+  # with no ", $, backtick or backslash inside (a ' is fine in double quotes); anything else fails (an
+  # export line, a space outside quotes, an unbalanced quote).
+  local line=$1 name raw first last
+  P_NAME=""
+  P_VALUE=""
+  [[ $line =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] || return 1
+  name=${BASH_REMATCH[1]}
+  raw=${BASH_REMATCH[2]}
+  case $raw in
+    \"* | \'*)
+      (( ${#raw} >= 2 )) || return 1
+      first=${raw:0:1}
+      last=${raw: -1}
+      [[ $first == "$last" ]] || return 1
+      raw=${raw:1:${#raw}-2}
+      if [[ $first == '"' ]]; then
+        [[ $raw == *[\"\$\`\\]* ]] && return 1
+      else
+        [[ $raw == *[\"\'\$\`\\]* ]] && return 1
+      fi
+      ;;
+    *)
+      [[ $raw == *[!A-Za-z0-9._,/:@+%=-]* ]] && return 1
+      ;;
+  esac
+  P_NAME=$name
+  P_VALUE=$raw
+  return 0
+}
+
 read_setup() {
-  # Reads setup.sh as data: only exact export lines, never sourced or executed.
+  # Reads gcp.env as data: NAME=value lines of known names, never sourced or executed.
   STEP="variables"
-  local file="setup.sh" line name value
-  [[ -f $file ]] || die "setup.sh not found in the checkout root"
+  local file="gcp.env" line value number=0
+  [[ -f $file ]] || die "gcp.env not found in the checkout root (copy gcp.example.env to it)"
   while IFS= read -r line || [[ -n $line ]]; do
-    if [[ $line =~ ^export\ (PROJECT_ID|REGION|PIPELINE_BUCKET|BUCKET_NAME|DIGEST_PARENT_PAGE_ID|DIGEST_TITLE_PREFIX)=\"([^\"]*)\"$ ]]; then
-      name=${BASH_REMATCH[1]}
-      value=${BASH_REMATCH[2]}
-      case $name in
-        PROJECT_ID) [[ $value =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || die "PROJECT_ID in setup.sh has an invalid form"; PROJECT_ID=$value ;;
-        REGION) [[ $value =~ ^[a-z]+-[a-z]+[0-9]+$ ]] || die "REGION in setup.sh has an invalid form"; REGION=$value ;;
-        PIPELINE_BUCKET) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "PIPELINE_BUCKET in setup.sh has an invalid form"; PIPELINE_BUCKET=$value ;;
-        BUCKET_NAME) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "BUCKET_NAME in setup.sh has an invalid form"; FEED_BUCKET=$value ;;
-        # The Notion page id, with or without dashes.
-        DIGEST_PARENT_PAGE_ID) value=${value//-/}; [[ $value =~ ^[0-9a-f]{32}$ ]] || die "DIGEST_PARENT_PAGE_ID in setup.sh has an invalid form"; DIGEST_PARENT_PAGE_ID=$value ;;
-        # Passed with the @ delimiter of --set-env-vars, so it may not hold one.
-        DIGEST_TITLE_PREFIX) [[ -n $value && $value != *@* ]] || die "DIGEST_TITLE_PREFIX in setup.sh is empty or holds @"; DIGEST_TITLE_PREFIX=$value ;;
-      esac
-    fi
+    number=$((number + 1))
+    [[ -z $line || $line == \#* ]] && continue
+    parse_assignment "$line" || die "line $number of $file is not NAME=value (no export; double quotes only around a whole value)"
+    value=$P_VALUE
+    case $P_NAME in
+      PROJECT_ID) [[ $value =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || die "PROJECT_ID in $file has an invalid form"; PROJECT_ID=$value ;;
+      REGION) [[ $value =~ ^[a-z]+-[a-z]+[0-9]+$ ]] || die "REGION in $file has an invalid form"; REGION=$value ;;
+      PIPELINE_BUCKET) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "PIPELINE_BUCKET in $file has an invalid form"; PIPELINE_BUCKET=$value ;;
+      BUCKET_NAME) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "BUCKET_NAME in $file has an invalid form"; FEED_BUCKET=$value ;;
+      # The Notion page id, with or without dashes.
+      DIGEST_PARENT_PAGE_ID) value=${value//-/}; [[ $value =~ ^[0-9a-f]{32}$ ]] || die "DIGEST_PARENT_PAGE_ID in $file has an invalid form"; DIGEST_PARENT_PAGE_ID=$value ;;
+      # Passed with the @ delimiter of --set-env-vars, so it may not hold one.
+      DIGEST_TITLE_PREFIX) [[ -n $value && $value != *@* ]] || die "DIGEST_TITLE_PREFIX in $file is empty or holds @"; DIGEST_TITLE_PREFIX=$value ;;
+      *) die "line $number of $file sets $P_NAME, which is not a variable of gcp.example.env" ;;
+    esac
   done <"$file"
-  [[ -n $PROJECT_ID ]] || die "PROJECT_ID is missing or empty in setup.sh"
-  [[ -n $REGION ]] || die "REGION is missing or empty in setup.sh"
-  [[ -n $PIPELINE_BUCKET ]] || die "PIPELINE_BUCKET is missing or empty in setup.sh"
-  [[ -n $FEED_BUCKET ]] || die "BUCKET_NAME is missing or empty in setup.sh"
+  [[ -n $PROJECT_ID ]] || die "PROJECT_ID is missing or empty in $file"
+  [[ -n $REGION ]] || die "REGION is missing or empty in $file"
+  [[ -n $PIPELINE_BUCKET ]] || die "PIPELINE_BUCKET is missing or empty in $file"
+  [[ -n $FEED_BUCKET ]] || die "BUCKET_NAME is missing or empty in $file"
   if (( DEPLOY_DIGEST )); then
-    [[ -n $DIGEST_PARENT_PAGE_ID ]] || die "DIGEST_PARENT_PAGE_ID is missing or empty in setup.sh"
-    [[ -n $DIGEST_TITLE_PREFIX ]] || die "DIGEST_TITLE_PREFIX is missing or empty in setup.sh"
+    [[ -n $DIGEST_PARENT_PAGE_ID ]] || die "DIGEST_PARENT_PAGE_ID is missing or empty in $file"
+    [[ -n $DIGEST_TITLE_PREFIX ]] || die "DIGEST_TITLE_PREFIX is missing or empty in $file"
   fi
   IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast"
 }
 
 read_config() {
-  # Reads config/<environment>.env as data: only NAME=value lines of known names.
+  # Reads config/<environment>.env as data: NAME=value lines of known names.
   STEP="config"
-  local file="config/$1.env" line name value
+  local file="config/$1.env" line name value number=0
+  local account_pattern='^[a-z][a-z0-9-]{4,28}[a-z0-9]$' secret_pattern='^[a-z][a-z0-9-]{4,98}[a-z0-9]$'
   [[ -f $file ]] || die "$file not found"
   while IFS= read -r line || [[ -n $line ]]; do
+    number=$((number + 1))
     [[ -z $line || $line == \#* ]] && continue
-    # The channel title belongs to the feed service: gcp-deploy.sh reads it.
-    [[ $line =~ ^FEED_TITLE=[A-Za-z0-9\ ()_-]+$ ]] && continue
-    if [[ $line =~ ^(ENVIRONMENT|MOCK_STEPS|STEP_MAX_RETRIES|STEP_TIMEOUT_SECONDS|STEP_RETRY_WAIT_SECONDS|STEP_MAX_INSTANCES|STEP_CONCURRENCY|DAILY_EPISODE_LIMIT|TTS_VOICE|DIGEST_MAX_ITEMS|NOTION_VERSION)=([A-Za-z0-9,_-]*)$ ]]; then
-      name=${BASH_REMATCH[1]}
-      value=${BASH_REMATCH[2]}
-      printf -v "$name" '%s' "$value"
-    elif [[ $line =~ ^ABSTRACT_MODEL=([a-z0-9][a-z0-9.-]{0,63})$ ]]; then
+    parse_assignment "$line" || die "line $number of $file is not NAME=value (no export; double quotes only around a whole value)"
+    name=$P_NAME
+    value=$P_VALUE
+    case $name in
+      # The channel title belongs to the feed service: gcp-deploy.sh reads it.
+      FEED_TITLE) [[ $value =~ ^[A-Za-z0-9\ ()_-]+$ ]] || die "FEED_TITLE in $file has an invalid form" ;;
+      ENVIRONMENT | MOCK_STEPS | STEP_MAX_RETRIES | STEP_TIMEOUT_SECONDS | STEP_RETRY_WAIT_SECONDS | STEP_MAX_INSTANCES | STEP_CONCURRENCY | DAILY_EPISODE_LIMIT | TTS_VOICE | DIGEST_MAX_ITEMS | NOTION_VERSION)
+        [[ $value =~ ^[A-Za-z0-9,_-]*$ ]] || die "$name in $file has an invalid form"
+        printf -v "$name" '%s' "$value"
+        ;;
       # A model id has dots: ABSTRACT_MODEL has a pattern of its own.
-      ABSTRACT_MODEL=${BASH_REMATCH[1]}
-    else
-      die "a line of $file is not NAME=value of a known variable"
-    fi
+      ABSTRACT_MODEL) [[ $value =~ ^[a-z0-9][a-z0-9.-]{0,63}$ ]] || die "ABSTRACT_MODEL in $file has an invalid form"; ABSTRACT_MODEL=$value ;;
+      # Names of secrets and service accounts (short names, no project id).
+      FEED_TOKEN_SECRET | API_SECRET_NAME | NOTION_TOKEN_SECRET)
+        [[ $value =~ $secret_pattern ]] || die "$name in $file has an invalid form (lower-case letters, digits and hyphens)"
+        printf -v "$name" '%s' "$value"
+        ;;
+      FEED_SA | STEP_SA | WORKFLOW_SA | ENTRY_SA | DIGEST_SA)
+        [[ $value =~ $account_pattern ]] || die "$name in $file has an invalid form (lower-case letters, digits and hyphens)"
+        printf -v "$name" '%s' "$value"
+        ;;
+      *) die "line $number of $file sets $name, which is not a known variable" ;;
+    esac
   done <"$file"
   [[ $ENVIRONMENT == "$1" ]] || die "ENVIRONMENT in $file is not $1"
   local required
-  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE ABSTRACT_MODEL DIGEST_MAX_ITEMS NOTION_VERSION; do
+  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE ABSTRACT_MODEL DIGEST_MAX_ITEMS NOTION_VERSION API_SECRET_NAME NOTION_TOKEN_SECRET STEP_SA WORKFLOW_SA ENTRY_SA DIGEST_SA; do
     [[ -n ${!required} ]] || die "$required is missing in $file"
   done
   [[ $DAILY_EPISODE_LIMIT =~ ^[1-9][0-9]*$ ]] || die "DAILY_EPISODE_LIMIT in $file is not a positive integer"
@@ -448,7 +506,7 @@ step_deploy() {
     gcloud run deploy "linkcast-step-${step}-${ENVIRONMENT}" \
       --image="${IMAGE_REPO}/linkcast-step-${step}:${COMMIT}" \
       --region="$REGION" --project "$PROJECT_ID" \
-      --service-account="linkcast-step-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --service-account="${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
       --no-allow-unauthenticated \
       --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@MOCK_STEPS=${MOCK_STEPS}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@TTS_VOICE=${TTS_VOICE}@ABSTRACT_MODEL=${ABSTRACT_MODEL}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}" \
       --timeout=600 \
@@ -481,7 +539,7 @@ step_deploy() {
     gcloud workflows deploy "linkcast-episode-${ENVIRONMENT}" \
       --source="$SRC/src/linkcast/pipeline/workflow.yaml" \
       --location="$REGION" --project "$PROJECT_ID" \
-      --service-account="linkcast-workflow-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --service-account="${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
       --set-env-vars="ENVIRONMENT=${ENVIRONMENT},PIPELINE_BUCKET=${PIPELINE_BUCKET},STEP_MAX_RETRIES=${STEP_MAX_RETRIES},STEP_TIMEOUT_SECONDS=${STEP_TIMEOUT_SECONDS},STEP_RETRY_WAIT_SECONDS=${STEP_RETRY_WAIT_SECONDS},STEP_URL_EXTRACTION=${STEP_URL_EXTRACTION},STEP_URL_TRANSLATION=${STEP_URL_TRANSLATION},STEP_URL_AUDIO=${STEP_URL_AUDIO},STEP_URL_ABSTRACT=${STEP_URL_ABSTRACT},STEP_URL_MP3=${STEP_URL_MP3},STEP_URL_FEED=${STEP_URL_FEED}" \
       </dev/null >"$LOGDIR/deploy-workflow.log" 2>&1 || die "the deploy of the workflow failed"
     progress_done
@@ -499,9 +557,9 @@ step_deploy() {
     gcloud run deploy "linkcast-entry-${ENVIRONMENT}" \
       --source "$SRC/src/linkcast/pipeline/entry" --function entry --base-image python313 \
       --region="$REGION" --project "$PROJECT_ID" \
-      --service-account="linkcast-entry-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --service-account="${ENTRY_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
       --allow-unauthenticated \
-      --set-secrets="API_SECRET=linkcast-api-secret-${ENVIRONMENT}:latest" \
+      --set-secrets="API_SECRET=${API_SECRET_NAME}:latest" \
       --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT},ENVIRONMENT=${ENVIRONMENT},DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}" \
       --min-instances=0 --max-instances=1 --max=1 --concurrency=1 \
       </dev/null >"$LOGDIR/deploy-entry.log" 2>&1 || die "the deploy of the entry function failed"
@@ -518,9 +576,9 @@ step_deploy() {
     gcloud run deploy "linkcast-digest-reader-${ENVIRONMENT}" \
       --source "$SRC/src/linkcast/pipeline/digest_reader" --function digest_reader --base-image python313 \
       --region="$REGION" --project "$PROJECT_ID" \
-      --service-account="linkcast-digest-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --service-account="${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
       --no-allow-unauthenticated \
-      --set-secrets="NOTION_TOKEN=linkcast-notion-token-${ENVIRONMENT}:latest" \
+      --set-secrets="NOTION_TOKEN=${NOTION_TOKEN_SECRET}:latest" \
       --set-env-vars="^@^WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT}@ENVIRONMENT=${ENVIRONMENT}@DIGEST_MAX_ITEMS=${DIGEST_MAX_ITEMS}@NOTION_VERSION=${NOTION_VERSION}@DIGEST_PARENT_PAGE_ID=${DIGEST_PARENT_PAGE_ID}@DIGEST_TITLE_PREFIX=${DIGEST_TITLE_PREFIX}" \
       --timeout=300 \
       --min-instances=0 --max-instances=1 --max=1 --concurrency=1 \
@@ -546,7 +604,7 @@ step_deploy() {
       --location="$REGION" --project "$PROJECT_ID" \
       --schedule="30 8 * * *" --time-zone="Europe/Rome" \
       --uri="$url" --http-method=POST \
-      --oidc-service-account-email="linkcast-digest-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --oidc-service-account-email="${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
       --oidc-token-audience="$url" \
       --max-retry-attempts=0 --attempt-deadline=320s \
       </dev/null >"$LOGDIR/scheduler-digest-reader.log" 2>&1 || die "the $action of the scheduler job failed"

@@ -71,7 +71,9 @@
       "Bash(zsh gcp-deploy.sh*)",
       "Bash(zsh ./gcp-deploy.sh*)",
       "Read(**/setup.sh)",
-      "Edit(**/setup.sh)"
+      "Edit(**/setup.sh)",
+      "Read(**/gcp.env)",
+      "Edit(**/gcp.env)"
     ],
     "ask": [
       "Bash(gh release *)",

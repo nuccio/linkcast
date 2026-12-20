@@ -4,16 +4,16 @@
 
 The daily digest is produced by the scheduled Claude task "Digest agenti AI (feriali)", which runs in the Claude desktop app on the maintainer's Mac and writes a Notion page: a list of links, each with a brief. `scripts/send-link.sh` sends each link to `POST /links` of `linkcast-entry-<env>`, with the API secret. **The maintainer runs this runbook by hand** on the Mac, from their own terminal. Sessions never run it, and never read the secret file: `.claude/settings.json` denies `Read(~/.config/linkcast/**)` to every session.
 
-The commands are for `dev`, where all the steps are still mocks and the daily limit is 50. For `prod` (limit 20) run the same with `prod` in the names and `LINKCAST_ENV=prod` for the script. Nothing real is written in this repository: the secret and the address of the entry live only in `~/.config/linkcast/`.
+The commands are for `dev`, where all the steps are still mocks and the daily limit is 50. For `prod` (limit 20), first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then run the same commands with `prod` in place of `dev` in the names and `LINKCAST_ENV=prod` for the script. Nothing real is written in this repository: the secret and the address of the entry live only in `~/.config/linkcast/`.
 
 The script takes `url` and, optionally, `brief` (without one, the entry starts the episode with an empty brief and the abstract step writes an Italian abstract with Gemini, #159), reads the secret from `~/.config/linkcast/api-secret-<env>` (or `LINKCAST_SECRET_FILE`) and the address from `~/.config/linkcast/entry-url-<env>` (or `LINKCAST_ENTRY_URL`), and refuses to run when the secret file is missing, empty, inside a git working tree or has a mode other than `600`. It prints the status and the execution id on `202`; `400`, `401`, `429` and `503`, and any other status, give a one-line message and a non-zero exit code. It never retries: a `429` or a `503` is reported in the digest, never queued.
 
 ## Digest 1: Preconditions
 
 - [ ] #3 is merged and the entry of the chosen environment is redeployed with the secret (see [pipeline.md](pipeline.md)).
-- [ ] The secret exists in Secret Manager as `linkcast-api-secret-dev`.
+- [ ] The secret exists in Secret Manager under the name `API_SECRET_NAME` of `config/dev.env`.
 - [ ] `gcloud` on the Mac is logged in as the owner.
-- [ ] `setup.sh` is sourced, so that `PROJECT_ID` and `REGION` are set: `source setup.sh` from the repository root.
+- [ ] The variables are loaded, so that `PROJECT_ID`, `REGION` and `API_SECRET_NAME` are set: from the repository root, run `set -a; source gcp.env; source config/dev.env; set +a`.
 - [ ] `curl` and `jq` are installed: `curl --version` and `jq --version`.
 - [ ] `.claude/settings.json` still denies `Read(~/.config/linkcast/**)`.
 
@@ -23,7 +23,7 @@ The value is written without printing it:
 
 ```bash
 umask 077 && mkdir -p ~/.config/linkcast
-gcloud secrets versions access latest --secret="linkcast-api-secret-dev" --project="$PROJECT_ID" > ~/.config/linkcast/api-secret-dev
+gcloud secrets versions access latest --secret="$API_SECRET_NAME" --project="$PROJECT_ID" > ~/.config/linkcast/api-secret-dev
 chmod 600 ~/.config/linkcast/api-secret-dev
 ```
 

@@ -2,7 +2,7 @@
 
 The digest routine writes one Notion page a day, a child of a parent page, with at most a few numbered items: a link and a brief each. The private Cloud Run function `linkcast-digest-reader-<env>`, started by the Cloud Scheduler job of the same name every day at 08:30 Europe/Rome, reads the page of the day through the Notion API and starts one execution of `linkcast-episode-<env>` per item, with `{"url", "brief"}`, as the entry does. It does not call the entry and needs no API secret. It starts at most `DIGEST_MAX_ITEMS` executions per environment and day (`config/<env>.env`: 20 in `dev`, 5 in `prod`), and keeps what it did in the Firestore document `digest_imports/<env>-<YYYY-MM-DD>`, so a second run on the same day starts only the items not started yet. **The maintainer runs this runbook by hand**, from their own terminal. Sessions never run it.
 
-The commands are for `dev`. `pipeline-deploy.sh` refuses `prod digest-reader` until the prod values are agreed (Decision 3 of #151). The Notion token lives only in Secret Manager; the page id and the title prefix live only in `setup.sh`.
+The commands are for `dev`. `pipeline-deploy.sh` refuses `prod digest-reader` until the prod values are agreed (Decision 3 of #151). The Notion token lives only in Secret Manager; the page id and the title prefix live only in `gcp.env`.
 
 What the function answers, and logs (never the token, a brief, a URL or the text of a page):
 
@@ -15,7 +15,7 @@ What the function answers, and logs (never the token, a brief, a URL or the text
 
 - [ ] #14 is deployed in `dev` (the entry and the workflow work).
 - [ ] The budget of the project is raised as Decision 2 of #151 says, or `DIGEST_MAX_ITEMS` is lowered: at about 0.45 USD per article, 5 items a day are about 68 USD a month.
-- [ ] `setup.sh` is sourced: `source setup.sh` from the repository root. Its two values of the reader, `DIGEST_PARENT_PAGE_ID` and `DIGEST_TITLE_PREFIX`, are written in Reader 2, before the deploy.
+- [ ] The variables are loaded: from the repository root, `set -a; source gcp.env; source config/dev.env; set +a`. The two values of the reader, `DIGEST_PARENT_PAGE_ID` and `DIGEST_TITLE_PREFIX`, are written in Reader 2, before the deploy.
 - [ ] `gcloud` is logged in as the owner.
 - [ ] The Cloud Scheduler and Secret Manager APIs are enabled:
 
@@ -30,21 +30,21 @@ gcloud services enable cloudscheduler.googleapis.com secretmanager.googleapis.co
 1. In Notion, open Settings, then Connections, then Develop or manage integrations, and create an internal integration named `LinkCast digest reader (dev)`.
 2. Capabilities: tick **Read content** only. Leave update content, insert content, comments and user information unticked. Save.
 3. Open the parent page of the digest, then the `...` menu, then Connections, and add the integration. Connect it to that page only: the digest pages are its children, so they are shared with it.
-4. Write the two values of the reader in your local `setup.sh`, below the other exports, as two lines exactly like these, then run `source setup.sh` again:
+4. Write the two values of the reader in your local `gcp.env`, below the other lines, as two lines like these, then load the variables again with the line of Reader 1:
 
    ```text
-   export DIGEST_PARENT_PAGE_ID="<DIGEST_PARENT_PAGE_ID>"
-   export DIGEST_TITLE_PREFIX="<DIGEST_TITLE_PREFIX>"
+   DIGEST_PARENT_PAGE_ID="<DIGEST_PARENT_PAGE_ID>"
+   DIGEST_TITLE_PREFIX="<DIGEST_TITLE_PREFIX>"
    ```
 
    - `DIGEST_PARENT_PAGE_ID`: on the parent page, open Share, then Copy link. The id is the last 32 letters and digits of the link, before any `?`: take only those, in lowercase, either as they are or in the form 8-4-4-4-12 with dashes, never the whole link.
-   - `DIGEST_TITLE_PREFIX`: the start of the title that every digest page shares, copied from a digest page as Notion shows it, up to the date (the date changes every day and is left out). It must not hold `"` or `@`.
+   - `DIGEST_TITLE_PREFIX`: the start of the title that every digest page shares, copied from a digest page as Notion shows it, up to the date (the date changes every day and is left out). It must not hold `"`, `$`, a backtick, a backslash or `@` (an apostrophe is fine).
 
-   `pipeline-deploy.sh` reads `setup.sh` as data and takes only lines of the exact form `export NAME="value"`: one line each, double quotes, no space around `=`, no comment after the value. It reports it as missing when a line has another form (single quotes, no quotes, a trailing comment). Check both lines without printing the values:
+   `pipeline-deploy.sh` reads `gcp.env` as data and takes only lines of the form `NAME=value`, with no `export`, no space around `=` and no comment after the value; a value with spaces or `<` `>` is in one pair of quotes. It stops with the number of the line when a line has another form. Check both lines without printing the values:
 
    ```bash
-   grep -cE '^export DIGEST_PARENT_PAGE_ID="([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"$' setup.sh
-   grep -cE '^export DIGEST_TITLE_PREFIX="[^"@]+"$' setup.sh
+   grep -cE '^DIGEST_PARENT_PAGE_ID="([0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"$' gcp.env
+   grep -cE '^DIGEST_TITLE_PREFIX="[^"@$`\\]+"$' gcp.env
    ```
 
    Expected: `1` and `1`. A `0` means the line is missing or has another form: write it again as above.
@@ -52,31 +52,31 @@ gcloud services enable cloudscheduler.googleapis.com secretmanager.googleapis.co
 
 ```bash
 read -rs NOTION_TOKEN_VALUE
-printf '%s' "$NOTION_TOKEN_VALUE" | gcloud secrets create linkcast-notion-token-dev --data-file=- --replication-policy=automatic --project="$PROJECT_ID"
+printf '%s' "$NOTION_TOKEN_VALUE" | gcloud secrets create "$NOTION_TOKEN_SECRET" --data-file=- --replication-policy=automatic --project="$PROJECT_ID"
 unset NOTION_TOKEN_VALUE
 ```
 
-Expected: `Created version [1] of the secret [linkcast-notion-token-dev]`.
+Expected: `Created version [1] of the secret [...]`, with the name `NOTION_TOKEN_SECRET`.
 
 ## Reader 3: Service account and roles
 
 One account, no keys:
 
 ```bash
-gcloud iam service-accounts create linkcast-digest-dev --display-name="LinkCast digest reader (dev)" --project="$PROJECT_ID"
+gcloud iam service-accounts create "$DIGEST_SA" --display-name="LinkCast digest reader (dev)" --project="$PROJECT_ID"
 ```
 
 The grants, and nothing else (the fourth one, on the function, is in Reader 4, after the deploy creates it):
 
 ```bash
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:linkcast-digest-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --member="serviceAccount:${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/workflows.invoker" --condition=None
 gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:linkcast-digest-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --member="serviceAccount:${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/datastore.user" --condition=None
-gcloud secrets add-iam-policy-binding linkcast-notion-token-dev --project="$PROJECT_ID" \
-  --member="serviceAccount:linkcast-digest-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+gcloud secrets add-iam-policy-binding "$NOTION_TOKEN_SECRET" --project="$PROJECT_ID" \
+  --member="serviceAccount:${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/secretmanager.secretAccessor"
 ```
 
@@ -90,16 +90,16 @@ From the repository root, in your own terminal:
 ./pipeline-deploy.sh dev digest-reader
 ```
 
-It deploys the private function from source and creates (or updates) the scheduler job: every day at 08:30 Europe/Rome, with an OIDC token of `linkcast-digest-dev` and no retries. Then let that account, and only it, call the function:
+It deploys the private function from source and creates (or updates) the scheduler job: every day at 08:30 Europe/Rome, with an OIDC token of the account `$DIGEST_SA` and no retries. Then let that account, and only it, call the function:
 
 ```bash
 gcloud run services add-iam-policy-binding linkcast-digest-reader-dev --region="$REGION" --project="$PROJECT_ID" \
-  --member="serviceAccount:linkcast-digest-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --member="serviceAccount:${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/run.invoker"
 gcloud run services get-iam-policy linkcast-digest-reader-dev --region="$REGION" --project="$PROJECT_ID"
 ```
 
-Expected: the policy has `roles/run.invoker` for `linkcast-digest-dev` only, and no `allUsers`. A later deploy keeps the grant.
+Expected: the policy has `roles/run.invoker` for `$DIGEST_SA` only, and no `allUsers`. A later deploy keeps the grant.
 
 The deploy reads back both maxima of instances and stops if either is not `1`. To see them yourself:
 
@@ -134,27 +134,27 @@ In Notion, open the integration and refresh its secret: the old one stops workin
 
 ```bash
 read -rs NOTION_TOKEN_VALUE
-printf '%s' "$NOTION_TOKEN_VALUE" | gcloud secrets versions add linkcast-notion-token-dev --data-file=- --project="$PROJECT_ID"
+printf '%s' "$NOTION_TOKEN_VALUE" | gcloud secrets versions add "$NOTION_TOKEN_SECRET" --data-file=- --project="$PROJECT_ID"
 unset NOTION_TOKEN_VALUE
 ./pipeline-deploy.sh dev digest-reader
-gcloud secrets versions list linkcast-notion-token-dev --project="$PROJECT_ID"
+gcloud secrets versions list "$NOTION_TOKEN_SECRET" --project="$PROJECT_ID"
 ```
 
-Then disable the older versions listed (`gcloud secrets versions disable <version> --secret=linkcast-notion-token-dev`). Run Reader 5 to check.
+Then disable the older versions listed (`gcloud secrets versions disable <version> --secret="$NOTION_TOKEN_SECRET"`). Run Reader 5 to check.
 
 ## Reader 8: Removal
 
 ```bash
 gcloud scheduler jobs delete linkcast-digest-reader-dev --location="$REGION" --project="$PROJECT_ID"
 gcloud run services delete linkcast-digest-reader-dev --region="$REGION" --project="$PROJECT_ID"
-gcloud secrets delete linkcast-notion-token-dev --project="$PROJECT_ID"
+gcloud secrets delete "$NOTION_TOKEN_SECRET" --project="$PROJECT_ID"
 gcloud projects remove-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:linkcast-digest-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --member="serviceAccount:${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/workflows.invoker" --condition=None
 gcloud projects remove-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:linkcast-digest-dev@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --member="serviceAccount:${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
   --role="roles/datastore.user" --condition=None
-gcloud iam service-accounts delete linkcast-digest-dev@${PROJECT_ID}.iam.gserviceaccount.com --project="$PROJECT_ID"
+gcloud iam service-accounts delete "${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --project="$PROJECT_ID"
 ./linkcast-ctl.sh reset digest --env dev
 ```
 

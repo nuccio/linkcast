@@ -108,10 +108,10 @@ Safeguards:
   - --dry-run prints the list and stops; it works while the entry is open.
   - Every part is idempotent: after a failure, run the same command again.
 
-Needs PROJECT_ID, REGION, PIPELINE_BUCKET and BUCKET_NAME (`source setup.sh`)
-and Application Default Credentials. The cover, test-episode.mp3 and the
-run-time settings (settings/<env>) are never deleted, and the other environment
-is never touched. Runbook: infra/ctl.md.
+Needs PROJECT_ID, REGION, PIPELINE_BUCKET and BUCKET_NAME (from `gcp.env`,
+loaded as infra/setup.md says) and Application Default Credentials. The cover,
+test-episode.mp3 and the run-time settings (settings/<env>) are never deleted,
+and the other environment is never touched. Runbook: infra/ctl.md.
 """
 
 MAIN_EPILOG = "Run `linkcast-ctl <command> --help` (e.g. `linkcast-ctl reset --help`) for the details. Runbook: infra/ctl.md."
@@ -149,7 +149,7 @@ def load_config(environ, names=VARIABLES) -> Config:
     missing = [name for name in names if not environ.get(name)]
     if missing:
         raise ConfigError(
-            f"missing environment variables: {', '.join(missing)} (run `source setup.sh` first)"
+            f"missing environment variables: {', '.join(missing)} (load `gcp.env` first, as infra/setup.md says)"
         )
     return Config(
         project=environ["PROJECT_ID"],
@@ -529,8 +529,14 @@ def config_default(env: str, key: str, config_dir: Path = CONFIG_DIR) -> str:
         text = (config_dir / f"{env}.env").read_text(encoding="utf-8")
     except OSError:
         return ""
-    match = re.search(rf"^{name}=(\S*)$", text, flags=re.MULTILINE)
-    return match.group(1) if match else ""
+    match = re.search(rf"^{name}=(.*)$", text, flags=re.MULTILINE)
+    if not match:
+        return ""
+    value = match.group(1).strip()
+    # The files are plain NAME=value lists; a value may be inside one pair of quotes.
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    return value
 
 
 def settings_show(args, config: Config, build_clients) -> int:

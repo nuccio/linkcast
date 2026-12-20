@@ -127,11 +127,14 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
         "ENVIRONMENT", "MOCK_STEPS", "STEP_MAX_RETRIES", "STEP_TIMEOUT_SECONDS",
         "STEP_RETRY_WAIT_SECONDS", "STEP_MAX_INSTANCES", "STEP_CONCURRENCY",
         "DAILY_EPISODE_LIMIT", "TTS_VOICE", "ABSTRACT_MODEL", "FEED_TITLE", "DIGEST_MAX_ITEMS", "NOTION_VERSION",
+        # The names of the secrets and of the service accounts (#179).
+        "FEED_TOKEN_SECRET", "API_SECRET_NAME", "NOTION_TOKEN_SECRET",
+        "FEED_SA", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "DIGEST_SA",
     ]
     limits = {"dev": "50", "prod": "20"}  # decided by the maintainer on #14
     for env in ("dev", "prod"):
         text = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
-        values = dict(re.findall(r"^([A-Z_]+)=(.*)$", text, flags=re.MULTILINE))
+        values = config_values(env)
         assert list(values) == names
         assert values["FEED_TITLE"] == {"dev": "LinkCast (dev)", "prod": "LinkCast"}[env]
         assert values["ENVIRONMENT"] == env
@@ -148,7 +151,7 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
 def test_runbook_has_no_identifiers_and_known_variables_only():
     body = RUNBOOK.read_text(encoding="utf-8")
     assert runbook.identifier_problems(body) == []
-    allowed = runbook.VARIABLES | runbook.READ_VALUES | {"ENTRY_URL", "EXECUTION", "API_SECRET", "OLD_SECRET", "COVER", "step"}
+    allowed = runbook.VARIABLES | runbook.READ_VALUES | {"ENTRY_URL", "EXECUTION", "API_SECRET", "OLD_SECRET", "COVER", "step", "IMAGE"}
     for block in runbook.bash_blocks(body):
         assert not re.search(r"<[A-Z_]+>", block), block
         used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", block))
@@ -324,12 +327,15 @@ def test_entry_is_deployed_one_request_at_a_time_with_the_daily_limit():
 def test_entry_is_public_and_reads_only_the_api_secret_of_its_environment():
     deploy = command(script_code(), 'gcloud run deploy "linkcast-entry-')
     assert "--allow-unauthenticated" in deploy
-    assert '--set-secrets="API_SECRET=linkcast-api-secret-${ENVIRONMENT}:latest"' in deploy
+    assert '--set-secrets="API_SECRET=${API_SECRET_NAME}:latest"' in deploy
+    for env in ("dev", "prod"):
+        assert config_values(env)["API_SECRET_NAME"] == f"linkcast-api-secret-{env}"
     assert deploy.count("--set-secrets") == 1
     # The secret is never a plain variable, in the script or in the config files.
     assert "API_SECRET=" not in deploy.replace('--set-secrets="API_SECRET=', "")
     for name in ("dev", "prod"):
-        assert "API_SECRET" not in (REPO_ROOT / "config" / f"{name}.env").read_text(encoding="utf-8")
+        # Only the name of the secret (API_SECRET_NAME) is there, never the token.
+        assert not re.search(r"^API_SECRET=", (REPO_ROOT / "config" / f"{name}.env").read_text(encoding="utf-8"), flags=re.MULTILINE)
 
 
 def test_deploy_script_requires_a_positive_daily_limit():
@@ -342,7 +348,7 @@ def test_deploy_script_requires_a_positive_daily_limit():
 
 def test_runbook_grants_the_entry_its_counter_and_checks_the_limit():
     body = RUNBOOK.read_text(encoding="utf-8")
-    grants = [block for block in runbook.bash_blocks(body) if "linkcast-entry-dev@" in block]
+    grants = [block for block in runbook.bash_blocks(body) if "${ENTRY_SA}@" in block]
     assert any('--role="roles/datastore.user"' in block for block in grants)
     assert "429" in body and "daily_limits" in body
 
@@ -351,10 +357,10 @@ def test_runbook_creates_grants_checks_and_revokes_the_api_secret():
     body = RUNBOOK.read_text(encoding="utf-8")
     blocks = "\n".join(runbook.bash_blocks(body))
     order = [
-        "gcloud secrets create linkcast-api-secret-dev",
+        'gcloud secrets create "$API_SECRET_NAME"',
         '--role="roles/secretmanager.secretAccessor"',
         '--member="allUsers" --role="roles/run.invoker"',
-        "gcloud secrets versions access latest --secret=linkcast-api-secret-dev",
+        'gcloud secrets versions access latest --secret="$API_SECRET_NAME"',
         "gcloud secrets versions disable",
         "./pipeline-deploy.sh dev entry",
     ]
@@ -369,7 +375,9 @@ def test_runbook_creates_grants_checks_and_revokes_the_api_secret():
 
 def config_values(env: str) -> dict[str, str]:
     text = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
-    return dict(re.findall(r"^([A-Z_]+)=(.*)$", text, flags=re.MULTILINE))
+    values = dict(re.findall(r"^([A-Z_]+)=(.*)$", text, flags=re.MULTILINE))
+    # One pair of quotes around a value is not part of it.
+    return {name: re.sub(r'^"(.*)"$', r"\1", value) for name, value in values.items()}
 
 
 def test_dev_config_runs_real_steps():
@@ -386,6 +394,7 @@ def test_config_values_fit_the_deploy_regex():
             pattern = {
                 "FEED_TITLE": r"[A-Za-z0-9 ()_-]+",
                 "ABSTRACT_MODEL": r"[a-z0-9][a-z0-9.-]{0,63}",
+                **{key: r"[a-z][a-z0-9-]{4,98}[a-z0-9]" for key in runbook.NAME_VARIABLES},
             }.get(name, r"[A-Za-z0-9,_-]*")
             assert re.fullmatch(pattern, value), (env, name)
 
@@ -431,14 +440,17 @@ def test_step_concurrency_fits_the_threads_of_every_step_image():
 
 def test_deploy_uses_the_accounts_of_the_environment():
     code = script_code()
-    for start, account in (
-        ('gcloud run deploy "linkcast-step-', "linkcast-step"),
-        ('gcloud run deploy "linkcast-entry-', "linkcast-entry"),
-        ('gcloud workflows deploy "linkcast-episode-', "linkcast-workflow"),
-        ('gcloud run deploy "linkcast-digest-reader-', "linkcast-digest"),
+    for start, variable, account in (
+        ('gcloud run deploy "linkcast-step-', "STEP_SA", "linkcast-step"),
+        ('gcloud run deploy "linkcast-entry-', "ENTRY_SA", "linkcast-entry"),
+        ('gcloud workflows deploy "linkcast-episode-', "WORKFLOW_SA", "linkcast-workflow"),
+        ('gcloud run deploy "linkcast-digest-reader-', "DIGEST_SA", "linkcast-digest"),
     ):
-        expected = f'--service-account="{account}-${{ENVIRONMENT}}@${{PROJECT_ID}}.iam.gserviceaccount.com"'
+        expected = f'--service-account="${{{variable}}}@${{PROJECT_ID}}.iam.gserviceaccount.com"'
         assert expected in command(code, start), account
+        # The variable holds the account of the environment, as before.
+        for env in ("dev", "prod"):
+            assert config_values(env)[variable] == f"{account}-{env}", (env, variable)
     assert not re.search(r"linkcast-(step|entry|workflow)@", code)
     assert "FEED_PREFIX" not in code
 
@@ -460,9 +472,10 @@ def test_storage_grants_are_conditioned_on_the_folder_of_the_account():
     grants = storage_grants(RUNBOOK.read_text(encoding="utf-8"))
     assert grants
     for grant in grants:
-        account = re.search(r"serviceAccount:linkcast-(step|workflow|feed)-(dev|prod)@", grant)
-        kind, env = account.groups()
-        if kind == "feed":
+        account = re.search(r"serviceAccount:\$\{(STEP|WORKFLOW|FEED)_SA\}@", grant)
+        kind = account.group(1)
+        env = re.search(r"/objects/(dev|prod)/", grant).group(1)
+        if kind == "FEED":
             continue  # the next test: it also lists
         bucket = re.search(r'"gs://(\$[A-Z_]+)"', grant).group(1)
         # Exactly the folder of the account: no bucket branch, so no listing.
@@ -474,10 +487,10 @@ def test_feed_account_may_list_the_bucket_but_read_only_its_folder():
     for path in (runbook.RUNBOOK, RUNBOOK):
         grants = [
             grant for grant in storage_grants(path.read_text(encoding="utf-8"))
-            if "linkcast-feed-" in grant
+            if "${FEED_SA}" in grant
         ]
         assert len(grants) == 1, path.name
-        assert "serviceAccount:linkcast-feed-dev@" in grants[0]
+        assert "serviceAccount:${FEED_SA}@" in grants[0]
         assert "roles/storage.objectViewer" in grants[0]
         assert (
             "expression=resource.type == 'storage.googleapis.com/Bucket' || "
@@ -494,7 +507,7 @@ def section(body: str, heading: str) -> str:
 MIGRATION = "Migration of the dev names"
 MIGRATION_STEPS = [
     "Extend the logging exclusion",
-    "Create feed-token-dev",
+    "Create the feed token secret of dev",
     "Create the dev accounts and grants",
     "Copy test/ to dev/",
     "Deploy the pipeline and linkcast-feed-dev",
@@ -559,7 +572,7 @@ def test_old_names_stay_only_in_the_migration():
     """The shared names live on only where the maintainer removes them."""
     old = re.compile(r"test/|FEED_PREFIX|linkcast-run|linkcast-(?:entry|workflow|step)(?![-\w])")
     paths = [
-        "infra/setup.md", "infra/env.example.sh", "infra/pipeline.md", "docs/gcp-project.md",
+        "infra/setup.md", "gcp.example.env", "infra/pipeline.md", "docs/gcp-project.md",
         "docs/core-workflow.md", "README.md", "CLAUDE.md", "config/dev.env", "config/prod.env",
         "gcp-deploy.sh", "pipeline-deploy.sh",
     ]
@@ -582,8 +595,8 @@ def test_deploy_script_accepts_the_title_line_of_the_config_files():
     """The pipeline does not use FEED_TITLE, but must not refuse the file that holds it."""
     code = script_code()
     read_config = code[code.index("read_config() {") : code.index("step_account() {")]
-    skip = "[[ $line =~ ^FEED_TITLE=[A-Za-z0-9\\ ()_-]+$ ]] && continue"
-    assert read_config.index(skip) < read_config.index('die "a line of $file')
+    accepted = "FEED_TITLE) [[ $value =~ ^[A-Za-z0-9\\ ()_-]+$ ]] || die"
+    assert read_config.index(accepted) < read_config.index('*) die "line $number of $file sets $name')
     for env in ("dev", "prod"):
         assert re.fullmatch(r"[A-Za-z0-9 ()_-]+", config_values(env)["FEED_TITLE"])
 
@@ -621,9 +634,11 @@ def test_digest_reader_is_private_with_its_account_and_secret():
     assert '--source "$SRC/src/linkcast/pipeline/digest_reader" --function digest_reader' in deploy
     assert "--image" not in deploy
     assert "--no-allow-unauthenticated" in deploy and "--allow-unauthenticated" not in deploy.replace("--no-allow", "")
-    assert '--service-account="linkcast-digest-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com"' in deploy
+    assert '--service-account="${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in deploy
     assert deploy.count("--set-secrets") == 1
-    assert '--set-secrets="NOTION_TOKEN=linkcast-notion-token-${ENVIRONMENT}:latest"' in deploy
+    assert '--set-secrets="NOTION_TOKEN=${NOTION_TOKEN_SECRET}:latest"' in deploy
+    for env in ("dev", "prod"):
+        assert config_values(env)["NOTION_TOKEN_SECRET"] == f"linkcast-notion-token-{env}"
     assert "--max-instances=1 --max=1" in deploy and "--concurrency=1" in deploy
     env_vars = re.search(r'--set-env-vars="\^@\^([^"]*)"', deploy).group(1).split("@")
     assert [v.split("=", 1)[0] for v in env_vars] == [
@@ -645,7 +660,7 @@ def test_scheduler_job_runs_daily_at_0830_rome_with_oidc_and_no_retries():
         '--time-zone="Europe/Rome"',
         '--uri="$url"',
         "--http-method=POST",
-        '--oidc-service-account-email="linkcast-digest-${ENVIRONMENT}@${PROJECT_ID}.iam.gserviceaccount.com"',
+        '--oidc-service-account-email="${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com"',
         '--oidc-token-audience="$url"',
         "--max-retry-attempts=0",
     ):
@@ -659,7 +674,7 @@ def test_scheduler_job_runs_daily_at_0830_rome_with_oidc_and_no_retries():
 def test_digest_values_come_from_setup_only_when_the_part_is_deployed():
     code = script_code()
     read_setup = code[code.index("read_setup() {") : code.index("read_config() {")]
-    assert "DIGEST_PARENT_PAGE_ID|DIGEST_TITLE_PREFIX" in read_setup
+    assert "DIGEST_PARENT_PAGE_ID)" in read_setup and "DIGEST_TITLE_PREFIX)" in read_setup
     assert "^[0-9a-f]{32}$" in read_setup
     assert "*@*" in read_setup
     tail = read_setup[read_setup.index("if (( DEPLOY_DIGEST )); then") :]
@@ -670,7 +685,7 @@ def test_deploy_script_requires_the_digest_settings_of_the_config():
     code = script_code()
     read_config = code[code.index("read_config() {") : code.index("step_account() {")]
     for name in ("DIGEST_MAX_ITEMS", "NOTION_VERSION"):
-        assert name in read_config.split("BASH_REMATCH")[0]
+        assert name in read_config.split("parse_assignment")[1].split("esac")[0]
         assert name in read_config[read_config.index("for required in") :]
     assert '[[ $DIGEST_MAX_ITEMS =~ ^[1-9][0-9]*$ ]]' in read_config
 
@@ -708,7 +723,7 @@ def test_workflow_calls_abstract_only_without_a_brief_and_does_not_pass_its_outp
 
 def test_deploy_script_reads_the_model_with_dots_and_hands_it_to_the_workflow():
     code = script_code()
-    assert "^ABSTRACT_MODEL=([a-z0-9][a-z0-9.-]{0,63})$" in code
+    assert "ABSTRACT_MODEL) [[ $value =~ ^[a-z0-9][a-z0-9.-]{0,63}$ ]]" in code
     assert "STEP_URL_ABSTRACT=${STEP_URL_ABSTRACT}" in code
     assert "abstract) STEP_URL_ABSTRACT=$url ;;" in code
     assert "step:abstract" in code
@@ -733,7 +748,7 @@ def test_runbook_abstract_step_has_invoker_grant():
     text = RUNBOOK.read_text(encoding="utf-8")
     section = text[text.index("## Pipeline 9") : text.index("## Sending links from the digest")]
     grant = command(section, 'gcloud run services add-iam-policy-binding "linkcast-step-abstract-dev"')
-    assert "serviceAccount:linkcast-workflow-dev@" in grant
+    assert "serviceAccount:${WORKFLOW_SA}@" in grant
     assert "--role=\"roles/run.invoker\"" in grant
 
 

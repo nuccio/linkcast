@@ -763,7 +763,7 @@ def test_ctl_group_holds_bigquery_and_firestore_is_a_default_dependency():
 def test_runbook_covers_the_steps_and_has_no_identifiers():
     body = RUNBOOK.read_text(encoding="utf-8")
     for needle in (
-        "source setup.sh",
+        "set -a; source gcp.env; source config/dev.env; set +a",
         "gcloud auth application-default login",
         "--dry-run",
         "./linkcast-ctl.sh reset all --env dev",
@@ -1103,3 +1103,17 @@ def test_config_default_reads_the_line_of_the_environment_file(tmp_path):
     (tmp_path / "dev.env").write_text("ENVIRONMENT=dev\nABSTRACT_MODEL=some-model.1\n", encoding="utf-8")
     assert ctl.config_default("dev", "abstract_model", tmp_path) == "some-model.1"
     assert ctl.config_default("prod", "abstract_model", tmp_path) == ""
+
+
+def test_config_default_accepts_a_value_in_one_pair_of_quotes(tmp_path):
+    (tmp_path / "dev.env").write_text('ENVIRONMENT=dev\nABSTRACT_MODEL="some-model.1"\n', encoding="utf-8")
+    assert ctl.config_default("dev", "abstract_model", tmp_path) == "some-model.1"
+    (tmp_path / "dev.env").write_text("ABSTRACT_MODEL='some-model.1'\n", encoding="utf-8")
+    assert ctl.config_default("dev", "abstract_model", tmp_path) == "some-model.1"
+
+
+def test_config_default_keeps_a_value_with_spaces_and_uses_the_file_of_the_environment(tmp_path):
+    (tmp_path / "dev.env").write_text('ABSTRACT_MODEL="a model name"\n', encoding="utf-8")
+    (tmp_path / "prod.env").write_text("ABSTRACT_MODEL=prod-model\n", encoding="utf-8")
+    assert ctl.config_default("dev", "abstract_model", tmp_path) == "a model name"
+    assert ctl.config_default("prod", "abstract_model", tmp_path) == "prod-model"
