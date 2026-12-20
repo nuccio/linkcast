@@ -64,9 +64,11 @@ For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on on
 
 It never deletes the cover, `test-episode.mp3`, any object outside `<env>/`, or anything of the other environment. Every part is idempotent: after a failure, run the same command again to finish the job. The few `.txt` transcripts published by #182 are not selected: delete them by hand, once.
 
-## Before you start: the entry must be closed
+## Before you start: the entry must be closed (all but `limits` and `digest`)
 
-The tool reads the ingress of the entry function `linkcast-entry-<env>` with `gcloud run services describe`, and refuses to delete anything unless it is `internal`: while the entry accepts external traffic, a new link could be written during the reset. An ingress that cannot be read counts as open. Close the entry first with `linkcast-ctl stop --env <env>` (see above), and open it again with `linkcast-ctl start --env <env>` when the reset is done. The dry run works while the entry is open and says that a real run would be refused.
+`reset work`, `episodes`, `history` and `all` read the ingress of the entry function `linkcast-entry-<env>` with `gcloud run services describe`, and refuse to delete anything unless it is `internal`: while the entry accepts external traffic, a new link could be written during the reset and leave its work files, episode or history rows behind. An ingress that cannot be read counts as open. Close the entry first with `linkcast-ctl stop --env <env>` (see above), and open it again with `linkcast-ctl start --env <env>` when the reset is done. The dry run works while the entry is open and says that a real run would be refused.
+
+`reset limits` and `reset digest` need no `stop` and never call `gcloud` (#211). The rule was introduced by #144 for the parts that delete what a link leaves behind. It does not hold for these two: the daily counters are only a number the entry increments, so a link accepted during the reset is counted in the fresh counter or not at all, and no file or document is left behind; the digest records are written by the digest reader, which `stop` does not pause (it is private and starts executions directly), so the rule never protected them.
 
 ## Reset steps
 
