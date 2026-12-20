@@ -103,9 +103,9 @@ def one(text):
 
 
 def test_the_output_has_the_shape_audio_reads_and_the_title_comes_with_the_first_chunk():
-    gemini = one(answer("Primo paragrafo.\n\nSecondo  paragrafo.", title="Il titolo"))
+    gemini = one(answer("Primo paragrafo.\n\nSecondo  paragrafo.", title="The title"))
     out = run(context(), gemini)
-    assert out == f"{URL} brief\nIl titolo\nPrimo paragrafo.\nSecondo paragrafo."
+    assert out == f"{URL} brief\nThe title\nPrimo paragrafo.\nSecondo paragrafo."
     assert len(gemini.calls) == 1
     call = gemini.calls[0]
     assert call["model"] == "gemini-3.8-flash"
@@ -188,9 +188,9 @@ def test_the_numbers_are_recorded_per_chunk_and_never_any_text():
 )
 def test_an_invalid_list_or_one_over_the_cap_is_recorded_with_no_second_request(omitted, valid, within):
     ctx = context()
-    gemini = one(answer("Il testo resta com'è.", omitted=omitted))
+    gemini = one(answer("The text stays as it is.", omitted=omitted))
     out = run(ctx, gemini)
-    assert len(gemini.calls) == 1 and out.endswith("Il testo resta com'è.")
+    assert len(gemini.calls) == 1 and out.endswith("The text stays as it is.")
     assert ctx.metadata["rewrite_chunk_1_list_valid"] is valid
     assert ctx.metadata["rewrite_chunk_1_within_cap"] is within
 
