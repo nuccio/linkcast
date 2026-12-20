@@ -1,6 +1,6 @@
-# Runbook: the pipeline (walking skeleton of #111)
+# Runbook: the pipeline
 
-This runbook creates what the walking skeleton of the core workflow needs in the GCP project, deploys the `dev` environment and checks it. Run the sections in order: the APIs, the bucket and the dataset, the accounts with every grant they need, the secret, the deploy, the grants that need the deployed services, then the checks. The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from a shell and, for the deploy, from Terminal.app on the Mac. Sessions never run any of it.
+This runbook creates what the core workflow needs in the GCP project, deploys the `dev` environment and checks it. Run the sections in order: the APIs, the bucket and the dataset, the accounts with every grant they need, the secret, the deploy, the grants that need the deployed services, then the checks. The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from a shell and, for the deploy, from Terminal.app on the Mac. Sessions never run any of it.
 
 **Where the commands run.** In a shell logged in with `gcloud` as the owner of the project: Cloud Shell, or the owner's own terminal (one where `AGENT_ROLE` is empty). It needs the Google Cloud SDK with `gcloud` (its `gcloud storage` commands replace `gsutil`) and `bq`, plus `jq`, and the variables of `gcp.env` and `config/dev.env` loaded. Cloud Shell has all of these tools. The deploy scripts need the checkout and run in Terminal.app on the Mac.
 
@@ -214,7 +214,7 @@ Expected: `202` and the execution id. Within a few minutes:
   gcloud storage ls "gs://$BUCKET_NAME/dev/"
   ```
 
-- [ ] In the podcast app the episode plays past the brief clip to the end, and seeking works. If it does not, note it on issue #134: the joined MP3 pieces may carry headers that confuse players. Castamatic shows the transcript of the private feed: it is the same text as the audio, the Italian title, the brief and then the body, in order.
+- [ ] In the podcast app the episode plays past the opening (the spoken title and brief) to the end, and seeking works. If it does not, note it on the issue: the joined MP3 pieces may carry headers that confuse players. Castamatic shows the transcript of the private feed: it is the same text as the audio, the Italian title, the brief and then the body, in order.
 - [ ] The Firestore document of the link has `status` `processed` and `metadata` with the numbers of the rewrite step, listed in "Pipeline 10".
 - [ ] The episode reads like a text written for the ear, in Italian, with the title in Italian (the feed still shows the original title).
 - [ ] Pages the extraction refuses end the run as `failed extraction: <reason>`, a permanent error (`422`) with no retry: `too short: <n> words` under 150 words (a short login page too), `too long: <n> characters` over 60,000, `paywalled` for a paywall page, `robots.txt disallows` when the site's `robots.txt` forbids the fetch (a `robots.txt` that times out or answers `5xx` does not stop the fetch: the step logs a warning with the host and goes on), `no article text` for a page that is not HTML or has no text to extract, `page too large` for a download over the size limit and `download failed: <status>` for a client error. A `5xx` or timeout of the download is transient (`503`) and is retried; after the retries are used up, the run can also end as `failed extraction: download unavailable: <status>`.
@@ -242,7 +242,7 @@ bq query --use_legacy_sql=false "SELECT time, link_id, step, event, attempt, out
 gcloud storage ls "gs://$PIPELINE_BUCKET/prod/**"
 ```
 
-Checks of the skeleton:
+Checks of the mock run:
 
 - [ ] There are seven files with the link id, one in each of `request/`, `extraction/`, `rewrite/`, `audio/`, `mp3/`, `feed/` and `outcome/`. The `feed/` file has six lines, the request line and one per step, in order, and the `outcome/` file says `processed`.
 - [ ] The tracking rows are `register` `done`, then `started` and `done` for each of the steps called (five), then `finish` `processed`.
@@ -300,7 +300,7 @@ Checks of the skeleton:
 
 This section is for a `dev` that still runs the rewrite of #177 and is being moved to the version of #191; a new project skips steps 1 to 3 and starts at the test links.
 
-Issue #191 changes what the episode says. The rewrite step writes the text with a chain of seven requests to Gemini: first the title and the context, then the approach, the implementations, the results, the limits and the open questions, which make the body, and last a brief of four short fields (who made it, what is new, how mature it is, the key result). The brief is spoken first, after the title, then the body. The brief sent with the link is no longer spoken: it goes into the episode notes, and without one the notes show the new brief. The abstract step of #159 is removed, so the workflow calls five steps. The design is in the issue #192. No new API and no new grant: the step uses the roles of "Pipeline 4". The step also saves `rewrite/<link id>.sections.json`, the answer to each request with its tokens, which you read to compare two versions of the prompts.
+The rewrite step writes the spoken text with a chain of requests to Gemini, described in [docs/core-workflow.md](../docs/core-workflow.md); the episode opens with the title and a brief, then the body. The brief sent with the link is no longer spoken: it goes into the episode notes, and without one the notes show the brief of the rewrite. The workflow calls five steps. No new API and no new grant: the step uses the roles of "Pipeline 4". The step also saves `rewrite/<link id>.sections.json`, the answer to each request with its tokens, which you read to compare two versions of the prompts.
 
 Run it in this order. Load the variables first, as in "Loading the variables" of [setup.md](setup.md), with `config/dev.env`.
 
@@ -362,7 +362,7 @@ The daily digest sends its links to the entry with `scripts/send-link.sh`, which
 
 ## Pipeline teardown
 
-Only if you want to remove the skeleton. The lines are for `dev`; if `prod` was set up, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then run again the lines that name `dev`, with `prod` in place of `dev`, and the lines that use the secret and account variables (`$STEP_SA`, `$API_SECRET_NAME` and the other names), which now point to `prod`:
+Only if you want to remove the pipeline. The lines are for `dev`; if `prod` was set up, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then run again the lines that name `dev`, with `prod` in place of `dev`, and the lines that use the secret and account variables (`$STEP_SA`, `$API_SECRET_NAME` and the other names), which now point to `prod`:
 
 ```bash
 for step in extraction rewrite audio mp3 feed; do

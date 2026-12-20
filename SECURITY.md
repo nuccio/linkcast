@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Do not open a public issue. Use **Security → Report a vulnerability** on GitHub, which reaches the maintainer privately. This includes any way to add links without the API secret, to read the feed or the files of the feed (the MP3 files and the cover) without the token, to get past the daily episode limit, or to reach the web UI without IAP.
+Do not open a public issue. Use **Security → Report a vulnerability** on GitHub, which reaches the maintainer privately. This includes any way to add links without the API secret, to read the feed or the files of the feed (the MP3 files and the cover) without the token, to get past the daily episode limit.
 
 ## Supported versions
 
@@ -10,7 +10,7 @@ Fixes go to `main`. Older commits are not patched.
 
 ## What the service holds
 
-LinkCast runs on a personal GCP project. The feed service already serves a private bucket behind the feed token. Once built, it will hold:
+LinkCast runs on a personal GCP project. The feed service already serves a private bucket behind the feed token. It holds:
 
 - the links and briefs sent by the digest, the texts of the articles, extracted and processed, and the MP3 files, in Firestore and Cloud Storage;
 - a dedicated API secret that only allows adding links, and the token in the feed URL that gives access to the feed and the files of the feed.
@@ -27,7 +27,7 @@ Anyone with the API secret can add links, and so spend money up to the daily epi
 ## Logs
 
 - Cloud Run's automatic request log records the full address, so the token. The runbook adds a Logging exclusion for that log of the service **before the first deploy**. If the exclusion was missed, regenerate the token.
-- Accepted risk, Cloud Trace is enabled: Cloud Scheduler (the daily digest reader, #151) depends on it, and the API cannot be disabled while the scheduler is on. Cloud Run trace spans may carry the request URL, and so the feed token. Spans are readable only by principals with access to the project (today only the owner, who can read the secret `feed-token` anyway) and are deleted after 30 days. If a principal is ever added to the project, rotate the feed token. Decided by the maintainer on 2026-12-11 (#169).
+- Accepted risk, Cloud Trace is enabled: Cloud Scheduler (the daily digest reader, #151) depends on it, and the API cannot be disabled while the scheduler is on. Cloud Run trace spans may carry the request URL, and so the feed token. Spans are readable only by principals with access to the project (today only the owner, who can read the feed token secret anyway) and are deleted after 30 days. If a principal is ever added to the project, rotate the feed token. Decided by the maintainer on 2026-12-11 (#169).
 - The service writes its own log: route name, status, size and user agent, never the path or the token. The error logs of the application never contain the path (only the route name and the exception type), the error log of gunicorn has the segment after `/feed/` replaced, and the container runs without an access log.
 - Tests check that the token does not reach the logs.
 

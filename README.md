@@ -2,7 +2,7 @@
 
 Listen to your readings: LinkCast turns links to articles into a private podcast feed. For each link it extracts the main text, has Gemini write it in Italian for listening, as a short brief and a structured body, and reads it with a synthetic voice, so that every article becomes an episode in the podcast app.
 
-The project is at the start: the backlog is in the [issues](https://github.com/nuccio/linkcast/issues), with the milestones `MVP` and `Release 1`.
+The backlog is in the [issues](https://github.com/nuccio/linkcast/issues), with the milestones `MVP` and `Release 1`.
 
 ## What the repository holds
 
@@ -31,7 +31,7 @@ The service reads these environment variables. A template with placeholders is i
 | `COVER_FILE` | Optional. Name of the cover, a file name directly under `AUDIO_PREFIX`, ending in `.png`. Default `linkcast-cover-v1.png`. Checked at start: a name the file route would refuse (anything but a plain name, with letters, digits, `.`, `_` and `-`, starting with a letter or digit, in lowercase `.png`, at most 100 characters, without `..`; an empty value is refused too) stops the service. |
 | `PORT` | Port to listen on. Set by Cloud Run; default 8080. |
 
-The service logs one line per request with the route name (`feed`, `episode` or `file`), the status, the size and the user agent. The route name is the route the address matches, decided before the token and name checks, so any other `/feed/<segment>/<name>` (a name other than `feed.xml`) is logged as `file` and a wrong token on a valid address is logged under that route; an address that matches no route, or a method other than GET or HEAD, is logged as `other`. It never logs the path, the token or the text of an article. The error logs of the application never contain the path (only the route name and the exception type), the error log of gunicorn redacts the segment after `/feed/`, and the container has no access log. The deployment also needs the Logging exclusion for the request log, a step of the runbook. Cloud Trace is enabled because Cloud Scheduler depends on it; see [SECURITY.md](SECURITY.md) for the accepted risk.
+The service logs one line per request with the route name (`feed`, `episode`, `transcript` or `file`), the status, the size and the user agent. The route name is the route the address matches, decided before the token and name checks, so any other `/feed/<segment>/<name>` (a name other than `feed.xml`) is logged as `file` and a wrong token on a valid address is logged under that route; an address that matches no route, or a method other than GET or HEAD, is logged as `other`. It never logs the path, the token or the text of an article. The error logs of the application never contain the path (only the route name and the exception type), the error log of gunicorn redacts the segment after `/feed/`, and the container has no access log. The deployment also needs the Logging exclusion for the request log, a step of the runbook. Cloud Trace is enabled because Cloud Scheduler depends on it; see [SECURITY.md](SECURITY.md) for the accepted risk.
 
 ### Pipeline
 

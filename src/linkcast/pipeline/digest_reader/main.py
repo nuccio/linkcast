@@ -5,7 +5,7 @@ the children of the parent page ``DIGEST_PARENT_PAGE_ID`` and takes the newest
 child page created today in Europe/Rome whose title starts with
 ``DIGEST_TITLE_PREFIX``. For each numbered item of that page (the first link
 and the brief) it starts one execution of the workflow ``WORKFLOW`` with
-``{"url", "brief"}``, as the entry does, but does not call the entry and does
+``{"url", "brief"}``, but does not call the entry and does
 not use its daily counter: the reader is private, and its own cap is
 ``DIGEST_MAX_ITEMS`` executions per environment and day.
 
@@ -153,7 +153,7 @@ def read_items(notion: Notion, page_id: str) -> list[Item]:
 
 
 def valid(item: Item) -> bool:
-    """The rule of the entry: an http or https URL without spaces, and a brief."""
+    """An item is valid with an http or https URL without spaces and a brief that is not empty."""
     return isinstance(item.url, str) and bool(URL.fullmatch(item.url)) and bool(item.brief.strip())
 
 

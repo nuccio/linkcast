@@ -14,7 +14,7 @@ What the function answers, and logs (never the token, a brief, a URL or the text
 ## Reader 1: Preconditions
 
 - [ ] #14 is deployed in `dev` (the entry and the workflow work).
-- [ ] The budget of the project is raised as Decision 2 of #151 says, or `DIGEST_MAX_ITEMS` is lowered: at about 0.45 USD per article, 5 items a day are about 68 USD a month.
+- [ ] The budget of the project is raised as Decision 2 of #151 says, or `DIGEST_MAX_ITEMS` is lowered: the cost per article is in [core-workflow.md](../docs/core-workflow.md#cost).
 - [ ] The variables are loaded: from the repository root, `set -a; source gcp.env; source config/dev.env; set +a`. The two values of the reader, `DIGEST_PARENT_PAGE_ID` and `DIGEST_TITLE_PREFIX`, are written in Reader 2, before the deploy.
 - [ ] `gcloud` is logged in as the owner.
 - [ ] The Cloud Scheduler and Secret Manager APIs are enabled:
