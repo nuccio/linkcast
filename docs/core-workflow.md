@@ -12,7 +12,7 @@ Every responsibility has one owner.
 |---|---|
 | Start: receive a link and start its run | `linkcast-entry-<env>` |
 | Start from the digest: read the digest page of the day, start one run per item | `linkcast-digest-reader-<env>` |
-| Daily limit: count the links of the day, reject those over the limit | `linkcast-entry-<env>` (the digest reader does not use it: it is private, and its own cap is `DIGEST_MAX_ITEMS` runs a day, counted in `digest_imports`) |
+| Daily limit: count the links of the day, reject those over the limit | `linkcast-entry-<env>`, for `POST /links` and for `POST /mcp` (#200: the tool `send_links` of the digest connector counts each item of a call, at most `DIGEST_MAX_ITEMS`, and skips a URL already accepted the same day, recorded in Firestore `digest_links/<environment>-<YYYY-MM-DD>-<hash of the URL>`, never the URL; cleared by `linkcast-ctl reset limits`) (the digest reader does not use it: it is private, and its own cap is `DIGEST_MAX_ITEMS` runs a day, counted in `digest_imports`) |
 | Registration: link id, request file, Firestore document, duplicate check | the workflow |
 | Order of the steps, input and parameters of each | the workflow |
 | Retries, transient and permanent errors | the workflow |
@@ -35,6 +35,7 @@ Every responsibility has one owner.
 | Firestore `settings` | One document per environment, `settings/<environment>`: the run-time settings, for now `rewrite_model` (the Gemini model of the rewrite step) and `updated`. It will collect the other run-time settings, which a future web UI will edit. Written by `linkcast-ctl settings set`, read by the rewrite step; with no document or field the default in `config/<env>.env` applies. `reset all` does not delete it. |
 | Firestore `daily_limits` | One document per environment and calendar day in Europe/Rome, `<environment>-<YYYY-MM-DD>`: `count`, `limit`, `updated`. Incremented in a transaction only while `count` is below `DAILY_EPISODE_LIMIT`; written only by `linkcast-entry-<env>`. It is never reset: a new day is a new document. |
 | Firestore `digest_imports` | One document per environment and day in Europe/Rome, `<environment>-<YYYY-MM-DD>`: `page`, `max_items`, `items` (per item the `url` and the `execution` id or the `error`: `invalid item`, `not sent: digest limit`, `not started: <error>`), `updated`; never a brief. Saved after every start, so a second run starts only the items without an execution id. Written only by `linkcast-digest-reader-<env>`; shown by `linkcast-ctl digest show` and deleted by `linkcast-ctl reset digest`. |
+| Firestore `digest_links` | One document per link accepted by the tool `send_links` of `POST /mcp` (#200): id `<environment>-<YYYY-MM-DD>-<first 32 hex of sha256(url)>` (day in Europe/Rome), one field `created`; never the URL. Written with the counter in one transaction, deleted if the execution cannot start; written only by `linkcast-entry-<env>`; deleted by `linkcast-ctl reset limits`. |
 | BigQuery `linkcast.step_runs` | One row per event of a run (schema in `src/linkcast/pipeline/step_runs.schema.json`), written only by the workflow. |
 
 ## Registration and outcome

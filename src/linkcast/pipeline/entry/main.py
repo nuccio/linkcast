@@ -13,10 +13,17 @@ one per environment and calendar day in Europe/Rome, incremented in a
 transaction only while it is below ``DAILY_EPISODE_LIMIT``. The token is the
 secret named by ``API_SECRET_NAME`` in ``config/<environment>.env``, which Cloud Run gives to the
 function as ``API_SECRET``; it only allows adding links, as the function has no
-other route. The function refuses to start without ``ENVIRONMENT``,
-``DAILY_EPISODE_LIMIT`` and ``API_SECRET``. The token is never logged.
+other route but ``POST /mcp`` (#200): the MCP route of the digest connector, with
+the one tool ``send_links`` (``mcp.py``), behind the same token check. It takes
+a list of links, at most ``DIGEST_MAX_ITEMS``, counts each against the same
+daily limit and skips a URL already accepted the same day, recorded in the
+Firestore document ``digest_links/<environment>-<YYYY-MM-DD>-<hash of the URL>``
+written in the transaction of the counter. The function refuses to start without
+``ENVIRONMENT``, ``DAILY_EPISODE_LIMIT``, ``DIGEST_MAX_ITEMS`` and ``API_SECRET``.
+The token is never logged.
 """
 
+import hashlib
 import hmac
 import json
 import logging
@@ -27,10 +34,17 @@ from zoneinfo import ZoneInfo
 
 import functions_framework
 
+try:  # a package in the tests, a top-level module in the deployed function
+    from . import mcp
+except ImportError:
+    import mcp
+
 URL = re.compile(r"https?://[^\s/]+\S*")
 ROME = ZoneInfo("Europe/Rome")
 ENVIRONMENTS = ("dev", "prod")
 COUNTERS = "daily_limits"
+LINK_RECORDS = "digest_links"
+DUPLICATE = "duplicate"
 
 
 def settings(environ) -> tuple[str, int]:
@@ -44,6 +58,14 @@ def settings(environ) -> tuple[str, int]:
     return environment, int(limit)
 
 
+def digest_max_items(environ) -> int:
+    """The most links one MCP call may hold; raises RuntimeError when it is missing or invalid."""
+    value = environ.get("DIGEST_MAX_ITEMS", "")
+    if not re.fullmatch(r"[1-9][0-9]*", value):
+        raise RuntimeError("DIGEST_MAX_ITEMS must be a positive integer")
+    return int(value)
+
+
 def api_secret(environ) -> str:
     """The API token; raises RuntimeError when it is missing or blank."""
     secret = environ.get("API_SECRET", "")
@@ -53,6 +75,7 @@ def api_secret(environ) -> str:
 
 
 ENVIRONMENT, DAILY_EPISODE_LIMIT = settings(os.environ)
+DIGEST_MAX_ITEMS = digest_max_items(os.environ)
 API_SECRET = api_secret(os.environ)
 
 
@@ -67,26 +90,45 @@ def counter_id(environment: str, now: datetime) -> str:
     return f"{environment}-{now.astimezone(ROME):%Y-%m-%d}"
 
 
-def take_slot(transaction, ref, limit: int) -> bool:
-    """Inside a transaction: add one to the counter only while it is below the limit."""
+def link_record_id(environment: str, now: datetime, url: str) -> str:
+    """The id of the record of a link accepted today: the day and a hash, never the URL."""
+    return f"{counter_id(environment, now)}-{hashlib.sha256(url.encode()).hexdigest()[:32]}"
+
+
+def take_slot(transaction, ref, limit: int, record=None):
+    """Inside a transaction: add one to the counter only while it is below the limit.
+
+    With a ``record`` (the MCP route), a record that exists gives ``DUPLICATE``
+    and nothing is counted; otherwise the record is written with the counter.
+    """
+    if record is not None and record.get(transaction=transaction).exists:
+        return DUPLICATE
     snapshot = ref.get(transaction=transaction)
     count = snapshot.get("count") if snapshot.exists else 0
     if count >= limit:
         return False
-    transaction.set(
-        ref,
-        {"count": count + 1, "limit": limit, "updated": datetime.now(timezone.utc)},
-    )
+    now = datetime.now(timezone.utc)
+    transaction.set(ref, {"count": count + 1, "limit": limit, "updated": now})
+    if record is not None:
+        transaction.set(record, {"created": now})
     return True
 
 
-def count_link(document: str, limit: int) -> bool:
-    """Count one link in the counter ``document``; False when the limit is reached."""
+def count_link(document: str, limit: int, record: str | None = None):
+    """Count one link in the counter ``document``: True, False at the limit, ``DUPLICATE`` for a known record."""
     from google.cloud import firestore
 
     client = firestore.Client()
     ref = client.collection(COUNTERS).document(document)
-    return firestore.transactional(take_slot)(client.transaction(), ref, limit)
+    record_ref = client.collection(LINK_RECORDS).document(record) if record else None
+    return firestore.transactional(take_slot)(client.transaction(), ref, limit, record_ref)
+
+
+def release_link(record: str) -> None:
+    """Delete the record of a link whose execution could not start, so a retry can start it."""
+    from google.cloud import firestore
+
+    firestore.Client().collection(LINK_RECORDS).document(record).delete()
 
 
 def start_execution(workflow: str, argument: dict) -> str:
@@ -99,6 +141,16 @@ def start_execution(workflow: str, argument: dict) -> str:
     return execution.name.rsplit("/", 1)[-1]
 
 
+def check_link(url, brief) -> str | None:
+    """Why a link is refused, or None. The one validation of ``POST /links`` and of the tool."""
+    if not isinstance(url, str) or not URL.fullmatch(url):
+        return "url must be an http or https address without spaces"
+    # The brief is optional: it is not spoken, it goes into the episode notes (#191).
+    if not isinstance(brief, str):
+        return "brief must be a string"
+    return None
+
+
 def handle(
     method: str,
     path: str,
@@ -109,20 +161,23 @@ def handle(
     now: datetime,
     authorization: str | None,
     secret: str,
-) -> tuple[dict, int]:
+    max_items: int = DIGEST_MAX_ITEMS,
+):
     if not authorized(authorization, secret):
         return {"error": "unauthorized"}, 401
+    if path == "/mcp":
+        if method != "POST":
+            return {"error": "POST is the only method of /mcp"}, 405, {"Allow": "POST"}
+        send = lambda url, brief: send_one(url, brief, workflow, environment, limit, now)  # noqa: E731
+        return mcp.handle(body, max_items, check_link, send)
     if method != "POST" or path != "/links":
-        return {"error": "POST /links is the only route"}, 400
+        return {"error": "POST /links and POST /mcp are the only routes"}, 400
     if not isinstance(body, dict):
         return {"error": "the body is not a JSON object"}, 400
-    url = body.get("url")
-    if not isinstance(url, str) or not URL.fullmatch(url):
-        return {"error": "url must be an http or https address without spaces"}, 400
-    # The brief is optional: it is not spoken, it goes into the episode notes (#191).
-    brief = body.get("brief", "")
-    if not isinstance(brief, str):
-        return {"error": "brief must be a string"}, 400
+    url, brief = body.get("url"), body.get("brief", "")
+    reason = check_link(url, brief)
+    if reason:
+        return {"error": reason}, 400
     document = counter_id(environment, now)
     try:
         counted = count_link(document, limit)
@@ -140,6 +195,30 @@ def handle(
     return {"execution": execution}, 202
 
 
+def send_one(url: str, brief: str, workflow: str, environment: str, limit: int, now: datetime):
+    """One link of an MCP call: ``(outcome, execution id)``, the outcomes ``mcp.send_items`` knows."""
+    document, record = counter_id(environment, now), link_record_id(environment, now, url)
+    try:
+        counted = count_link(document, limit, record)
+    except Exception as error:
+        logging.error("could not check the daily limit: %s", type(error).__name__)
+        return "unavailable", ""
+    if counted == DUPLICATE:
+        return "duplicate", ""
+    if not counted:
+        logging.warning("daily limit of %d links reached for %s", limit, document)
+        return "limit_reached", ""
+    try:
+        return "started", start_execution(workflow, {"url": url, "brief": brief})
+    except Exception as error:  # the slot stays counted, the URL can be sent again
+        logging.error("could not start the execution: %s", type(error).__name__)
+        try:
+            release_link(record)
+        except Exception as release_error:
+            logging.error("could not release the link record: %s", type(release_error).__name__)
+        return "error", ""
+
+
 @functions_framework.http
 def entry(request):
     return handle(
@@ -152,4 +231,5 @@ def entry(request):
         datetime.now(timezone.utc),
         request.headers.get("Authorization"),
         API_SECRET,
+        DIGEST_MAX_ITEMS,
     )

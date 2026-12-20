@@ -270,7 +270,7 @@ def assigned_in(body: str) -> set[str]:
     return names
 
 
-@pytest.mark.parametrize("name", ["setup", "pipeline", "digest-reader", "digest-sender", "ctl"])
+@pytest.mark.parametrize("name", ["setup", "pipeline", "digest-reader", "digest-sender", "digest-connector", "ctl"])
 def test_every_variable_a_runbook_uses_is_defined(name):
     body = read(REPO_ROOT / "infra" / f"{name}.md")
     blocks = re.findall(r"```bash\n(.*?)```", body, flags=re.DOTALL)

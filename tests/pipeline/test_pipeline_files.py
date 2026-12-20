@@ -308,6 +308,7 @@ def test_entry_is_deployed_one_request_at_a_time_with_the_daily_limit():
     assert "--concurrency=1" in deploy
     assert "ENVIRONMENT=${ENVIRONMENT}" in deploy
     assert "DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}" in deploy
+    assert "DIGEST_MAX_ITEMS=${DIGEST_MAX_ITEMS}" in deploy  # the most links of one MCP call (#200)
 
 
 def test_entry_is_public_and_reads_only_the_api_secret_of_its_environment():

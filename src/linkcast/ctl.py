@@ -7,7 +7,9 @@
 
 ``reset`` brings one environment back to a clean state, by parts:
 
-- ``limits``: the Firestore documents ``daily_limits/<env>-*``;
+- ``limits``: the Firestore documents ``daily_limits/<env>-*`` and ``digest_links/<env>-*``
+  (the links the MCP tool of the entry accepted, one per link and day, #200: without
+  them a URL could not be sent again after a reset);
 - ``work``: every object under ``gs://$PIPELINE_BUCKET/<env>/``;
 - ``episodes``: every ``.mp3`` under ``gs://$BUCKET_NAME/<env>/`` except
   ``test-episode.mp3``, every ``.vtt`` transcript (#188) directly under it, with
@@ -80,6 +82,7 @@ SERVICE_VARIABLES = ("PROJECT_ID", "REGION")
 SERVICE_COMMANDS = ("start", "stop", "status")
 DIGEST_VARIABLES = ("PROJECT_ID",)
 DIGEST_IMPORTS = "digest_imports"
+DIGEST_LINKS = "digest_links"
 SETTINGS = "settings"
 # The one run-time setting: its name in Firestore, the line of config/<env>.env that
 # holds its default and the form a valid value has.
@@ -94,7 +97,7 @@ SHOWN = 20
 
 # One line per part of reset, shown by ``linkcast-ctl reset --help``.
 PART_HELP = {
-    "limits": "the daily counters: Firestore daily_limits/<env>-*",
+    "limits": "the daily counters and the links the MCP tool accepted today: Firestore daily_limits/<env>-* and digest_links/<env>-*",
     "work": "the step files of the pipeline: every object under gs://$PIPELINE_BUCKET/<env>/",
     "episodes": (
         "the episodes: every .mp3 under gs://$BUCKET_NAME/<env>/ except test-episode.mp3, "
@@ -343,13 +346,16 @@ def delete_all(items) -> Callable[[], None]:
 
 
 def plan_limits(env: str, config: Config, clients: Clients) -> Plan:
-    refs = [
-        ref
-        for ref in clients.firestore.collection("daily_limits").list_documents()
-        if ref.id.startswith(f"{env}-")
-    ]
-    names = [ref.id for ref in refs]
-    return Plan("limits", [("Firestore documents of daily_limits", len(names), names)], delete_all(refs))
+    rows, refs = [], []
+    for collection in ("daily_limits", DIGEST_LINKS):
+        found = [
+            ref
+            for ref in clients.firestore.collection(collection).list_documents()
+            if ref.id.startswith(f"{env}-")
+        ]
+        rows.append((f"Firestore documents of {collection}", len(found), [ref.id for ref in found]))
+        refs += found
+    return Plan("limits", rows, delete_all(refs))
 
 
 def plan_digest(env: str, config: Config, clients: Clients) -> Plan:
