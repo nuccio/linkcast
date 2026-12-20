@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from email.utils import format_datetime
 from xml.etree import ElementTree as ET
 
-from linkcast.storage import DEFAULT_COVER_FILE, TRANSCRIPT_TYPES, Episode
+from linkcast.storage import DEFAULT_COVER_FILE, Episode
 
 ITUNES_NS = "http://www.itunes.com/dtds/podcast-1.0.dtd"
 PODCAST_NS = "https://podcastindex.org/namespace/1.0"
@@ -96,13 +96,13 @@ def build_feed(
         ET.SubElement(
             item, "enclosure", {"url": url, "length": str(episode.size), "type": "audio/mpeg"}
         )
-        for extension in episode.transcripts:
+        if episode.transcript:
             ET.SubElement(
                 item,
                 f"{{{PODCAST_NS}}}transcript",
                 {
-                    "url": f"{base_url}/feed/{token}/episodes/{episode.name}{extension}",
-                    "type": TRANSCRIPT_TYPES[extension],
+                    "url": f"{base_url}/feed/{token}/episodes/{episode.name}.vtt",
+                    "type": "text/vtt",
                     "language": "it",
                 },
             )

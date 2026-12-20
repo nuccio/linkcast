@@ -12,7 +12,6 @@ from flask import Flask, Response, request
 from linkcast.feed import build_feed
 from linkcast.storage import (
     DEFAULT_COVER_FILE,
-    TRANSCRIPT_TYPES,
     AudioStorage,
     file_content_type,
     is_valid_name,
@@ -189,16 +188,16 @@ def create_app(config: Config | None = None, storage: AudioStorage | None = None
         )
 
     @app.get(
-        "/feed/<token>/episodes/<name>.<any(vtt, txt):extension>",
+        "/feed/<token>/episodes/<name>.vtt",
         endpoint="transcript",
         provide_automatic_options=False,
     )
-    def transcript(token: str, name: str, extension: str):
+    def transcript(token: str, name: str):
         # Order: token, then name, then the bucket (existence, size cap). The text
         # is third-party article text: it is served under the token only.
         if not authorized(token) or not is_valid_name(name):
             return _not_found()
-        data = storage.get_transcript(name, f".{extension}")
+        data = storage.get_transcript(name)
         if data is None:
             return _not_found()
         headers = {
@@ -206,7 +205,7 @@ def create_app(config: Config | None = None, storage: AudioStorage | None = None
             "Cache-Control": "private, max-age=31536000, immutable",
             "X-Content-Type-Options": "nosniff",
         }
-        mimetype = TRANSCRIPT_TYPES[f".{extension}"]
+        mimetype = "text/vtt"
         if request.method == "HEAD":
             return Response(status=200, mimetype=mimetype, headers=headers)
         return Response(data, mimetype=mimetype, headers=headers)

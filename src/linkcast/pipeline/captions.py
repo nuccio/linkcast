@@ -70,9 +70,9 @@ def webvtt(parts: list[tuple[str, float]]) -> str | None:
             return None
         total, done = sum(map(len, paragraphs)), 0
         for paragraph in paragraphs:
-            start = int((offset + seconds * done / total) * 1000)
+            start = round((offset + seconds * done / total) * 1000)
             done += len(paragraph)
-            end = int((offset + seconds * done / total) * 1000)
+            end = round((offset + seconds * done / total) * 1000)
             cues.append(f"{_time(start)} --> {_time(end)}\n{_escape(paragraph)}\n")
         offset += seconds
     return "WEBVTT\n\n" + "\n".join(cues) if cues else None

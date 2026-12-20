@@ -32,10 +32,3 @@ def article_speech(rewrite: str) -> str:
     title = lines[1].strip() if len(lines) > 1 else ""
     text = lines[2] if len(lines) > 2 else ""
     return f"{title}.\n{text}" if title else text
-
-
-def transcript(intro: str, rewrite: str) -> str:
-    """The text of the whole episode: the abstract or brief (when not empty), then the article."""
-    intro = intro.strip()
-    article = article_speech(rewrite)
-    return f"{intro}\n\n{article}" if intro else article
