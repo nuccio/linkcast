@@ -60,48 +60,19 @@ done
 [ -n "${PROJECT_ID-}" ] || fail "PROJECT_ID is not set: load gcp.env (Loading the variables in infra/setup.md)"
 [ -n "${REGION-}" ] || fail "REGION is not set: load gcp.env (Loading the variables in infra/setup.md)"
 
-parse_assignment() {
-  # Splits a NAME=value line into P_NAME and P_VALUE. The value is bare (letters,
-  # digits and . _ , / : @ + % = -) or inside one pair of double or single quotes,
-  # with no ", $, backtick or backslash inside (a ' is fine in double quotes); anything else fails (an
-  # export line, a space outside quotes, an unbalanced quote).
-  local line=$1 name raw first last
-  P_NAME=""
-  P_VALUE=""
-  [[ $line =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] || return 1
-  name=${BASH_REMATCH[1]}
-  raw=${BASH_REMATCH[2]}
-  case $raw in
-    \"* | \'*)
-      (( ${#raw} >= 2 )) || return 1
-      first=${raw:0:1}
-      last=${raw: -1}
-      [[ $first == "$last" ]] || return 1
-      raw=${raw:1:${#raw}-2}
-      if [[ $first == '"' ]]; then
-        [[ $raw == *[\"\$\`\\]* ]] && return 1
-      else
-        [[ $raw == *[\"\'\$\`\\]* ]] && return 1
-      fi
-      ;;
-    *)
-      [[ $raw == *[!A-Za-z0-9._,/:@+%=-]* ]] && return 1
-      ;;
-  esac
-  P_NAME=$name
-  P_VALUE=$raw
-  return 0
-}
-
 # The secret name comes from the config file of the environment, as data.
 config_file=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/config/$environment.env
 [ -f "$config_file" ] || fail "config/$environment.env not found"
 feed_token_secret=""
 while IFS= read -r line || [ -n "$line" ]; do
-  if parse_assignment "$line" && [ "$P_NAME" = "FEED_TOKEN_SECRET" ]; then
-    feed_token_secret=$P_VALUE
-  fi
+  case $line in
+    FEED_TOKEN_SECRET=*) feed_token_secret=${line#*=} ;;
+  esac
 done <"$config_file"
+# One pair of quotes around the value is allowed; the check below rejects anything else.
+case $feed_token_secret in
+  \"*\" | \'*\') feed_token_secret=${feed_token_secret:1:${#feed_token_secret}-2} ;;
+esac
 [[ $feed_token_secret =~ ^[a-z][a-z0-9-]{4,98}[a-z0-9]$ ]] ||
   fail "FEED_TOKEN_SECRET is missing or has an invalid form in config/$environment.env"
 

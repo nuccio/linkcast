@@ -362,9 +362,10 @@ def output_values(result: subprocess.CompletedProcess) -> dict[str, str]:
     return dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
 
 
-def test_the_three_copies_of_the_assignment_parser_are_the_same():
-    copies = {function_text(script, "parse_assignment") for script in (GCP_DEPLOY, PIPELINE_DEPLOY, FEED_URL)}
+def test_the_two_copies_of_the_assignment_parser_are_the_same():
+    copies = {function_text(script, "parse_assignment") for script in (GCP_DEPLOY, PIPELINE_DEPLOY)}
     assert len(copies) == 1
+    assert "parse_assignment" not in read(FEED_URL)  # it reads its one name with a short loop
 
 
 PARSE_CASES = [
@@ -395,7 +396,7 @@ PARSE_CASES = [
 ]
 
 
-@pytest.mark.parametrize("script", [GCP_DEPLOY, PIPELINE_DEPLOY, FEED_URL], ids=lambda p: p.name)
+@pytest.mark.parametrize("script", [GCP_DEPLOY, PIPELINE_DEPLOY], ids=lambda p: p.name)
 @pytest.mark.parametrize("line,name,value,ok", PARSE_CASES)
 def test_parse_assignment(script, line, name, value, ok, tmp_path):
     program = (
