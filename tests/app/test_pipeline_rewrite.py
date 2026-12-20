@@ -484,7 +484,7 @@ def test_a_long_body_is_kept_whole_with_seven_requests_and_over_the_ceiling_is_r
         assert ctx.metadata["rewrite_over_ceiling"] is over
 
 
-# ---- sections.json and the resume ----------------------------------------------------------------
+# ---- sections.json and the retry ----------------------------------------------------------------
 
 
 def saved(ctx):
@@ -506,13 +506,13 @@ def test_sections_json_holds_every_answer_with_its_tokens_and_is_saved_after_eve
     assert sizes == [0, 1, 2, 3, 4, 5, 6]
     data = saved(ctx)
     assert data["version"] == 1 and data["prompt_version"] == rewrite.PROMPT_VERSION and data["model"] == "gemini-3.8-flash"
-    assert len(data["fingerprint"]) == 64
+    assert "fingerprint" not in data
     assert [a["step"] for a in data["answers"]] == ["context_goals", *BODY_NAMES[1:], "opening"]
     assert data["answers"][0]["fields"] == [{"name": "title", "text": "Titolo italiano"}, {"name": "context_goals", "text": TEXTS["context_goals"]}]
     assert data["answers"][0]["tokens"] == {"in": 100, "cached": 0, "out": 55}
 
 
-def test_a_retry_resumes_from_the_saved_answers_and_sends_the_same_messages():
+def test_a_retry_runs_the_whole_chain_again_and_rewrites_the_file():
     clean = FakeGemini()
     run(context(), clean)
     ctx = context()
@@ -520,59 +520,20 @@ def test_a_retry_resumes_from_the_saved_answers_and_sends_the_same_messages():
     with pytest.raises(StepError) as error:
         run(ctx, broken)
     assert error.value.status == 503 and len(saved(ctx)["answers"]) == 3
-    resumed = FakeGemini(*chain()[3:])
-    out = run(ctx, resumed)
-    assert len(resumed.calls) == 4
-    assert [c["contents"] for c in resumed.calls] == [c["contents"] for c in clean.calls[3:]]
+    retry = FakeGemini()
+    out = run(ctx, retry)
+    assert len(retry.calls) == 7
+    assert [c["contents"] for c in retry.calls] == [c["contents"] for c in clean.calls]
     assert out == run(context(), FakeGemini())
     assert len(saved(ctx)["answers"]) == 7
 
 
-@pytest.mark.parametrize(
-    "change",
-    ["model", "article", "title", "source", "prompt"],
-)
-def test_saved_answers_are_not_used_with_another_model_prompt_or_article(change, monkeypatch):
+def test_a_stale_or_unreadable_file_is_ignored_and_replaced():
     ctx = context()
-    with pytest.raises(StepError):
-        run(ctx, FakeGemini(*chain()[:3], api_error(503)))
-    db = FakeDb()
-    if change == "model":
-        db = FakeDb("gemini-x.1")
-    elif change == "article":
-        data = json.loads(ctx.bucket.objects[f"dev/extraction/{LINK_ID}.blocks.json"])
-        data["blocks"][0]["text"] = "Another heading"
-        ctx.bucket.objects[f"dev/extraction/{LINK_ID}.blocks.json"] = json.dumps(data)
-    elif change == "title":
-        ctx.bucket.objects[f"dev/extraction/{LINK_ID}.txt"] = f"{URL} brief\nAnother title\nText."
-    elif change == "source":
-        ctx.bucket.objects[f"dev/extraction/{LINK_ID}.site.txt"] = "Another blog"
-    else:
-        monkeypatch.setitem(rewrite.STEP_TEXTS, "limits", rewrite.STEP_TEXTS["limits"] + " Changed.")
-    gemini = FakeGemini()
-    run(ctx, gemini, db)
-    assert len(gemini.calls) == 7
-
-
-@pytest.mark.parametrize("junk", ["not json", "[]", "{}", json.dumps({"version": 2}), '{"version": 1, "answers": 3}'])
-def test_an_unreadable_or_other_version_file_is_ignored_and_the_chain_starts_again(junk):
-    ctx = context()
-    ctx.bucket.objects[SECTIONS] = junk
+    ctx.bucket.objects[SECTIONS] = "not json"
     gemini = FakeGemini()
     run(ctx, gemini)
     assert len(gemini.calls) == 7 and len(saved(ctx)["answers"]) == 7
-
-
-def test_a_file_with_an_answer_of_the_wrong_shape_is_ignored():
-    ctx = context()
-    with pytest.raises(StepError):
-        run(ctx, FakeGemini(*chain()[:2], api_error(503)))
-    data = saved(ctx)
-    data["answers"][1]["fields"] = [{"name": "limits", "text": "x"}]
-    ctx.bucket.objects[SECTIONS] = json.dumps(data)
-    gemini = FakeGemini()
-    run(ctx, gemini)
-    assert len(gemini.calls) == 7
 
 
 def test_a_failed_save_of_the_file_is_a_503():
@@ -597,7 +558,7 @@ def test_a_failed_save_of_the_file_is_a_503():
 # ---- the time guard ---------------------------------------------------------------------------------
 
 
-def test_no_request_starts_after_450_seconds_and_the_retry_resumes():
+def test_no_request_starts_after_450_seconds_and_the_retry_starts_again():
     clock = [0.0]
     ctx = context()
     gemini = FakeGemini(*chain(), clock=clock, step=100)
@@ -605,9 +566,9 @@ def test_no_request_starts_after_450_seconds_and_the_retry_resumes():
         run(ctx, gemini, clock=lambda: clock[0])
     assert (error.value.status, error.value.reason) == (503, "rewrite out of time")
     assert len(gemini.calls) == 5 and len(saved(ctx)["answers"]) == 5
-    resumed = FakeGemini(*chain()[5:])
-    run(ctx, resumed, clock=lambda: 0.0)
-    assert len(resumed.calls) == 2
+    retry = FakeGemini(*chain())
+    run(ctx, retry, clock=lambda: 0.0)
+    assert len(retry.calls) == 7
 
 
 def test_the_guard_does_not_act_in_the_normal_worst_case_of_seven_requests():
@@ -652,14 +613,6 @@ def test_an_absent_field_counts_zero_words():
     ctx = context()
     run(ctx, FakeGemini(*chain(limits="")))
     assert ctx.metadata["rewrite_words_limits"] == 0
-
-
-def test_the_numbers_of_a_resumed_run_count_the_requests_made_before():
-    ctx = context()
-    with pytest.raises(StepError):
-        run(ctx, FakeGemini(*chain()[:3], api_error(503)))
-    run(ctx, FakeGemini(*chain()[3:]))
-    assert ctx.metadata["rewrite_tokens_in"] == 700 and ctx.metadata["rewrite_requests"] == 7
 
 
 def test_nothing_of_the_article_or_the_answers_is_logged(caplog):

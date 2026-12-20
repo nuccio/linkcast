@@ -7,7 +7,7 @@ A doubtful case leaves the text alone.
 
 Two chains of small functions: ``BLOCK_RULES`` look at a whole block (the first
 answer wins, a block no rule knows is kept); ``TEXT_RULES`` run in order on the
-text of a block (never on code), and ``SPOKEN_RULES`` only on the plain text.
+text of a block (never on code).
 The name a rule reports is what the local command shows:
 
     python -m linkcast.pipeline.clean <url>
@@ -241,45 +241,7 @@ def credits(text: str, removed: list) -> str:
     return _cut(CREDIT, "credit", text, removed)
 
 
-_NUM = r"\d+[a-z]?"
-_REF = rf"(?:figures?|figs?\.?|tables?|charts?|graphs?|exhibits?)\s+{_NUM}(?:\s*(?:[-\u2013,&]|and)\s*{_NUM}){{0,6}}"
-_REFS = rf"{_REF}(?:\s*(?:,|and|&)\s*{_REF}){{0,4}}"
-_AS = rf"as\s+(?:shown|seen|illustrated|depicted)\s+in\s+{_REFS}"
-FIGURE_PAREN = re.compile(
-    rf"\(\s*(?:(?:see|cf\.?|compare)\s+)?{_REFS}\s*\)"
-    r"|\(\s*(?:see\s+)?(?:the\s+)?(?:chart|figure|table|graph|diagram)\s+(?:below|above)\s*\)",
-    re.IGNORECASE,
-)
-AS_SHOWN_FIRST = re.compile(rf"(?:^|(?<=[.!?]\s)){_AS},\s*(\S)", re.IGNORECASE)
-AS_SHOWN_END = re.compile(rf",\s*{_AS}(?=[.!?](?:\s|$)|,|$)", re.IGNORECASE)
-FIGURE_SENTENCE = re.compile(
-    r"(?:figures?|figs?\.|tables?|charts?|graphs?)\s+\d+[a-z]?\s+"
-    r"(?:shows?|illustrates?|depicts?|plots?|compares?|lists?|summari[sz]es?|presents?|displays?)\b[^.!?]*[.!?]?",
-    re.IGNORECASE,
-)
-
-
-def figure_parentheses(text: str, removed: list) -> str:
-    return _cut(FIGURE_PAREN, "figure-ref", text, removed)
-
-
-def figure_lead_in(text: str, removed: list) -> str:
-    """"As shown in Figure 3, ..." and ", as shown in Figure 3." go; anything else stays."""
-
-    def first(match):
-        removed.append(("figure-ref", match.group(0)[: -len(match.group(1))]))
-        return GAP + match.group(1).upper()
-
-    return _cut(AS_SHOWN_END, "figure-ref", AS_SHOWN_FIRST.sub(first, text), removed)
-
-
-def figure_sentence(text: str, removed: list) -> str:
-    """A block that only describes a figure ("Figure 2 shows the monthly average.") is dropped."""
-    return _cut(FIGURE_SENTENCE, "figure-sentence", text, removed) if FIGURE_SENTENCE.fullmatch(text) else text
-
-
 TEXT_RULES = (urls, emails, note_markers, credits)
-SPOKEN_RULES = (figure_parentheses, figure_lead_in, figure_sentence)
 
 
 def _close_gaps(text: str) -> str:
@@ -344,8 +306,7 @@ BLOCK_RULES = (keep_code, drop_symbols, drop_leftovers)
 def clean(blocks) -> tuple[list[Block], list[tuple[str, str]]]:
     """Remove the noise that is noise in every case.
 
-    Returns the kept blocks and the removed parts as (rule, text). Figure
-    references stay: only ``plain_text`` removes them.
+    Returns the kept blocks and the removed parts as (rule, text).
     """
     kept: list[Block] = []
     removed: list[tuple[str, str]] = []
@@ -358,16 +319,12 @@ def clean(blocks) -> tuple[list[Block], list[tuple[str, str]]]:
     return kept, removed
 
 
-def plain_text(blocks, removed: list | None = None) -> str:
-    """The text the next steps read: one block per line, without code and captions.
-
-    Figure references are removed here; they are added to ``removed`` when given.
-    """
-    removed = [] if removed is None else removed
+def plain_text(blocks) -> str:
+    """The text the next steps measure: one block per line, without code, captions and tables."""
     lines = []
     for block in blocks:
         if block.kind not in NOT_SPOKEN:
-            text = _squash(_apply(block.text, SPOKEN_RULES, removed)).replace("`", "")
+            text = _squash(block.text).replace("`", "")
             if re.search(r"\w", text):
                 lines.append(text)
     return "\n".join(lines)

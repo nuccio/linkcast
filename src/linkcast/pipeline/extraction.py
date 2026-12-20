@@ -207,7 +207,7 @@ def extract_with_report(http, url: str) -> tuple[str, str, str, list[tuple[str, 
         raise StepError(422, "no article text")
     blocks, removed = clean.clean(clean.blocks_from_tree(document.body, figures))
     title = document.title or ""
-    text = clean.plain_text(blocks, removed)
+    text = clean.plain_text(blocks)
     if not text.strip():
         raise StepError(422, "no article text")
     words = len(text.split())
@@ -216,12 +216,6 @@ def extract_with_report(http, url: str) -> tuple[str, str, str, list[tuple[str, 
     if len(text) > MAX_CHARS:
         raise StepError(422, f"too long: {len(text)} characters")
     return title, site_name(body, url), text, removed, blocks
-
-
-def extract(http, url: str) -> tuple[str, str, str]:
-    """Return the title, the text and the site name of the article at the URL."""
-    title, site, text, _, _ = extract_with_report(http, url)
-    return title, text, site
 
 
 def _put(ctx, name: str, data: str, content_type: str) -> None:

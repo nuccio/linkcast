@@ -18,8 +18,8 @@ the request line, the Italian title, the brief on one line, then the body, one
 paragraph per line. An absent field is an empty string and is left out.
 
 ``<environment>/rewrite/<link id>.sections.json`` is saved after every request.
-A retry resumes from it, only when its fingerprint (model, thinking level,
-prompts and article) is the same. No request starts after ``GUARD_SECONDS``.
+It is there to read a failed run and to compare prompts; a retry never reads it
+and runs the whole chain again. No request starts after ``GUARD_SECONDS``.
 
 The model is the field ``rewrite_model`` of the Firestore document
 ``settings/<environment>``, else ``REWRITE_MODEL``. Errors: ``429``, ``5xx``,
@@ -30,7 +30,6 @@ The step records numbers only (``ctx.metadata``). No article text, prompt or ans
 is ever logged or put in an error.
 """
 
-import hashlib
 import json
 import logging
 import os
@@ -50,7 +49,7 @@ from linkcast.pipeline.step import create_app as _create_app
 STEP = "rewrite"
 SETTING = "rewrite_model"
 LOCATION = "global"
-PROMPT_VERSION = 1  # a label for people; the fingerprint is what a retry compares
+PROMPT_VERSION = 1  # a label for people, to compare two versions of the prompts
 MAX_OUTPUT_TOKENS = 8192  # an answer is a few hundred tokens; the rest is thinking
 # 7 requests of 60 seconds are 420 seconds, inside the 540 of the step. No request starts after the guard:
 # the last one then ends at 510 seconds at the latest.
@@ -348,46 +347,8 @@ def generate(client, model: str, content: str, step: str) -> dict:
     return parse(response, step)
 
 
-def fingerprint(model: str, prefix: str) -> str:
-    """What a saved answer depends on: the model, the thinking level, the prompts and the article."""
-    parts = [model, "LOW", SYSTEM_INSTRUCTION, prefix, STEP_TEXTS]
-    return hashlib.sha256(json.dumps(parts, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
-
-
-def _valid_answer(answer) -> bool:
-    try:
-        fields, tokens = answer["fields"], answer["tokens"]
-        return (
-            answer["step"] in NAMES
-            and [f["name"] for f in fields] == NAMES[answer["step"]]
-            and all(isinstance(f["text"], str) for f in fields)
-            and all(isinstance(tokens[k], int) and not isinstance(tokens[k], bool) for k in ("in", "cached", "out"))
-        )
-    except (KeyError, TypeError):
-        return False
-
-
-def load_sections(ctx, key: str) -> list[dict]:
-    """The answers saved by an earlier attempt, only when they were made with the same fingerprint."""
-    blob = ctx.bucket.blob(f"{ctx.environment}/rewrite/{ctx.link_id}.sections.json")
-    try:
-        if not blob.exists():
-            return []
-        data = json.loads(blob.download_as_bytes().decode("utf-8"))
-    except google_exceptions.GoogleAPICallError as exc:
-        raise api_error(exc, "sections file") from None
-    except ValueError:
-        return []
-    if not isinstance(data, dict) or data.get("version") != 1 or data.get("fingerprint") != key:
-        return []
-    answers = data.get("answers")
-    if not isinstance(answers, list) or not all(_valid_answer(a) for a in answers):
-        return []
-    return answers
-
-
-def save_sections(ctx, model: str, key: str, answers: list[dict]) -> None:
-    data = {"version": 1, "prompt_version": PROMPT_VERSION, "model": model, "fingerprint": key, "answers": answers}
+def save_sections(ctx, model: str, answers: list[dict]) -> None:
+    data = {"version": 1, "prompt_version": PROMPT_VERSION, "model": model, "answers": answers}
     blob = ctx.bucket.blob(f"{ctx.environment}/rewrite/{ctx.link_id}.sections.json")
     try:
         blob.upload_from_string(json.dumps(data, ensure_ascii=False).encode("utf-8"), content_type="application/json")
@@ -396,26 +357,22 @@ def save_sections(ctx, model: str, key: str, answers: list[dict]) -> None:
 
 
 class Chain:
-    """The requests of one article: the message that grows, the saved answers, the time guard."""
+    """The requests of one article: the message that grows, the answers, the time guard."""
 
     def __init__(self, ctx, client, model, prefix, clock, started):
         self.ctx, self.client, self.model, self.clock, self.started = ctx, client, model, clock, started
-        self.key = fingerprint(model, prefix)
-        self.answers = load_sections(ctx, self.key)
+        self.answers: list[dict] = []
         self.message = prefix
         self.sent = prefix
 
     def ask(self, step: str, text: str) -> dict:
-        """The answer of one step: the saved one, or a new request. The step is not added to the message yet."""
+        """The answer of a new request for one step. The step is not added to the message yet."""
         self.sent = f"{self.message}\n\n{text}"
-        saved = next((a for a in self.answers if a["step"] == step), None)
-        if saved is not None:
-            return saved
         if self.clock() - self.started > GUARD_SECONDS:
             raise StepError(503, "rewrite out of time")
         answer = generate(self.client, self.model, self.sent, step)
         self.answers.append(answer)
-        save_sections(self.ctx, self.model, self.key, self.answers)
+        save_sections(self.ctx, self.model, self.answers)
         logger.info("rewrite %s %s done", self.ctx.link_id, step)
         return answer
 
@@ -458,7 +415,7 @@ def run(ctx, client, db, default_model: str, clock=time.monotonic) -> bytes:
 
 
 def record(ctx, article_words: int, requests: int, answers: list[dict], used: dict[str, str], spoken: str) -> None:
-    """The numbers of the episode, from the answers saved (so a retry counts the requests made before)."""
+    """The numbers of the episode, from the answers of this run."""
     total = sum(words(text) for text in used.values())
     metadata = ctx.metadata
     metadata["rewrite_prompt_version"] = PROMPT_VERSION
