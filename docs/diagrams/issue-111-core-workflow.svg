@@ -12,7 +12,7 @@
 <text x="120.0" y="159" font-size="10" fill="#5f6368" text-anchor="middle">reads the Notion digest page</text>
 <rect x="20" y="200" width="200" height="40" rx="6" fill="#fef7e0" stroke="#f9ab00"/>
 <text x="120.0" y="220" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Workflow linkcast-episode-&lt;env&gt;</text>
-<polyline points="220,58 236,58 236,222 250,226" fill="none" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
+<polyline points="220,58 236,58 236,212 222,212" fill="none" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
 <line x1="60" y1="166" x2="60" y2="200" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
 <rect x="250" y="200" width="150" height="56" rx="6" fill="#e6f4ea" stroke="#188038"/>
 <text x="325.0" y="220" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">extraction</text>
@@ -83,14 +83,15 @@
 <text x="120" y="488" font-size="10" fill="#5f6368" text-anchor="middle">digest_imports: the digest reader</text>
 <text x="120" y="502" font-size="10" fill="#5f6368" text-anchor="middle">settings: read by rewrite (rewrite_model)</text>
 <line x1="120" y1="240" x2="120" y2="300" stroke="#d93025" stroke-width="1.5" marker-end="url(#a)"/>
-<line x1="60" y1="240" x2="60" y2="380" stroke="#d93025" stroke-width="1.5" marker-end="url(#a)"/>
-<rect x="250" y="520" width="220" height="56" rx="6" fill="#fff" stroke="#80868b"/>
-<text x="360.0" y="540" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Gemini on Vertex AI</text>
-<text x="360.0" y="556" font-size="10" fill="#5f6368" text-anchor="middle">rewrite step</text>
-<rect x="250" y="590" width="220" height="56" rx="6" fill="#fff" stroke="#80868b"/>
-<text x="360.0" y="610" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Cloud Text-to-Speech</text>
-<text x="360.0" y="626" font-size="10" fill="#5f6368" text-anchor="middle">audio and mp3 steps</text>
-<line x1="480" y1="256" x2="400" y2="520" stroke="#80868b" stroke-width="1.5" marker-end="url(#a)"/>
-<line x1="555" y1="256" x2="420" y2="590" stroke="#80868b" stroke-width="1.5" marker-end="url(#a)"/>
+<polyline points="220,236 232,236 232,408 222,408" fill="none" stroke="#d93025" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="400" y="110" width="180" height="56" rx="6" fill="#fff" stroke="#80868b"/>
+<text x="490" y="130" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Gemini on Vertex AI</text>
+<text x="490" y="146" font-size="10" fill="#5f6368" text-anchor="middle">rewrite step</text>
+<rect x="600" y="110" width="280" height="56" rx="6" fill="#fff" stroke="#80868b"/>
+<text x="740" y="130" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Cloud Text-to-Speech</text>
+<text x="740" y="146" font-size="10" fill="#5f6368" text-anchor="middle">audio and mp3 steps</text>
+<line x1="490" y1="200" x2="490" y2="168" stroke="#80868b" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="655" y1="200" x2="655" y2="168" stroke="#80868b" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="820" y1="200" x2="820" y2="168" stroke="#80868b" stroke-width="1.5" marker-end="url(#a)"/>
 <text x="20" y="720" font-size="10" fill="#5f6368" text-anchor="start">Current code. The step services are private Cloud Run services, one image for all; prod runs the steps as mocks until its values are agreed.</text>
 </svg>

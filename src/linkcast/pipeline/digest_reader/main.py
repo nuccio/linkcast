@@ -153,7 +153,7 @@ def read_items(notion: Notion, page_id: str) -> list[Item]:
 
 
 def valid(item: Item) -> bool:
-    """An item is valid with an http or https URL without spaces and a brief that is not empty."""
+    """An http or https URL without spaces, and a non-empty brief."""
     return isinstance(item.url, str) and bool(URL.fullmatch(item.url)) and bool(item.brief.strip())
 
 

@@ -15,7 +15,7 @@ Storage permissions are limited to the folder of the environment by IAM conditio
 
 ## The feed service
 
-The maintainer creates these resources by hand, following [`infra/setup.md`](../infra/setup.md); the first setup is drawn in [`issue-1-architecture.svg`](diagrams/issue-1-architecture.svg), kept as the design of #1, not updated. No session creates or changes anything in the project. The region is `europe-west1`.
+The maintainer creates these resources by hand, following [`infra/setup.md`](../infra/setup.md); the first setup is drawn in [`issue-1-architecture.svg`](diagrams/issue-1-architecture.svg) (the design of #1, not updated). No session creates or changes anything in the project. The region is `europe-west1`.
 
 | Resource | Purpose |
 |---|---|

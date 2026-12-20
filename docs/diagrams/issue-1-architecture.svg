@@ -81,5 +81,5 @@
 <line x1="220" y1="682" x2="250" y2="682" stroke="#80868b" stroke-width="1.6" marker-end="url(#ag)"/>
 <text x="258" y="686" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">IAM role of the service account</text>
 <text x="20" y="708" font-size="11" font-weight="normal" fill="#5f6368" text-anchor="start">The token is checked only in Cloud Run; the bucket is never reachable from the internet.</text>
-<text x="20" y="726" font-size="12" font-weight="bold" fill="#d93025" text-anchor="start">Design of #1, kept as history: not updated. The current design is core-workflow, see issue-111-core-workflow.svg.</text>
+<text x="20" y="726" font-size="12" font-weight="bold" fill="#d93025" text-anchor="start">Design of #1, kept as history and not updated; the current design is issue-111-core-workflow.svg.</text>
 </svg>

@@ -300,7 +300,7 @@ Checks of the mock run:
 
 This section is for a `dev` that still runs the rewrite of #177 and is being moved to the version of #191; a new project skips steps 1 to 3 and starts at the test links.
 
-The rewrite step writes the spoken text with a chain of requests to Gemini, described in [docs/core-workflow.md](../docs/core-workflow.md); the episode opens with the title and a brief, then the body. The brief sent with the link is no longer spoken: it goes into the episode notes, and without one the notes show the brief of the rewrite. The workflow calls five steps. No new API and no new grant: the step uses the roles of "Pipeline 4". The step also saves `rewrite/<link id>.sections.json`, the answer to each request with its tokens, which you read to compare two versions of the prompts.
+The rewrite step writes the spoken text with a chain of requests to Gemini, described in [docs/core-workflow.md](../docs/core-workflow.md). It needs no new API and no new grant: it uses the roles of "Pipeline 4".
 
 Run it in this order. Load the variables first, as in "Loading the variables" of [setup.md](setup.md), with `config/dev.env`.
 
