@@ -79,16 +79,19 @@ def test_entry_is_deployed_from_source_as_a_function_with_no_image():
     assert (PIPELINE / "entry" / "requirements.txt").exists()
 
 
-def test_each_step_has_its_own_dockerfile_and_is_deployed_with_the_limits():
-    folder = PIPELINE / "dockerfiles"
-    assert sorted(p.name for p in folder.iterdir()) == sorted(f"{s}.Dockerfile" for s in STEPS)
-    for step in STEPS:
-        text = (folder / f"{step}.Dockerfile").read_text(encoding="utf-8")
-        assert f"linkcast.pipeline.{step}:create_app()" in text
+def test_one_image_serves_every_step_and_is_deployed_with_the_limits():
+    assert not (PIPELINE / "dockerfiles").exists()
+    text = (PIPELINE / "Dockerfile").read_text(encoding="utf-8")
+    assert 'linkcast.pipeline.${STEP:?STEP is not set}:create_app()' in text
+    build = command(script_code(), "if gcloud builds submit")
+    assert "linkcast-pipeline:${COMMIT}" in build and "_DOCKERFILE" not in build
+    assert script_code().count("gcloud builds submit") == 1
+    assert "src/linkcast/pipeline/Dockerfile" in (PIPELINE / "cloudbuild.yaml").read_text(encoding="utf-8")
     deploy = command(script_code(), 'gcloud run deploy "linkcast-step-')
     assert '--max-instances="$STEP_MAX_INSTANCES" --max="$STEP_MAX_INSTANCES"' in deploy
     assert '--concurrency="$STEP_CONCURRENCY"' in deploy
-    assert "--image=" in deploy and "--no-allow-unauthenticated" in deploy
+    assert '--image="${IMAGE_REPO}/linkcast-pipeline:${COMMIT}"' in deploy and "STEP=${step}@" in deploy
+    assert "--no-allow-unauthenticated" in deploy
     assert "--allow-unauthenticated" not in deploy.replace("--no-allow-unauthenticated", "")
     # The entry is the only public service of the pipeline (#3).
     entry = command(script_code(), 'gcloud run deploy "linkcast-entry-')
@@ -409,10 +412,7 @@ def test_deploy_passes_the_real_step_variables():
 
 
 def test_step_images_allow_long_requests():
-    files = sorted((PIPELINE / "dockerfiles").glob("*.Dockerfile"))
-    assert len(files) == len(STEPS)
-    for path in files:
-        assert "--timeout 600" in path.read_text(encoding="utf-8"), path.name
+    assert "--timeout 600" in (PIPELINE / "Dockerfile").read_text(encoding="utf-8")
 
 
 def test_config_is_read_before_the_confirmation():
@@ -433,9 +433,9 @@ def test_step_concurrency_fits_the_threads_of_every_step_image():
     for env in ("dev", "prod"):
         text = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
         concurrency = int(re.search(r"^STEP_CONCURRENCY=(\d+)$", text, flags=re.MULTILINE).group(1))
-        for dockerfile in (REPO_ROOT / "src" / "linkcast" / "pipeline" / "dockerfiles").glob("*.Dockerfile"):
-            threads = int(re.search(r"--threads (\d+)", dockerfile.read_text(encoding="utf-8")).group(1))
-            assert concurrency <= threads, (env, dockerfile.name)
+        dockerfile = REPO_ROOT / "src" / "linkcast" / "pipeline" / "Dockerfile"
+        threads = int(re.search(r"--threads (\d+)", dockerfile.read_text(encoding="utf-8")).group(1))
+        assert concurrency <= threads, env
 
 
 def test_deploy_uses_the_accounts_of_the_environment():
