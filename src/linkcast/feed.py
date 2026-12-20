@@ -9,7 +9,9 @@ from xml.etree import ElementTree as ET
 from linkcast.storage import DEFAULT_COVER_FILE, Episode
 
 ITUNES_NS = "http://www.itunes.com/dtds/podcast-1.0.dtd"
+PODCAST_NS = "https://podcastindex.org/namespace/1.0"
 ET.register_namespace("itunes", ITUNES_NS)
+ET.register_namespace("podcast", PODCAST_NS)
 
 FEED_DESCRIPTION = "Private test feed of LinkCast."
 # Characters XML 1.0 does not allow, which ElementTree would write as they are.
@@ -94,4 +96,14 @@ def build_feed(
         ET.SubElement(
             item, "enclosure", {"url": url, "length": str(episode.size), "type": "audio/mpeg"}
         )
+        if episode.transcript:
+            ET.SubElement(
+                item,
+                f"{{{PODCAST_NS}}}transcript",
+                {
+                    "url": f"{base_url}/feed/{token}/episodes/{episode.name}.txt",
+                    "type": "text/plain",
+                    "language": "it",
+                },
+            )
     return ET.tostring(rss, encoding="utf-8", xml_declaration=True)

@@ -9,6 +9,7 @@ import os
 from google.api_core import exceptions as google_exceptions
 from google.cloud import texttospeech
 
+from linkcast.pipeline.spoken import article_speech
 from linkcast.pipeline.step import StepError, api_error
 from linkcast.pipeline.step import create_app as _create_app
 from linkcast.pipeline.text import TTS_CHUNK_BYTES, chunk_text
@@ -35,10 +36,7 @@ def synthesize(client, voice: str, text: str) -> bytes:
 
 
 def run(ctx, client, voice: str) -> bytes:
-    lines = ctx.read_input().decode("utf-8").split("\n", 2)
-    title = lines[1].strip() if len(lines) > 1 else ""
-    text = lines[2] if len(lines) > 2 else ""
-    return synthesize(client, voice, f"{title}.\n{text}" if title else text)
+    return synthesize(client, voice, article_speech(ctx.read_input().decode("utf-8")))
 
 
 def build_app(step: str, step_run, bucket=None, client=None):

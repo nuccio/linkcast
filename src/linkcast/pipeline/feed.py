@@ -9,7 +9,8 @@ extraction, else the host of the URL without ``www.``), ``abstract`` (the file
 of the abstract step, else the brief) and ``url``. The feed service builds the
 title and the notes from them. Each value is cut by bytes so that the metadata
 stays well below the 8 KiB limit of Cloud Storage; a URL that is too long is
-left out, never cut.
+left out, never cut. Since #182 the step also publishes the transcript of the
+episode, ``<environment>/<link id>.txt``: the text the MP3 was made from.
 """
 
 import os
@@ -17,6 +18,7 @@ from urllib.parse import urlsplit
 
 from google.api_core import exceptions as google_exceptions
 
+from linkcast.pipeline.spoken import spoken_abstract, transcript
 from linkcast.pipeline.step import StepError, api_error
 from linkcast.pipeline.step import create_app as _create_app
 
@@ -86,12 +88,33 @@ def episode_metadata(ctx) -> dict[str, str]:
     return {key: value for key, value in metadata.items() if value or key == "title"}
 
 
+def episode_transcript(ctx) -> str | None:
+    """The text the MP3 was made from, or None when the rewrite output is missing.
+
+    It is the abstract or the brief, then the article, as the speech steps speak
+    them (``spoken.py``, #182).
+    """
+    article = read_text(ctx, f"{ctx.environment}/rewrite/{ctx.link_id}.txt")
+    if article is None:
+        return None
+    return transcript(spoken_abstract(ctx), article)
+
+
 def run(ctx, feed_bucket) -> bytes:
-    """Copy the episode to ``<environment>/<link id>.mp3`` and return that name."""
+    """Copy the episode to ``<environment>/<link id>.mp3`` and return that name.
+
+    The transcript goes first to ``<environment>/<link id>.txt``, so that an
+    episode is never listed without it; both writes replace what is there.
+    """
     data = ctx.read_input()
     metadata = episode_metadata(ctx)
+    text = episode_transcript(ctx)
     name = f"{ctx.environment}/{ctx.link_id}.mp3"
     try:
+        if text is not None:
+            feed_bucket.blob(f"{ctx.environment}/{ctx.link_id}.txt").upload_from_string(
+                text.encode("utf-8"), content_type="text/plain; charset=utf-8"
+            )
         blob = feed_bucket.blob(name)
         blob.metadata = metadata
         blob.upload_from_string(data, content_type="audio/mpeg")

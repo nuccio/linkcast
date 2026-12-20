@@ -141,3 +141,16 @@ def test_service_writes_the_mp3_file(monkeypatch):
     )
     assert reply.status_code == 200
     assert bucket.objects[f"dev/audio/{LINK_ID}.mp3"] == b"MP3[Title.\nText.]"
+
+
+def test_the_transcript_is_exactly_what_the_speech_steps_speak():
+    """The feed step and the speech steps share one definition of the spoken text (#182)."""
+    from linkcast.pipeline.spoken import transcript
+
+    rewrite = f"{URL} my brief\nTitle text\nPrimo.\nSecondo."
+    objects = {"dev/rewrite/x.txt": rewrite, "dev/audio/x.mp3": b"AUDIO"}
+    client = FakeTTS()
+    audio.run(context(objects, "dev/rewrite/x.txt"), client, VOICE)
+    mp3.run(context(objects, "dev/audio/x.mp3"), client, VOICE)
+    intro, article = (c["input"].text for c in sorted(client.calls, key=lambda c: c["input"].text != "my brief"))
+    assert transcript("my brief", rewrite) == f"{intro}\n\n{article}"
