@@ -332,3 +332,55 @@ def test_a_failed_transcript_write_is_a_503_and_publishes_no_episode():
 def test_the_transcript_is_never_logged(caplog):
     feed.run(with_rewrite(), FeedBucket())
     assert "Primo paragrafo" not in caplog.text
+
+
+# The WebVTT transcript (#188).
+
+FRAME = bytes([0xFF, 0xF3, 0x84, 0xC4]) + b"\0" * 188  # 24 ms
+
+
+def with_audio(intro_frames, article_frames, audio=True, brief="a brief"):
+    files = {f"dev/rewrite/{LINK_ID}.txt": REWRITE}
+    if audio:
+        files[f"dev/audio/{LINK_ID}.mp3"] = FRAME * article_frames
+    ctx = context(files=files)
+    ctx.bucket.objects[f"dev/mp3/{LINK_ID}.mp3"] = FRAME * (intro_frames + article_frames)
+    ctx.brief = brief
+    return ctx
+
+
+def published_vtt(ctx):
+    feed_bucket = FeedBucket()
+    feed.run(ctx, feed_bucket)
+    assert feed_bucket.content_types[f"dev/{LINK_ID}.vtt"] == "text/vtt; charset=utf-8"
+    return feed_bucket.objects[f"dev/{LINK_ID}.vtt"].decode("utf-8")
+
+
+def test_vtt_puts_the_article_where_its_audio_starts():
+    vtt = published_vtt(with_audio(100, 1000))
+    assert vtt.startswith("WEBVTT\n\n00:00:00.000 --> 00:00:02.400\na brief\n\n00:00:02.400 --> ")
+    assert vtt.rstrip().split("\n")[-2].endswith("--> 00:00:26.400")
+
+
+def test_vtt_has_the_same_words_as_the_plain_text():
+    feed_bucket = FeedBucket()
+    feed.run(with_audio(100, 1000), feed_bucket)
+    vtt = feed_bucket.objects[f"dev/{LINK_ID}.vtt"].decode("utf-8")
+    spoken = [l for l in vtt.split("\n")[1:] if l and "-->" not in l]
+    assert " ".join(spoken).split() == feed_bucket.objects[f"dev/{LINK_ID}.txt"].decode("utf-8").split()
+
+
+def test_vtt_without_an_intro_starts_with_the_article():
+    assert published_vtt(with_audio(0, 100, brief="")).split("\n")[2].startswith("00:00:00.000")
+
+
+def test_vtt_without_the_audio_output_is_spread_over_the_episode():
+    vtt = published_vtt(with_audio(100, 1000, audio=False))
+    assert "00:00:00.000 --> " in vtt
+    assert vtt.rstrip().split("\n")[-2].endswith("--> 00:00:26.400")
+
+
+def test_an_unreadable_duration_means_no_vtt_but_text_and_episode_are_published():
+    feed_bucket = FeedBucket()
+    feed.run(with_rewrite(), feed_bucket)
+    assert sorted(feed_bucket.objects) == [f"dev/{LINK_ID}.mp3", f"dev/{LINK_ID}.txt"]

@@ -499,3 +499,26 @@ def test_the_transcript_is_never_logged(client, with_transcript, caplog):
     assert "Primo paragrafo" not in caplog.text
     assert TOKEN not in caplog.text
     assert "route=transcript status=200" in caplog.text
+
+
+# The WebVTT transcript on the same route (#188).
+
+
+def test_vtt_transcript_with_the_right_token_only(client, with_transcript):
+    from datetime import datetime, timezone
+
+    from conftest import FakeBlob
+
+    path = f"/feed/{TOKEN}/episodes/test-episode.vtt"
+    assert client.get(path).status_code == 404
+    with_transcript.blobs["dev/test-episode.vtt"] = FakeBlob(
+        "dev/test-episode.vtt", b"WEBVTT\n", datetime(2026, 11, 1, tzinfo=timezone.utc)
+    )
+    response = client.get(path)
+    assert (response.status_code, response.mimetype, response.data) == (200, "text/vtt", b"WEBVTT\n")
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert client.head(path).data == b""
+    with_transcript.reads.clear()
+    assert client.get("/feed/wrong-token/episodes/test-episode.vtt").status_code == 404
+    assert client.get(f"/feed/{TOKEN}/episodes/test-episode.srt").status_code == 404
+    assert with_transcript.reads == []

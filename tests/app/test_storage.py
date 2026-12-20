@@ -127,8 +127,8 @@ def test_a_text_file_next_to_an_mp3_marks_the_episode_and_is_not_an_episode(buck
     _put(bucket, "test-episode.txt", TEXT)
     episodes = {e.name: e for e in AudioStorage(bucket, "dev/").list_episodes()}
     assert sorted(episodes) == ["second", "test-episode"]
-    assert episodes["test-episode"].transcript is True
-    assert episodes["second"].transcript is False
+    assert episodes["test-episode"].transcripts == (".txt",)
+    assert episodes["second"].transcripts == ()
 
 
 def test_a_text_file_with_no_mp3_and_one_in_another_folder_mark_nothing(bucket):
@@ -138,27 +138,48 @@ def test_a_text_file_with_no_mp3_and_one_in_another_folder_mark_nothing(bucket):
     )
     episodes = AudioStorage(bucket, "dev/").list_episodes()
     assert [e.name for e in episodes] == ["test-episode", "second"]
-    assert not any(e.transcript for e in episodes)
+    assert not any(e.transcripts for e in episodes)
 
 
 def test_get_transcript_returns_the_bytes(bucket):
     _put(bucket, "test-episode.txt", TEXT)
-    assert AudioStorage(bucket, "dev/").get_transcript("test-episode") == TEXT
+    assert AudioStorage(bucket, "dev/").get_transcript("test-episode", ".txt") == TEXT
     assert bucket.reads == [("get", "dev/test-episode.txt")]
 
 
 def test_get_transcript_gives_nothing_for_missing_invalid_unknown_size_or_big(bucket):
     storage = AudioStorage(bucket, "dev/")
-    assert storage.get_transcript("nope") is None
+    assert storage.get_transcript("nope", ".txt") is None
     for bad in ["../other/second", "a/b", "..", ".hidden", "a b"]:
-        assert storage.get_transcript(bad) is None
+        assert storage.get_transcript(bad, ".txt") is None
     _put(bucket, "unknown.txt", TEXT, size=None)
     _put(bucket, "over.txt", b"x" * (MAX_FILE_BYTES + 1))
-    assert storage.get_transcript("unknown") is None
-    assert storage.get_transcript("over") is None
+    assert storage.get_transcript("unknown", ".txt") is None
+    assert storage.get_transcript("over", ".txt") is None
     assert ("get", "dev/..txt") not in bucket.reads
 
 
 def test_get_transcript_serves_exactly_the_cap(bucket):
     _put(bucket, "exact.txt", b"x" * MAX_FILE_BYTES)
-    assert len(AudioStorage(bucket, "dev/").get_transcript("exact")) == MAX_FILE_BYTES
+    assert len(AudioStorage(bucket, "dev/").get_transcript("exact", ".txt")) == MAX_FILE_BYTES
+
+
+def test_vtt_files_are_listed_before_text_and_are_not_episodes(bucket):
+    """WebVTT transcripts (#188)."""
+    _put(bucket, "test-episode.txt", TEXT)
+    _put(bucket, "test-episode.vtt", b"WEBVTT\n")
+    _put(bucket, "second.vtt", b"WEBVTT\n")
+    _put(bucket, "lonely.vtt", b"WEBVTT\n")
+    storage = AudioStorage(bucket, "dev/")
+    assert {e.name: e.transcripts for e in storage.list_episodes()} == {
+        "test-episode": (".vtt", ".txt"),
+        "second": (".vtt",),
+    }
+    assert storage.get_transcript("second", ".vtt") == b"WEBVTT\n"
+    assert storage.get_transcript("second", ".txt") is None
+
+
+def test_get_transcript_refuses_any_other_extension(bucket):
+    for bad in ["", ".mp3", ".png", "txt"]:
+        assert AudioStorage(bucket, "dev/").get_transcript("test-episode", bad) is None
+    assert bucket.reads == []

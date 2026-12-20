@@ -8,7 +8,9 @@ from datetime import datetime
 # Object names served to the podcast app: a plain file name, no slashes.
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _EXTENSION = ".mp3"
-_TRANSCRIPT_EXTENSION = ".txt"
+# The transcript files of an episode, in the order the feed offers them: the
+# extension and the content type (never taken from the bucket).
+TRANSCRIPT_TYPES = {".vtt": "text/vtt", ".txt": "text/plain"}
 CHUNK_SIZE = 1024 * 1024
 
 # Files other than episodes served by the file route: the allow-list maps an
@@ -26,8 +28,9 @@ class Episode:
     ``title`` is the custom metadata ``title`` the feed step writes (#156), None
     for an episode published before it. ``source``, ``url`` and ``abstract`` are
     the metadata of the same names (#159): the site, the address of the article
-    and the abstract; None for an episode published before it. ``transcript`` is
-    True when a text file of the same name sits next to the MP3 (#182).
+    and the abstract; None for an episode published before it. ``transcripts``
+    holds the extensions of ``TRANSCRIPT_TYPES``, in that order, for which a file
+    of the same name sits next to the MP3 (#182, #188).
     """
 
     name: str
@@ -37,7 +40,7 @@ class Episode:
     source: str | None = None
     url: str | None = None
     abstract: str | None = None
-    transcript: bool = False
+    transcripts: tuple[str, ...] = ()
 
 
 def is_valid_name(name: str) -> bool:
@@ -77,11 +80,7 @@ class AudioStorage:
         """Return the MP3 objects directly under the prefix, oldest first."""
         episodes = []
         blobs = list(self._bucket.list_blobs(prefix=self._prefix))
-        transcripts = {
-            b.name[len(self._prefix) : -len(_TRANSCRIPT_EXTENSION)]
-            for b in blobs
-            if b.name.endswith(_TRANSCRIPT_EXTENSION)
-        }
+        names = {blob.name for blob in blobs}
         for blob in blobs:
             file_name = blob.name[len(self._prefix):]
             if not file_name.endswith(_EXTENSION):
@@ -99,7 +98,9 @@ class AudioStorage:
                     source=metadata.get("source"),
                     url=metadata.get("url"),
                     abstract=metadata.get("abstract"),
-                    transcript=name in transcripts,
+                    transcripts=tuple(
+                        e for e in TRANSCRIPT_TYPES if self._prefix + name + e in names
+                    ),
                 )
             )
         episodes.sort(key=lambda e: (e.created, e.name))
@@ -149,15 +150,15 @@ class AudioStorage:
             return None
         return data
 
-    def get_transcript(self, name: str) -> bytes | None:
+    def get_transcript(self, name: str, extension: str) -> bytes | None:
         """Return the bytes of the transcript of an episode, or None.
 
-        None when the name is not valid, the object is missing, its size is
+        None when the name or the extension is not valid, the object is missing, its size is
         unknown or bigger than ``MAX_FILE_BYTES``, or the bytes read do not match.
         """
-        if not is_valid_name(name):
+        if not is_valid_name(name) or extension not in TRANSCRIPT_TYPES:
             return None
-        blob = self._bucket.get_blob(self._prefix + name + _TRANSCRIPT_EXTENSION)
+        blob = self._bucket.get_blob(self._prefix + name + extension)
         if blob is None or blob.size is None or blob.size > MAX_FILE_BYTES:
             return None
         options = {"start": 0, "end": MAX_FILE_BYTES - 1, "raw_download": True}
