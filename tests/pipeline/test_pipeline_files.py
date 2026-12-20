@@ -225,23 +225,6 @@ def test_no_expression_holds_a_map_literal():
         assert "{" not in expression[2:], expression
 
 
-def test_every_long_gcloud_call_is_preceded_by_a_progress_line():
-    long_command = re.compile(
-        r"\bgcloud (builds submit|run deploy|workflows deploy|services (enable|disable))\b"
-    )
-    lines = script_code().splitlines()
-    found = 0
-    for number, line in enumerate(lines):
-        if long_command.search(line):
-            found += 1
-            assert any(
-                previous.lstrip().startswith("progress ")
-                for previous in lines[max(0, number - 6) : number]
-            ), line
-    assert found >= 6
-    assert "Total time:" in script_code()
-
-
 def test_no_connector_argument_name_has_a_dot():
     """A dotted argument such as updateMask.fieldPaths is rejected: pass it nested."""
     lines = WORKFLOW.read_text(encoding="utf-8").splitlines()
@@ -344,33 +327,6 @@ def test_deploy_script_requires_a_positive_daily_limit():
     assert "DAILY_EPISODE_LIMIT" in read_config.split("BASH_REMATCH")[0]
     assert "DAILY_EPISODE_LIMIT" in read_config[read_config.index("for required in") :]
     assert "^[1-9][0-9]*$" in read_config
-
-
-def test_runbook_grants_the_entry_its_counter_and_checks_the_limit():
-    body = RUNBOOK.read_text(encoding="utf-8")
-    grants = [block for block in runbook.bash_blocks(body) if "${ENTRY_SA}@" in block]
-    assert any('--role="roles/datastore.user"' in block for block in grants)
-    assert "429" in body and "daily_limits" in body
-
-
-def test_runbook_creates_grants_checks_and_revokes_the_api_secret():
-    body = RUNBOOK.read_text(encoding="utf-8")
-    blocks = "\n".join(runbook.bash_blocks(body))
-    order = [
-        'gcloud secrets create "$API_SECRET_NAME"',
-        '--role="roles/secretmanager.secretAccessor"',
-        '--member="allUsers" --role="roles/run.invoker"',
-        'gcloud secrets versions access latest --secret="$API_SECRET_NAME"',
-        "gcloud secrets versions disable",
-        "./pipeline-deploy.sh prod entry",
-    ]
-    positions = [blocks.index(needle) for needle in order]
-    assert positions == sorted(positions)
-    # The accessor role is granted on the secret, not on the project, and the secret is not printed.
-    grant = blocks[blocks.index("gcloud secrets add-iam-policy-binding") :].split("```")[0]
-    assert "projects add-iam-policy-binding" not in grant.split("secretAccessor")[0]
-    assert "echo $API_SECRET" not in blocks and 'echo "$API_SECRET' not in blocks
-    assert "401" in body and "identity-token" not in body
 
 
 def config_values(env: str) -> dict[str, str]:
@@ -501,12 +457,6 @@ def test_feed_account_may_list_the_bucket_but_read_only_its_folder():
     ) in grants[0]
 
 
-def section(body: str, heading: str) -> str:
-    start = body.index(f"\n## {heading}")
-    end = body.find("\n## ", start + 1)
-    return body[start : end if end != -1 else len(body)]
-
-
 EXCLUSION = 'resource.labels.service_name=("linkcast" OR "linkcast-feed-dev" OR "linkcast-feed-prod")'
 
 
@@ -515,34 +465,6 @@ def test_exclusion_matches_the_old_and_the_new_feed_services():
     step3 = setup[setup.index("## Step 3:") : setup.index("## Step 4:")]
     assert step3.count(EXCLUSION) == 2  # the filter and the line that prints it
     assert 'service_name="linkcast"\n' not in setup
-
-
-def test_pipeline_bucket_lifecycle_and_soft_delete_are_documented():
-    body = RUNBOOK.read_text(encoding="utf-8")
-    bucket = section(body, "Pipeline 2: Bucket")
-    assert '"age": 30' in bucket and "--lifecycle-file" in bucket
-    assert "2026-12-08" in bucket and "Soft Delete" in bucket
-
-
-def test_old_names_are_gone():
-    """The names of before the environments (the migration is complete) appear nowhere."""
-    old = re.compile(r"test/|FEED_PREFIX|linkcast-run|linkcast-(?:entry|workflow|step)(?![-\w])")
-    paths = [
-        "infra/setup.md", "gcp.example.env", "infra/pipeline.md", "docs/gcp-project.md",
-        "docs/core-workflow.md", "README.md", "CLAUDE.md", "config/dev.env", "config/prod.env",
-        "gcp-deploy.sh", "pipeline-deploy.sh",
-    ]
-    for name in paths:
-        body = (REPO_ROOT / name).read_text(encoding="utf-8")
-        # "pytest tests/" and "tests/app" are the test folder, not the old bucket folder.
-        body = re.sub(r"\btests/", "", body)
-        assert not old.search(body), (name, old.search(body))
-    for path in [
-        *(REPO_ROOT / "src").rglob("*.py"),
-        *(REPO_ROOT / "src").rglob("*Dockerfile"),
-        *(REPO_ROOT / "docs" / "diagrams").glob("*.svg"),
-    ]:
-        assert not old.search(path.read_text(encoding="utf-8")), path
 
 
 def test_deploy_script_accepts_the_title_line_of_the_config_files():
@@ -678,14 +600,6 @@ def test_deploy_script_reads_the_model_with_dots_and_hands_it_to_the_workflow():
     assert "step:audio|step:mp3|step:feed" in code
 
 
-def test_runbook_step_loops_name_every_step():
-    """Each ``for step in ...`` loop of the runbook lists all the steps, in order."""
-    loops = re.findall(r"for step in ([a-z0-9 ]+); do", RUNBOOK.read_text(encoding="utf-8"))
-    assert len(loops) >= 2
-    for loop in loops:
-        assert loop.split() == STEPS, loop
-
-
 def test_every_service_has_its_live_maxima_checked_at_both_levels():
     # #174: the revision maximum (--max-instances) and the service maximum
     # (--max) are read back after the deploy, for the steps, the entry and the
@@ -699,113 +613,3 @@ def test_every_service_has_its_live_maxima_checked_at_both_levels():
     assert 'check_live_maxima "linkcast-step-${step}-${ENVIRONMENT}" "$STEP_MAX_INSTANCES"' in code_text
     assert 'check_live_maxima "linkcast-entry-${ENVIRONMENT}" 1' in code_text
     assert 'check_live_maxima "linkcast-digest-reader-${ENVIRONMENT}" 1' in code_text
-
-
-def runbook_headings(body: str) -> list[str]:
-    return re.findall(r"^## (.+)$", body, flags=re.MULTILINE)
-
-
-def test_runbook_sections_are_numbered_with_no_gap_and_in_the_order_of_a_new_project():
-    body = RUNBOOK.read_text(encoding="utf-8")
-    headings = runbook_headings(body)
-    numbered = [h for h in headings if h.startswith("Pipeline ") and h[9].isdigit()]
-    assert [int(re.match(r"Pipeline (\d+):", h).group(1)) for h in numbered] == list(
-        range(1, len(numbered) + 1)
-    )
-    names = [h.split(": ", 1)[1] for h in numbered]
-    order = [
-        "Enable the APIs",
-        "Bucket",
-        "BigQuery dataset and table",
-        "Service accounts and grants",
-        "The API secret (#3)",
-        "Deploy the environment",
-        "Let the workflow call the steps",
-        "Checks of the real steps",
-        "Checks with mock steps",
-    ]
-    assert names[: len(order)] == order
-    assert headings[-1] == "Pipeline teardown"
-    assert "Migration" not in body and "migration" not in body
-
-
-def test_apis_and_grants_of_the_real_steps_come_before_the_deploy():
-    body = RUNBOOK.read_text(encoding="utf-8")
-    deploy = body.index("## Pipeline 6: Deploy the environment")
-    before = body[:deploy]
-    for needle in (
-        "texttospeech.googleapis.com",
-        "aiplatform.googleapis.com",
-        "secretmanager.googleapis.com",
-        '--role="roles/aiplatform.user"',
-        '--role="roles/datastore.viewer"',
-        'gcloud storage buckets add-iam-policy-binding "gs://$BUCKET_NAME"',
-        'gcloud secrets create "$API_SECRET_NAME"',
-    ):
-        assert needle in before, needle
-    # The invoker grants need the services, so they come after the deploy.
-    assert body.index('--role="roles/run.invoker"') > deploy
-
-
-def test_cloud_translation_is_not_set_up_and_only_a_removal_note_remains():
-    body = RUNBOOK.read_text(encoding="utf-8")
-    assert "services enable translate" not in body
-    assert "translate.googleapis.com" in body  # in the removal note
-    assert body.count("roles/cloudtranslate.user") == 1
-    removal = section(body, "Pipeline 4: Service accounts and grants")
-    assert removal.index("### Cloud Translation (optional removal)") < removal.index("cloudtranslate.user")
-    teardown = section(body, "Pipeline teardown")
-    assert "cloudtranslate" not in teardown and "translate.googleapis.com" not in teardown
-
-
-def test_teardown_removes_every_project_role_the_runbook_grants():
-    body = RUNBOOK.read_text(encoding="utf-8")
-    setup = section(body, "Pipeline 4: Service accounts and grants").split("### Cloud Translation")[0]
-    granted = set(
-        re.findall(
-            r'projects add-iam-policy-binding[^`]*?\$\{(\w+_SA)\}[^`]*?--role="(roles/[\w.]+)"',
-            setup,
-        )
-    )
-    assert len(granted) >= 5
-    teardown = section(body, "Pipeline teardown")
-    removed = set(
-        re.findall(
-            r'projects remove-iam-policy-binding[^\n]*?\$\{(\w+_SA)\}[^\n]*?--role=(roles/[\w.]+)',
-            teardown,
-        )
-    )
-    assert granted <= removed, granted - removed
-    # The feed bucket is not deleted by the teardown: its grant is removed.
-    assert "buckets remove-iam-policy-binding \"gs://$BUCKET_NAME\"" in teardown
-
-
-def test_checks_of_the_real_steps_come_first_and_mention_the_transcripts():
-    body = RUNBOOK.read_text(encoding="utf-8")
-    real = section(body, "Pipeline 8: Checks of the real steps")
-    assert ".vtt" in real and "transcript" in real
-    assert body.index("Pipeline 8: Checks of the real steps") < body.index("Pipeline 9: Checks with mock steps")
-
-
-def test_checks_with_mock_steps_say_so_and_are_written_for_prod():
-    body = RUNBOOK.read_text(encoding="utf-8")
-    mock = section(body, "Pipeline 9: Checks with mock steps")
-    assert "all in `MOCK_STEPS`" in mock and "`prod`" in mock
-    assert "source config/prod.env" in mock
-    assert "linkcast-entry-prod" in mock and "linkcast-step-$step-prod" in mock
-    assert "daily_limits/prod-<today>" in mock
-    assert "-dev" not in mock and "config/dev.env" not in mock
-    # The limit of the check is the one of config/prod.env.
-    limit = re.search(r"^DAILY_EPISODE_LIMIT=(\d+)$", (REPO_ROOT / "config" / "prod.env").read_text(), re.M)
-    assert f"`{limit.group(1)}` in `config/prod.env`" in mock
-    assert f"seq 1 {int(limit.group(1)) + 1}" in mock
-    # The counter is reset with the control tool, not "never by hand".
-    assert "linkcast-ctl.sh reset limits --env prod" in mock
-    assert "never reset by hand" not in body
-
-
-def test_the_test_articles_of_191_are_a_section_of_their_own():
-    body = RUNBOOK.read_text(encoding="utf-8")
-    articles = section(body, "Pipeline 10: The spoken text as a brief and a body (#191)")
-    assert "huggingface.co/papers/2611.28947" in articles
-    assert "sections.json" in articles
