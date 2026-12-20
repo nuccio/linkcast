@@ -19,8 +19,11 @@
 - ``all``: ``episodes``, ``work``, ``history``, ``digest``, ``limits``, in this order.
 
 It prints what it will delete, then asks the maintainer to type the environment
-name; ``--dry-run`` prints and stops. It refuses to delete while the entry
-function ``linkcast-entry-<env>`` accepts external traffic. It reads
+name; ``--dry-run`` prints and stops. ``work``, ``episodes``, ``history`` and
+``all`` refuse to delete while the entry function ``linkcast-entry-<env>``
+accepts external traffic (a link accepted during the reset would leave its work
+files, episode or history rows behind); ``limits`` and ``digest`` do not need it
+closed (#211). It reads
 ``PROJECT_ID``, ``REGION``, ``PIPELINE_BUCKET`` and ``BUCKET_NAME`` from the
 environment and uses Application Default Credentials. Runbook: ``infra/ctl.md``.
 
@@ -69,18 +72,20 @@ from typing import Any, Callable
 ENVIRONMENTS = ("dev", "prod")
 PARTS = ("limits", "work", "episodes", "history", "digest")
 ALL_ORDER = ("episodes", "work", "history", "digest", "limits")
+# The parts that need the entry closed: a link accepted during the reset would leave its
+# files, episode or history rows behind. The counters and the digest records do not.
+NEEDS_CLOSED_ENTRY = ("work", "episodes", "history")
 VARIABLES = ("PROJECT_ID", "REGION", "PIPELINE_BUCKET", "BUCKET_NAME")
 SERVICE_VARIABLES = ("PROJECT_ID", "REGION")
 SERVICE_COMMANDS = ("start", "stop", "status")
 DIGEST_VARIABLES = ("PROJECT_ID",)
 DIGEST_IMPORTS = "digest_imports"
 SETTINGS = "settings"
-# The known run-time settings: the name in Firestore, the line of config/<env>.env
-# that holds its default and the form a valid value has.
+# The one run-time setting: its name in Firestore, the line of config/<env>.env that
+# holds its default and the form a valid value has.
+SETTING_KEY = "rewrite_model"
+SETTING_DEFAULT_NAME = "REWRITE_MODEL"
 MODEL_ID = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
-SETTING_KEYS = {
-    "rewrite_model": ("REWRITE_MODEL", MODEL_ID),
-}
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 ROME = ZoneInfo("Europe/Rome")
 INGRESS_ANNOTATION = "run.googleapis.com/ingress"
@@ -106,8 +111,10 @@ PART_HELP = {
 
 RESET_EPILOG = """\
 Safeguards:
-  - Refused while linkcast-entry-<env> accepts external traffic: run
+  - `work`, `episodes`, `history` and `all` are refused while
+    linkcast-entry-<env> accepts external traffic: run
     `linkcast-ctl stop --env <env>` first, and `start` when the reset is done.
+    `limits` and `digest` need no stop.
   - It prints what it would delete, then asks you to type the environment name.
   - --dry-run prints the list and stops; it works while the entry is open.
   - Every part is idempotent: after a failure, run the same command again.
@@ -526,14 +533,13 @@ def digest_show(args, config: Config, build_clients, today) -> int:
     return 0
 
 
-def config_default(env: str, key: str, config_dir: Path = CONFIG_DIR) -> str:
-    """The default of a setting: its line in ``config/<env>.env``, or an empty string."""
-    name = SETTING_KEYS[key][0]
+def config_default(env: str, config_dir: Path = CONFIG_DIR) -> str:
+    """The default of the setting: its line in ``config/<env>.env``, or an empty string."""
     try:
         text = (config_dir / f"{env}.env").read_text(encoding="utf-8")
     except OSError:
         return ""
-    match = re.search(rf"^{name}=(.*)$", text, flags=re.MULTILINE)
+    match = re.search(rf"^{SETTING_DEFAULT_NAME}=(.*)$", text, flags=re.MULTILINE)
     if not match:
         return ""
     value = match.group(1).strip()
@@ -547,20 +553,19 @@ def settings_show(args, config: Config, build_clients) -> int:
     snapshot = build_clients(config).firestore.collection(SETTINGS).document(args.env).get()
     stored = (snapshot.to_dict() or {}) if snapshot.exists else {}
     print(f"{SETTINGS}/{args.env} in project {config.project}:")
-    for key in SETTING_KEYS:
-        value = stored.get(key)
-        if isinstance(value, str) and value:
-            print(f"  {key}: {value} (set)")
-        else:
-            print(f"  {key}: {config_default(args.env, key) or 'none'} (default)")
+    value = stored.get(SETTING_KEY)
+    if isinstance(value, str) and value:
+        print(f"  {SETTING_KEY}: {value} (set)")
+    else:
+        print(f"  {SETTING_KEY}: {config_default(args.env) or 'none'} (default)")
     return 0
 
 
 def settings_set(args, config: Config, build_clients) -> int:
-    if args.key not in SETTING_KEYS:
-        print(f"linkcast-ctl: unknown setting {args.key!r} (known: {', '.join(SETTING_KEYS)})", file=sys.stderr)
+    if args.key != SETTING_KEY:
+        print(f"linkcast-ctl: unknown setting {args.key!r} (known: {SETTING_KEY})", file=sys.stderr)
         return 2
-    if not SETTING_KEYS[args.key][1].fullmatch(args.value):
+    if not MODEL_ID.fullmatch(args.value):
         print(f"linkcast-ctl: {args.value!r} is not a valid value of {args.key}", file=sys.stderr)
         return 2
     target = f"{SETTINGS}/{args.env}"
@@ -575,7 +580,9 @@ def settings_set(args, config: Config, build_clients) -> int:
 
 def reset(args, config: Config, build_clients, run, ask) -> int:
     env = args.env
-    open_entry = entry_is_open(env, config, run)
+    parts = ALL_ORDER if args.part == "all" else (args.part,)
+    # Only the parts that need the entry closed read its ingress.
+    open_entry = any(part in NEEDS_CLOSED_ENTRY for part in parts) and entry_is_open(env, config, run)
     stop_hint = (
         f"linkcast-entry-{env} accepts external traffic (or its ingress could not be read). "
         f"Run `linkcast-ctl stop --env {env}` first."
@@ -584,7 +591,6 @@ def reset(args, config: Config, build_clients, run, ask) -> int:
         print(f"Refused: {stop_hint}", file=sys.stderr)
         return 1
 
-    parts = ALL_ORDER if args.part == "all" else (args.part,)
     clients = build_clients(config)
     plans = [PLANNERS[part](env, config, clients) for part in parts]
     print(f"Reset of {env} in project {config.project} would delete:")

@@ -528,7 +528,7 @@ def test_refuses_when_gcloud_fails(world, capsys):
     world.gcloud_fails = True
     world.answers = ["dev"]
     before = world.snapshot()
-    assert world.main("reset", "limits", "--env", "dev") != 0
+    assert world.main("reset", "work", "--env", "dev") != 0
     assert world.snapshot() == before
     assert "linkcast-ctl stop --env dev" in capsys.readouterr().err
 
@@ -540,14 +540,40 @@ def test_refuses_when_gcloud_is_missing(world, capsys):
     world.run = missing
     world.answers = ["dev"]
     before = world.snapshot()
-    assert world.main("reset", "limits", "--env", "dev") != 0
+    assert world.main("reset", "work", "--env", "dev") != 0
     assert world.snapshot() == before
+
+
+@pytest.mark.parametrize("part", ["work", "episodes", "history", "all"])
+def test_every_part_that_needs_it_refuses_while_the_entry_is_open(world, part, capsys):
+    world.ingress = "all"
+    world.answers = ["dev"]
+    before = world.snapshot()
+    assert world.main("reset", part, "--env", "dev") != 0
+    assert world.snapshot() == before
+    assert "linkcast-ctl stop --env dev" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("part", ["limits", "digest"])
+@pytest.mark.parametrize("ingress", ["all", ""])
+def test_limits_and_digest_run_while_the_entry_is_open_without_reading_it(world, part, ingress):
+    world.ingress = ingress
+    world.answers = ["dev"]
+    assert world.main("reset", part, "--env", "dev") == 0
+    assert world.gcloud_calls == []
+    assert world.prompts != []
+
+
+def test_limits_runs_when_gcloud_fails(world):
+    world.gcloud_fails = True
+    world.answers = ["dev"]
+    assert world.main("reset", "limits", "--env", "dev") == 0
 
 
 def test_proceeds_when_ingress_is_internal(world):
     world.ingress = "internal"
     world.answers = ["dev"]
-    assert world.main("reset", "limits", "--env", "dev") == 0
+    assert world.main("reset", "work", "--env", "dev") == 0
     argv = world.gcloud_calls[0]
     assert argv[:5] == ["gcloud", "run", "services", "describe", "linkcast-entry-dev"]
     assert "--region" in argv and argv[argv.index("--region") + 1] == "europe-west1"
@@ -558,7 +584,7 @@ def test_proceeds_when_ingress_is_internal(world):
 
 def test_prod_checks_the_prod_entry(world):
     world.answers = ["prod"]
-    world.main("reset", "limits", "--env", "prod")
+    world.main("reset", "work", "--env", "prod")
     assert world.gcloud_calls[0][4] == "linkcast-entry-prod"
 
 
@@ -894,7 +920,7 @@ def test_reset_and_status_share_the_open_rule(world, monkeypatch, capsys):
 
     monkeypatch.setattr(ctl, "is_open", spy)
     world.answers = ["dev"]
-    world.main("reset", "limits", "--env", "dev", "--dry-run")
+    world.main("reset", "work", "--env", "dev", "--dry-run")
     assert len(seen) == 1
     world.main("status", "--env", "dev")
     assert len(seen) == 3
@@ -1049,19 +1075,19 @@ def test_reset_all_does_not_touch_the_settings(world):
 
 def test_config_default_reads_the_line_of_the_environment_file(tmp_path):
     (tmp_path / "dev.env").write_text("ENVIRONMENT=dev\nREWRITE_MODEL=some-model.1\n", encoding="utf-8")
-    assert ctl.config_default("dev", "rewrite_model", tmp_path) == "some-model.1"
-    assert ctl.config_default("prod", "rewrite_model", tmp_path) == ""
+    assert ctl.config_default("dev", tmp_path) == "some-model.1"
+    assert ctl.config_default("prod", tmp_path) == ""
 
 
 def test_config_default_accepts_a_value_in_one_pair_of_quotes(tmp_path):
     (tmp_path / "dev.env").write_text('ENVIRONMENT=dev\nREWRITE_MODEL="some-model.1"\n', encoding="utf-8")
-    assert ctl.config_default("dev", "rewrite_model", tmp_path) == "some-model.1"
+    assert ctl.config_default("dev", tmp_path) == "some-model.1"
     (tmp_path / "dev.env").write_text("REWRITE_MODEL='some-model.1'\n", encoding="utf-8")
-    assert ctl.config_default("dev", "rewrite_model", tmp_path) == "some-model.1"
+    assert ctl.config_default("dev", tmp_path) == "some-model.1"
 
 
 def test_config_default_keeps_a_value_with_spaces_and_uses_the_file_of_the_environment(tmp_path):
     (tmp_path / "dev.env").write_text('REWRITE_MODEL="a model name"\n', encoding="utf-8")
     (tmp_path / "prod.env").write_text("REWRITE_MODEL=prod-model\n", encoding="utf-8")
-    assert ctl.config_default("dev", "rewrite_model", tmp_path) == "a model name"
-    assert ctl.config_default("prod", "rewrite_model", tmp_path) == "prod-model"
+    assert ctl.config_default("dev", tmp_path) == "a model name"
+    assert ctl.config_default("prod", tmp_path) == "prod-model"
