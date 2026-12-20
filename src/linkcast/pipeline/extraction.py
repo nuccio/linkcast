@@ -2,6 +2,9 @@
 
 Run with gunicorn `linkcast.pipeline.extraction:create_app()`. The output is
 the request line, the title and the text. Static HTML only: no browser.
+Since #176 the step ends with a cleanup (``clean.py``): the structure of the
+page (Trafilatura's tree, plus the figure captions and image texts of the HTML) is reduced to
+labelled blocks without the noise, and the text written is derived from them.
 The site name Trafilatura finds (``og:site_name``, else the host) goes into a
 second file, ``<environment>/extraction/<link id>.site.txt``, one line, written
 before the output so that a retry never leaves an output without it (#159).
@@ -16,8 +19,10 @@ from urllib.parse import urlsplit
 
 import httpx
 import trafilatura
+import trafilatura.utils
 from google.api_core import exceptions as google_exceptions
 
+from linkcast.pipeline import clean
 from linkcast.pipeline.step import StepError, api_error
 from linkcast.pipeline.step import create_app as _create_app
 
@@ -120,8 +125,23 @@ def site_name(body: bytes, url: str) -> str:
     return name[:MAX_SITE_CHARS]
 
 
-def extract(http, url: str) -> tuple[str, str, str]:
-    """Return the title, the text and the site name of the article at the URL."""
+def _captions(tree) -> list[str]:
+    """The figure captions and image alt texts of the page.
+
+    Trafilatura drops the captions, and with its image option on it adds
+    caption-like paragraphs to the text, so both come from the HTML instead.
+    """
+    try:
+        scope = tree.xpath("//article|//main") or [tree]
+        texts = [n.text_content() for node in scope for n in node.xpath(".//figcaption")]
+        texts += [alt for node in scope for alt in node.xpath(".//img/@alt")]
+        return [" ".join(t.split()) for t in texts if t.strip()]
+    except Exception:  # noqa: BLE001 - captions are optional, the article is not
+        return []
+
+
+def extract_with_report(http, url: str) -> tuple[str, str, str, list[tuple[str, str]]]:
+    """Return the title, the site name, the plain text and the removed parts (rule, text)."""
     if not robots_allows(http, url):
         raise StepError(422, "robots.txt disallows")
     status, body, content_type = fetch(http, url)
@@ -133,20 +153,30 @@ def extract(http, url: str) -> tuple[str, str, str]:
         raise StepError(422, "no article text")
     if is_paywalled(_decode(body, content_type)):
         raise StepError(422, "paywalled")
-    # Trafilatura gets the raw bytes and detects the encoding itself.
-    result = trafilatura.extract(
-        body,
+    # Trafilatura detects the encoding itself; the tree is read with its own helper.
+    tree = trafilatura.utils.load_html(body)
+    if tree is None:
+        raise StepError(422, "no article text")
+    captions = _captions(tree)
+    clean.prepare(tree)
+    # Tables are off as before: with them on Trafilatura loses the text of pages laid out in tables.
+    # Links and formatting are off: a heading that is a link keeps its words, and the space
+    # after an inline element stays. Superscripts are marked in the tree before.
+    document = trafilatura.bare_extraction(
+        tree,
         url=url,
-        output_format="json",
         with_metadata=True,
         include_comments=False,
         include_tables=False,
+        include_formatting=False,
+        include_links=False,
         favor_precision=True,
     )
-    if result is None:
+    if document is None or document.body is None:
         raise StepError(422, "no article text")
-    data = json.loads(result)
-    title, text = data.get("title") or "", data.get("text") or ""
+    blocks, removed = clean.clean(clean.blocks_from_tree(document.body, captions))
+    title = document.title or ""
+    text = clean.plain_text(blocks, removed)
     if not text.strip():
         raise StepError(422, "no article text")
     words = len(text.split())
@@ -154,7 +184,13 @@ def extract(http, url: str) -> tuple[str, str, str]:
         raise StepError(422, f"too short: {words} words")
     if len(text) > MAX_CHARS:
         raise StepError(422, f"too long: {len(text)} characters")
-    return title, text, site_name(body, url)
+    return title, site_name(body, url), text, removed
+
+
+def extract(http, url: str) -> tuple[str, str, str]:
+    """Return the title, the text and the site name of the article at the URL."""
+    title, site, text, _ = extract_with_report(http, url)
+    return title, text, site
 
 
 def run(ctx, http) -> bytes:

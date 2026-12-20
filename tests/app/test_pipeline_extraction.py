@@ -3,6 +3,7 @@
 from pathlib import Path
 
 import pytest
+import trafilatura.utils
 
 from linkcast.pipeline import extraction
 from linkcast.pipeline.step import StepError
@@ -25,6 +26,141 @@ def test_static_article_gives_title_and_text():
     assert "Harrowgate" in text
     assert len(text.split()) >= extraction.MIN_WORDS
     assert "Copyright of the example site" not in text
+
+
+def test_rich_article_is_cleaned_and_keeps_its_prose():
+    http = FakeHttp({URL: page("article_rich.html")})
+    title, text, site = extraction.extract(http, URL)
+    assert (title, site) == ("Ten Squared Ideas", "Example Journal")
+    lines = text.split("\n")
+    assert lines[0] == "Ten Squared Ideas"
+    for n in "1234":  # ordinary prose is neither lost nor added
+        assert any(f"number {n} met on a rainy evening" in line for line in lines)
+    assert "10\u00b2 percent in a decade." in text and "102" not in text
+    assert "Call run_plan() to start." in text
+    assert "First item of the list that is long enough" in lines
+    assert "A quote from an invented mayor about bridges and bakeries." in lines
+    for gone in ("https://", "@mail", "Figure 1", "Share", "plan = load", "Growth", "bar chart",
+                 "Photo:", "Invented growth by year", "Copyright"):
+        assert gone not in text
+    assert text.count("\n") == len(lines) - 1 and "" not in lines
+
+
+def test_figure_captions_are_recovered_from_the_html():
+    tree = trafilatura.utils.load_html((FIXTURES / "article_rich.html").read_bytes())
+    assert extraction._captions(tree) == [
+        "Invented growth by year. Photo: Jane Doe",
+        "A bar chart of invented growth",
+    ]
+
+
+def article_with(body: str):
+    filler = " ".join(f"The invented committee number {n} met on a rainy evening and talked about bridges." for n in range(12))
+    html = f"<html><head><title>Invented</title></head><body><article><p>{filler}</p>{body}</article></body></html>"
+    return FakeHttp({URL: (200, html.encode(), HTML)})
+
+
+def lines_of(body: str) -> list[str]:
+    return extraction.extract(article_with(body), URL)[1].split("\n")
+
+
+def test_words_around_inline_elements_are_not_glued():
+    body = (
+        '<p>The <a href="/q">council</a> <em>really</em> agreed with <strong>Anna</strong> <a href="/r">Rossi</a>'
+        " after a long and tiring evening of talks.</p>"
+    )
+    assert "The council really agreed with Anna Rossi after a long and tiring evening of talks." in lines_of(body)
+
+
+def test_a_heading_that_is_a_link_keeps_its_words():
+    assert "Abstract heading" in lines_of('<h2><a href="#abstract">Abstract heading</a></h2><p>Some words follow here.</p>')
+
+
+def test_anchor_superscripts_are_removed_and_the_words_of_links_stay():
+    body = (
+        '<p>The mayor said it plainly<sup><a href="#fn1">1</a></sup> and the <a href="/x">council report</a> agreed, '
+        "while 10<sup>2</sup> boats waited for a long time in the harbour.</p>"
+    )
+    line = [l for l in lines_of(body) if l.startswith("The mayor")][0]
+    assert line == "The mayor said it plainly and the council report agreed, while 10\u00b2 boats waited for a long time in the harbour."
+
+
+def test_text_of_a_quote_with_a_list_survives():
+    lines = lines_of("<blockquote><p>Intro words:</p><ul><li>point one</li></ul><p>End words.</p></blockquote>")
+    assert {"Intro words:", "point one", "End words."} <= set(lines)
+
+
+def test_space_after_an_inline_element_is_kept():
+    body = "<p>A <i>hallway usability test</i> is where you grab the next person in the hall and ask them to try it.</p>"
+    assert "A hallway usability test is where you grab the next person in the hall and ask them to try it." in lines_of(body)
+
+
+def test_figure_caption_is_not_read_aloud_once_as_a_paragraph():
+    body = "<figure><img src='a.png' alt=''><figcaption>Figure 4-1: The memory of a string value</figcaption></figure>"
+    assert not any("Figure 4-1" in line for line in lines_of(body))
+
+
+def test_code_in_the_page_is_not_read_aloud():
+    text = "\n".join(lines_of("<pre>plain pre line one\nline two</pre><pre><code>a = 1\nb = 2</code></pre>"))
+    assert "plain pre" not in text and "a = 1" not in text
+
+
+def test_image_text_equal_to_the_heading_is_still_read():
+    lines = lines_of('<h2>Visual Studio Code</h2><p><img src="a.png" alt="Visual Studio Code"></p><p>It is an editor of text.</p>')
+    assert "Visual Studio Code" in lines and "It is an editor of text." in lines
+    lines = lines_of('<ul><li><img src="r.png" alt="Rome"> Rome</li><li><img alt="Oslo"> Oslo is cold</li></ul>')
+    assert "Rome" in lines and "Oslo is cold" in lines
+
+
+def test_double_line_break_is_a_paragraph_break():
+    body = "<p>First part here.<br><br>Second part here<br><br>Third part here.</p><p>One line<br>another line follows.</p>"
+    lines = lines_of(body)
+    assert ["First part here.", "Second part here", "Third part here.", "One line", "another line follows."] == lines[-5:]
+
+
+def test_one_line_pre_code_is_not_read_aloud():
+    assert not any("npm install" in line for line in lines_of("<pre><code>npm install boats</code></pre>"))
+
+
+def test_superscripts_in_a_page():
+    body = (
+        "<p>In the decay of uranium, <sup>238</sup>U turns into lead, said the old book, and 10<sup>2</sup> boats waited.<sup>1</sup></p>"
+        '<h2><a href="#emc">E = mc<sup>2</sup></a></h2>'
+        "<p>It ended.<sup>1 and the rest of the paragraph stays in the text, with many words in it.</p>"
+    )
+    lines = lines_of(body)
+    assert "In the decay of uranium, \u00b2\u00b3\u2078U turns into lead, said the old book, and 10\u00b2 boats waited." in lines
+    assert "E = mc\u00b2" in lines
+    assert any("and the rest of the paragraph stays in the text, with many words in it." in line for line in lines)
+
+
+def test_page_with_private_characters_is_read():
+    lines = lines_of("<p>A page with \ue0030\ue004 and \ue0001\ue001 marks in the text of the paragraph.</p>")
+    assert any(line.startswith("A page with") and "marks in the text" in line for line in lines)
+
+
+def test_docstring_does_not_speak_of_xml():
+    assert "XML" not in extraction.__doc__
+
+
+def test_unreadable_tree_gives_no_captions():
+    assert extraction._captions(None) == []
+
+
+def test_report_lists_what_was_removed():
+    http = FakeHttp({URL: page("article_rich.html")})
+    removed = extraction.extract_with_report(http, URL)[3]
+    assert {rule for rule, _ in removed} >= {"url", "email", "figure-ref", "note-marker", "layout"}
+
+
+def test_length_limits_apply_to_the_text_after_cleanup():
+    urls = " ".join(f"https://b.example/{i}" for i in range(400))
+    words = " ".join(f"word{i}" for i in range(100))
+    html = f"<html><head><title>T</title></head><body><article><p>{words} {urls}</p></article></body></html>"
+    http = FakeHttp({URL: (200, html.encode(), HTML)})
+    with pytest.raises(StepError) as error:
+        extraction.extract(http, URL)
+    assert error.value.reason == "too short: 100 words"
 
 
 def with_site_name(name):
