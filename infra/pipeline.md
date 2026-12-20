@@ -332,7 +332,7 @@ Checks:
 - [ ] The episode opens with the Italian title and a brief of about 20 to 30 seconds, then the body; a field the article does not cover is simply not said; no figure or name in it is missing from the article.
 - [ ] The episode is under about five minutes (`rewrite_words` under 1,000). The article of the test set that is only an abstract of a paper gives a short text with some empty fields.
 - [ ] The transcript in Castamatic is the same text as the audio, with the brief and the body in order.
-- [ ] A failure shows as `failed rewrite: <reason>` with no article text: `rewrite has no body` or `rewrite blocked: ...` is permanent (`422`); an unusable answer, `429`, `5xx`, a timeout or `rewrite out of time` are `503` and are retried from the first request.
+- [ ] A failure shows as `failed rewrite: <reason>` with no article text: `rewrite has no body` or `rewrite blocked: ...` is permanent (`422`); an unusable answer, `429`, `5xx`, or a timeout are `503` and are retried from the first request.
 
 The command of both rounds, from the repository root. It sends to `dev`, without a brief, and prints one `202 execution=...` line per link:
 

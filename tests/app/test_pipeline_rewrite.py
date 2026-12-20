@@ -79,18 +79,15 @@ def chain(opening=None, **texts):
 
 
 class FakeGemini:
-    """Answers with the next item of ``answers``; an exception is raised. ``clock`` is moved by ``step`` per call."""
+    """Answers with the next item of ``answers``; an exception is raised."""
 
-    def __init__(self, *answers, clock=None, step=0):
+    def __init__(self, *answers):
         self.answers = list(answers) if answers else chain()
         self.calls = []
         self.models = self
-        self.clock, self.step = clock, step
 
     def generate_content(self, model, contents, config):
         self.calls.append({"model": model, "contents": contents, "config": config})
-        if self.clock is not None:
-            self.clock[0] += self.step
         item = self.answers.pop(0)
         if isinstance(item, Exception):
             raise item
@@ -123,8 +120,8 @@ def context(blocks=BLOCKS, title="Original title", source="Example Blog", env="d
     return StepContext(LINK_ID, env, FakeBucket(files), f"{env}/extraction/{LINK_ID}.txt", URL, "brief")
 
 
-def run(ctx, gemini, db=None, default="gemini-3.8-flash", clock=None):
-    return rewrite.run(ctx, gemini, db or FakeDb(), default, clock=clock or (lambda: 0.0)).decode("utf-8")
+def run(ctx, gemini, db=None, default="gemini-3.8-flash"):
+    return rewrite.run(ctx, gemini, db or FakeDb(), default).decode("utf-8")
 
 
 def api_error(code):
@@ -555,35 +552,14 @@ def test_a_failed_save_of_the_file_is_a_503():
         blob_class.upload_from_string = original
 
 
-# ---- the time guard ---------------------------------------------------------------------------------
-
-
-def test_no_request_starts_after_450_seconds_and_the_retry_starts_again():
-    clock = [0.0]
-    ctx = context()
-    gemini = FakeGemini(*chain(), clock=clock, step=100)
-    with pytest.raises(StepError) as error:
-        run(ctx, gemini, clock=lambda: clock[0])
-    assert (error.value.status, error.value.reason) == (503, "rewrite out of time")
-    assert len(gemini.calls) == 5 and len(saved(ctx)["answers"]) == 5
-    retry = FakeGemini(*chain())
-    run(ctx, retry, clock=lambda: 0.0)
-    assert len(retry.calls) == 7
-
-
-def test_the_guard_does_not_act_in_the_normal_worst_case_of_seven_requests():
-    clock = [0.0]
-    gemini = FakeGemini(*chain(**body_of(900)), clock=clock, step=60)
-    run(context(), gemini, clock=lambda: clock[0])
-    assert len(gemini.calls) == 7  # the seventh starts at 360 seconds
+# ---- the timeouts --------------------------------------------------------------------------------
 
 
 def test_the_timeouts_fit_in_the_step_timeout():
     line = next(l for l in Path("config/dev.env").read_text().splitlines() if l.startswith("STEP_TIMEOUT_SECONDS="))
     step_timeout = int(line.split("=")[1])
-    assert rewrite.REQUEST_TIMEOUT_MS == 60_000 and rewrite.GUARD_SECONDS == 450
+    assert rewrite.REQUEST_TIMEOUT_MS == 60_000
     assert 7 * rewrite.REQUEST_TIMEOUT_MS / 1000 <= step_timeout
-    assert rewrite.GUARD_SECONDS + rewrite.REQUEST_TIMEOUT_MS / 1000 < step_timeout
 
 
 # ---- the numbers --------------------------------------------------------------------------------------

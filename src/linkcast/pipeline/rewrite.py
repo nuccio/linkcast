@@ -19,7 +19,7 @@ paragraph per line. An absent field is an empty string and is left out.
 
 ``<environment>/rewrite/<link id>.sections.json`` is saved after every request.
 It is there to read a failed run and to compare prompts; a retry never reads it
-and runs the whole chain again. No request starts after ``GUARD_SECONDS``.
+and runs the whole chain again.
 
 The model is the field ``rewrite_model`` of the Firestore document
 ``settings/<environment>``, else ``REWRITE_MODEL``. Errors: ``429``, ``5xx``,
@@ -34,7 +34,6 @@ import json
 import logging
 import os
 import re
-import time
 
 # google-genai sends its requests through httpx2, its own copy of httpx: its
 # timeouts and connection errors are not the classes of httpx.
@@ -51,10 +50,8 @@ SETTING = "rewrite_model"
 LOCATION = "global"
 PROMPT_VERSION = 1  # a label for people, to compare two versions of the prompts
 MAX_OUTPUT_TOKENS = 8192  # an answer is a few hundred tokens; the rest is thinking
-# 7 requests of 60 seconds are 420 seconds, inside the 540 of the step. No request starts after the guard:
-# the last one then ends at 510 seconds at the latest.
+# 7 requests of 60 seconds are 420 seconds, inside the 540 of the step.
 REQUEST_TIMEOUT_MS = 60_000
-GUARD_SECONDS = 450
 CEILING = 1000  # words of the episode, the opening included; above it the metadata says so, the text is never cut
 FULL_ARTICLE_WORDS = 760  # an article with fewer words gets lower maxima
 MAX_CODE_CHARS = 600
@@ -357,10 +354,10 @@ def save_sections(ctx, model: str, answers: list[dict]) -> None:
 
 
 class Chain:
-    """The requests of one article: the message that grows, the answers, the time guard."""
+    """The requests of one article: the message that grows, the answers."""
 
-    def __init__(self, ctx, client, model, prefix, clock, started):
-        self.ctx, self.client, self.model, self.clock, self.started = ctx, client, model, clock, started
+    def __init__(self, ctx, client, model, prefix):
+        self.ctx, self.client, self.model = ctx, client, model
         self.answers: list[dict] = []
         self.message = prefix
         self.sent = prefix
@@ -368,8 +365,6 @@ class Chain:
     def ask(self, step: str, text: str) -> dict:
         """The answer of a new request for one step. The step is not added to the message yet."""
         self.sent = f"{self.message}\n\n{text}"
-        if self.clock() - self.started > GUARD_SECONDS:
-            raise StepError(503, "rewrite out of time")
         answer = generate(self.client, self.model, self.sent, step)
         self.answers.append(answer)
         save_sections(self.ctx, self.model, self.answers)
@@ -385,8 +380,7 @@ def _texts(answer: dict) -> dict[str, str]:
     return {f["name"]: f["text"] for f in answer["fields"]}
 
 
-def run(ctx, client, db, default_model: str, clock=time.monotonic) -> bytes:
-    started = clock()
+def run(ctx, client, db, default_model: str) -> bytes:
     blocks = load_blocks(ctx)
     lines = ctx.read_input().decode("utf-8").split("\n", 2)
     source_title = lines[1].strip() if len(lines) > 1 else ""
@@ -394,7 +388,7 @@ def run(ctx, client, db, default_model: str, clock=time.monotonic) -> bytes:
     article_words = sum(words(b.text) for b in blocks)
     limits = maxima(article_words)
     prefix = "\n\n".join([article_text(source_title, load_source(ctx), blocks), RULES, HOW_TO_WORK])
-    chain = Chain(ctx, client, model, prefix, clock, started)
+    chain = Chain(ctx, client, model, prefix)
 
     fields: dict[str, str] = {}
     for step, names in CHAIN:
