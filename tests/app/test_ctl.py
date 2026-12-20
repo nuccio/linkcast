@@ -60,6 +60,7 @@ PIPELINE_OBJECTS = {
 LIMITS = {"dev-2026-12-09", "dev-2026-12-10", "prod-2026-12-10", "devx-2026-12-10"}
 LINKS = {"a1": "dev", "a2": "dev", "p1": "prod"}
 DIGESTS = {"dev-2026-12-09", "dev-2026-12-10", "prod-2026-12-10", "devx-2026-12-10"}
+LINK_RECORDS = {"dev-2026-12-09-aa01", "dev-2026-12-10-bb02", "prod-2026-12-10-cc03", "devx-2026-12-10-dd04"}
 ROWS = ["dev", "dev", "dev", "prod", "prod"]
 
 
@@ -156,6 +157,7 @@ class FakeFirestore:
                 d: {"environment": e, "url": "https://x", "brief": "secret article text"}
                 for d, e in LINKS.items()
             },
+            "digest_links": {d: {"created": 1} for d in LINK_RECORDS},
             "digest_imports": {d: {"page": "page-1", "max_items": 5, "items": []} for d in DIGESTS},
         }
         self.log = []
@@ -277,7 +279,14 @@ def world():
 # --- expected results ------------------------------------------------------
 
 EXPECTED_DELETED = {
-    "limits": ({}, {"daily_limits": {"dev-2026-12-09", "dev-2026-12-10"}}, 0),
+    "limits": (
+        {},
+        {
+            "daily_limits": {"dev-2026-12-09", "dev-2026-12-10"},
+            "digest_links": {"dev-2026-12-09-aa01", "dev-2026-12-10-bb02"},
+        },
+        0,
+    ),
     "work": (
         {"pipe-b": {"dev/request/a1.txt", "dev/audio/a1.mp3", "dev/extraction/a1.txt"}},
         {},
@@ -295,7 +304,12 @@ EXPECTED_DELETED = {
 
 def expected_after(parts):
     objects = {"feed-b": set(FEED_OBJECTS), "pipe-b": set(PIPELINE_OBJECTS)}
-    docs = {"daily_limits": set(LIMITS), "links": set(LINKS), "digest_imports": set(DIGESTS)}
+    docs = {
+        "daily_limits": set(LIMITS),
+        "digest_links": set(LINK_RECORDS),
+        "links": set(LINKS),
+        "digest_imports": set(DIGESTS),
+    }
     rows = list(ROWS)
     for part in parts:
         gone_objects, gone_docs, gone_rows = EXPECTED_DELETED[part]
@@ -330,6 +344,7 @@ def test_all_deletes_every_dev_item_and_nothing_of_prod(world):
     assert {"prod/request/p1.txt", "prod/audio/p1.mp3"} <= objects["pipe-b"]
     assert docs["links"] == {"p1"}
     assert docs["daily_limits"] == {"prod-2026-12-10", "devx-2026-12-10"}
+    assert docs["digest_links"] == {"prod-2026-12-10-cc03", "devx-2026-12-10-dd04"}
     assert docs["digest_imports"] == {"prod-2026-12-10", "devx-2026-12-10"}
     assert rows == ["prod", "prod"]
 
@@ -342,6 +357,7 @@ def test_prod_reset_leaves_dev_untouched(world):
     assert objects["pipe-b"] == PIPELINE_OBJECTS - {"prod/request/p1.txt", "prod/audio/p1.mp3"}
     assert docs["links"] == {"a1", "a2"}
     assert docs["daily_limits"] == LIMITS - {"prod-2026-12-10"}
+    assert docs["digest_links"] == LINK_RECORDS - {"prod-2026-12-10-cc03"}
     assert docs["digest_imports"] == DIGESTS - {"prod-2026-12-10"}
     assert rows == ["dev", "dev", "dev"]
 

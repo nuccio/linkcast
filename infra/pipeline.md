@@ -101,7 +101,7 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --role="roles/datastore.viewer" --condition=None
 ```
 
-Expected: the updated policies list each binding, the storage ones with their condition. The entry needs `roles/datastore.user` for the daily counter of #14 (`daily_limits/<environment>-<YYYY-MM-DD>` in Firestore). `$BUCKET_NAME` is the feed bucket of `gcp.env`: its last storage grant lets the feed step write the episode and its transcript under `dev/` of the feed bucket, without listing it; `pipeline-deploy.sh` reads the name as data and passes it to the steps as `FEED_BUCKET`. `roles/aiplatform.user` lets the rewrite step call Gemini, and the read-only `roles/datastore.viewer` lets it read the document `settings/<env>` with the model name, never write. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
+Expected: the updated policies list each binding, the storage ones with their condition. The entry needs `roles/datastore.user` for the daily counter of #14 (`daily_limits/<environment>-<YYYY-MM-DD>` in Firestore) and, for the MCP route of #200, the records of `digest_links` in the same database (no new role). `$BUCKET_NAME` is the feed bucket of `gcp.env`: its last storage grant lets the feed step write the episode and its transcript under `dev/` of the feed bucket, without listing it; `pipeline-deploy.sh` reads the name as data and passes it to the steps as `FEED_BUCKET`. `roles/aiplatform.user` lets the rewrite step call Gemini, and the read-only `roles/datastore.viewer` lets it read the document `settings/<env>` with the model name, never write. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
 
 What the storage condition allows: reading, writing and deleting the objects under `dev/`, nothing else. It gives no listing of the bucket (Cloud Storage checks `storage.objects.list` on the bucket, which the expression does not match): the steps and the workflow never list, and the check that a file `exists()` is a read of that object.
 
@@ -358,7 +358,7 @@ Expected: the service deleted. Nothing calls it any more, and leaving it costs n
 
 ## Sending links from the digest
 
-The daily digest sends its links to the entry with `scripts/send-link.sh`, which needs the API secret and the address of the entry on the Mac. [digest-sender.md](digest-sender.md) sets it up. Once the digest reader runs ([digest-reader.md](digest-reader.md)), the digest no longer uses the sender: the reader reads the Notion page in the cloud and starts the workflow directly.
+The daily digest sends its links to the entry with `scripts/send-link.sh`, which needs the API secret and the address of the entry on the Mac. [digest-sender.md](digest-sender.md) sets it up. Once the digest reader runs ([digest-reader.md](digest-reader.md)), the digest no longer uses the sender: the reader reads the Notion page in the cloud and starts the workflow directly. The entry has a second route, `POST /mcp` (#200), behind the same token check: the tool `send_links` of the digest connector, which takes at most `DIGEST_MAX_ITEMS` links per call (a variable of the entry, set by `pipeline-deploy.sh`) and counts them against the same daily limit. [digest-connector.md](digest-connector.md) sets it up and switches the digest over from the reader.
 
 ## Pipeline teardown
 

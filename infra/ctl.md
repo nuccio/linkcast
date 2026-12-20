@@ -55,7 +55,7 @@ For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on on
 
 | Part | Deletes |
 |---|---|
-| `limits` | Firestore documents `daily_limits/<env>-*` (the daily counters) |
+| `limits` | Firestore documents `daily_limits/<env>-*` (the daily counters) and `digest_links/<env>-*` (the links the MCP tool of the entry accepted, #200: one per link and day, so that a URL can be sent again after the reset) |
 | `work` | every object under `gs://$PIPELINE_BUCKET/<env>/` |
 | `episodes` | every `.mp3` under `gs://$BUCKET_NAME/<env>/` except `test-episode.mp3`, every `.vtt` transcript (#188) directly under `gs://$BUCKET_NAME/<env>/`, also one whose MP3 is already gone, then the Firestore `links` documents with `environment == <env>`; always together, files first. The dry run lists the transcripts on a line of their own |
 | `history` | the BigQuery rows of `linkcast.step_runs` with `environment = <env>` |
