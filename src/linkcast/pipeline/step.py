@@ -4,7 +4,9 @@
 the input file, writes ``<environment>/<step>/<link id>.txt`` and answers
 ``200`` with ``{"output": <object name>}`` (plus ``"metadata"``, flat numbers and booleans, when the
 step sets ``ctx.metadata``), or an error with ``{"error": <reason>}``.
-A step writes nothing else: no status and no tracking. Error reasons never
+A real step writes its output only if it does not exist; when another attempt
+wrote it first, the answer names that file. A step writes nothing else: no
+status and no tracking. Error reasons never
 contain the text of an article.
 """
 
@@ -154,7 +156,13 @@ def create_app(step: str, bucket=None, run=None, extension: str = "txt") -> Flas
             app.logger.info("%s %s failed %s", step, link_id, error.status)
             return jsonify(error=error.reason), error.status
         content_type = "audio/mpeg" if extension == "mp3" else "text/plain; charset=utf-8"
-        bucket.blob(output).upload_from_string(data, content_type=content_type)
+        try:
+            # Only if the object does not exist (generation 0): when another attempt of the step finished first,
+            # its output wins and this attempt answers with it, so the next steps never read two different texts.
+            bucket.blob(output).upload_from_string(data, content_type=content_type, if_generation_match=0)
+        except google_exceptions.PreconditionFailed:
+            app.logger.info("%s %s output already written", step, link_id)
+            return jsonify(output=output), 200
         app.logger.info("%s %s done", step, link_id)
         if context.metadata:
             return jsonify(output=output, metadata=context.metadata), 200

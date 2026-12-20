@@ -87,3 +87,43 @@ def test_connect_timeout_of_a_download_is_transient():
     import httpx
 
     assert api_error(httpx.ConnectTimeout("x"), "download").status == 503
+
+
+def test_the_output_is_written_only_if_it_does_not_exist():
+    seen = []
+
+    class Blob:
+        def __init__(self, bucket, name):
+            self.bucket, self.name = bucket, name
+
+        def exists(self):
+            return self.name in self.bucket.objects
+
+        def download_as_bytes(self):
+            return self.bucket.objects[self.name]
+
+        def upload_from_string(self, data, content_type=None, if_generation_match=None):
+            seen.append((self.name, if_generation_match))
+            self.bucket.objects[self.name] = data
+
+    class Bucket(FakeBucket):
+        def blob(self, name):
+            return Blob(self, name)
+
+    bucket = Bucket({REQUEST: b"https://e.com/a b"})
+    call(create_app("rewrite", bucket, run=lambda ctx: b"mine").test_client())
+    assert seen == [(f"dev/rewrite/{LINK_ID}.txt", 0)]
+
+
+def test_when_another_attempt_wrote_the_output_first_the_answer_names_it_and_has_no_metadata():
+    output = f"dev/rewrite/{LINK_ID}.txt"
+    bucket = FakeBucket({REQUEST: "https://e.com/a b"})
+
+    def run(ctx):
+        bucket.objects[output] = b"other attempt"  # it finishes while this one is working
+        ctx.metadata["rewrite_words"] = 1
+        return b"mine"
+
+    response = call(create_app("rewrite", bucket, run=run).test_client())
+    assert response.status_code == 200 and response.get_json() == {"output": output}
+    assert bucket.objects[output] == b"other attempt"

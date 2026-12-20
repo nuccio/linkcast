@@ -635,9 +635,9 @@ def test_other_failure_names_the_part(world, capsys):
         ["digest", "show"],
         ["settings", "--env", "dev"],
         ["settings", "show"],
-        ["settings", "set", "abstract_model", "--env", "dev"],
-        ["settings", "set", "abstract_model", "x"],
-        ["settings", "set", "abstract_model", "x", "--env", "test"],
+        ["settings", "set", "rewrite_model", "--env", "dev"],
+        ["settings", "set", "rewrite_model", "x"],
+        ["settings", "set", "rewrite_model", "x", "--env", "test"],
         ["settings", "show", "--env", "dev", "--dry-run"],
         ["digest", "show", "--env", "dev", "--date", "10-12-2026"],
         [],
@@ -777,7 +777,7 @@ def test_wrapper_is_executable_and_runs_the_module():
 
 
 def test_ctl_group_holds_bigquery_and_firestore_is_a_default_dependency():
-    # Firestore moved to the defaults for the settings read of the abstract step (#159).
+    # Firestore moved to the defaults for the settings read of the rewrite step (#177).
     pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
     group = pyproject[pyproject.index("ctl = [") :]
     group = group[: group.index("]")]
@@ -1057,7 +1057,7 @@ def test_digest_show_needs_only_project_id(world, capsys):
     assert world.built == 0
 
 
-# --- the run-time settings (#159) ---------------------------------------------------
+# --- the run-time settings (#177) ---------------------------------------------------
 
 
 def settings_main(world, *argv, environ=DIGEST_ENVIRON):
@@ -1068,42 +1068,34 @@ def test_settings_show_prints_the_default_when_nothing_is_set(world, capsys):
     assert settings_main(world, "show", "--env", "dev") == 0
     out = capsys.readouterr().out
     assert "settings/dev" in out
-    assert "abstract_model: gemini-3.5-flash-lite (default)" in out
+    assert "rewrite_model: gemini-3.8-flash (default)" in out
     assert world.gcloud_calls == [] and world.prompts == []
 
 
-def test_settings_show_and_set_know_the_rewrite_model(world, capsys):
-    assert settings_main(world, "show", "--env", "dev") == 0
-    assert "rewrite_model: gemini-3.8-flash (default)" in capsys.readouterr().out
-    assert settings_main(world, "set", "rewrite_model", "gemini-3.8-flash-x", "--env", "dev") == 0
-    assert world.firestore.docs["settings"]["dev"]["rewrite_model"] == "gemini-3.8-flash-x"
-    assert settings_main(world, "set", "rewrite_model", "Bad Model", "--env", "dev") == 2
-
-
 def test_settings_show_prints_the_value_in_firestore(world, capsys):
-    world.firestore.docs["settings"] = {"dev": {"abstract_model": "gemini-3.5-flash"}}
+    world.firestore.docs["settings"] = {"dev": {"rewrite_model": "gemini-3.5-flash"}}
     assert settings_main(world, "show", "--env", "dev") == 0
-    assert "abstract_model: gemini-3.5-flash (set)" in capsys.readouterr().out
+    assert "rewrite_model: gemini-3.5-flash (set)" in capsys.readouterr().out
 
 
 def test_settings_show_reads_the_document_of_its_environment(world, capsys):
-    world.firestore.docs["settings"] = {"prod": {"abstract_model": "gemini-3.5-flash"}}
+    world.firestore.docs["settings"] = {"prod": {"rewrite_model": "gemini-3.5-flash"}}
     assert settings_main(world, "show", "--env", "dev") == 0
     assert "(default)" in capsys.readouterr().out
 
 
 def test_settings_set_writes_one_field_and_keeps_the_others(world, capsys):
     world.firestore.docs["settings"] = {"dev": {"other": "kept"}}
-    assert settings_main(world, "set", "abstract_model", "gemini-3.5-flash", "--env", "dev") == 0
+    assert settings_main(world, "set", "rewrite_model", "gemini-3.5-flash", "--env", "dev") == 0
     document = world.firestore.docs["settings"]["dev"]
-    assert document["abstract_model"] == "gemini-3.5-flash" and document["other"] == "kept"
+    assert document["rewrite_model"] == "gemini-3.5-flash" and document["other"] == "kept"
     assert isinstance(document["updated"], datetime)
-    assert "abstract_model set to gemini-3.5-flash" in capsys.readouterr().out
+    assert "rewrite_model set to gemini-3.5-flash" in capsys.readouterr().out
     assert world.prompts == []
 
 
 def test_settings_set_dry_run_writes_nothing(world, capsys):
-    assert settings_main(world, "set", "abstract_model", "gemini-3.5-flash", "--env", "dev", "--dry-run") == 0
+    assert settings_main(world, "set", "rewrite_model", "gemini-3.5-flash", "--env", "dev", "--dry-run") == 0
     assert "Dry run" in capsys.readouterr().out
     assert "settings" not in world.firestore.docs and world.built == 0
 
@@ -1111,45 +1103,45 @@ def test_settings_set_dry_run_writes_nothing(world, capsys):
 def test_settings_set_refuses_an_unknown_key(world, capsys):
     assert settings_main(world, "set", "daily_limit", "5", "--env", "dev") == 2
     err = capsys.readouterr().err
-    assert "unknown setting" in err and "abstract_model" in err
+    assert "unknown setting" in err and "rewrite_model" in err
     assert "settings" not in world.firestore.docs and world.built == 0
 
 
 @pytest.mark.parametrize("value", ["", "Gemini 3", "gemini/3", ".x", "x" * 65, "a\nb"])
 def test_settings_set_refuses_a_value_that_is_not_a_model_id(world, capsys, value):
-    assert settings_main(world, "set", "abstract_model", value, "--env", "dev") == 2
+    assert settings_main(world, "set", "rewrite_model", value, "--env", "dev") == 2
     assert "settings" not in world.firestore.docs
 
 
-@pytest.mark.parametrize("argv", [("show", "--env", "dev"), ("set", "abstract_model", "m", "--env", "dev")])
+@pytest.mark.parametrize("argv", [("show", "--env", "dev"), ("set", "rewrite_model", "m", "--env", "dev")])
 def test_settings_need_only_project_id(world, capsys, argv):
     assert settings_main(world, *argv, environ={}) == 2
     assert "PROJECT_ID" in capsys.readouterr().err and world.built == 0
 
 
 def test_reset_all_does_not_touch_the_settings(world):
-    world.firestore.docs["settings"] = {"dev": {"abstract_model": "gemini-3.5-flash"}}
+    world.firestore.docs["settings"] = {"dev": {"rewrite_model": "gemini-3.5-flash"}}
     world.ingress = "internal"
     world.answers = ["dev"]
     assert world.main("reset", "all", "--env", "dev") == 0
-    assert world.firestore.docs["settings"] == {"dev": {"abstract_model": "gemini-3.5-flash"}}
+    assert world.firestore.docs["settings"] == {"dev": {"rewrite_model": "gemini-3.5-flash"}}
 
 
 def test_config_default_reads_the_line_of_the_environment_file(tmp_path):
-    (tmp_path / "dev.env").write_text("ENVIRONMENT=dev\nABSTRACT_MODEL=some-model.1\n", encoding="utf-8")
-    assert ctl.config_default("dev", "abstract_model", tmp_path) == "some-model.1"
-    assert ctl.config_default("prod", "abstract_model", tmp_path) == ""
+    (tmp_path / "dev.env").write_text("ENVIRONMENT=dev\nREWRITE_MODEL=some-model.1\n", encoding="utf-8")
+    assert ctl.config_default("dev", "rewrite_model", tmp_path) == "some-model.1"
+    assert ctl.config_default("prod", "rewrite_model", tmp_path) == ""
 
 
 def test_config_default_accepts_a_value_in_one_pair_of_quotes(tmp_path):
-    (tmp_path / "dev.env").write_text('ENVIRONMENT=dev\nABSTRACT_MODEL="some-model.1"\n', encoding="utf-8")
-    assert ctl.config_default("dev", "abstract_model", tmp_path) == "some-model.1"
-    (tmp_path / "dev.env").write_text("ABSTRACT_MODEL='some-model.1'\n", encoding="utf-8")
-    assert ctl.config_default("dev", "abstract_model", tmp_path) == "some-model.1"
+    (tmp_path / "dev.env").write_text('ENVIRONMENT=dev\nREWRITE_MODEL="some-model.1"\n', encoding="utf-8")
+    assert ctl.config_default("dev", "rewrite_model", tmp_path) == "some-model.1"
+    (tmp_path / "dev.env").write_text("REWRITE_MODEL='some-model.1'\n", encoding="utf-8")
+    assert ctl.config_default("dev", "rewrite_model", tmp_path) == "some-model.1"
 
 
 def test_config_default_keeps_a_value_with_spaces_and_uses_the_file_of_the_environment(tmp_path):
-    (tmp_path / "dev.env").write_text('ABSTRACT_MODEL="a model name"\n', encoding="utf-8")
-    (tmp_path / "prod.env").write_text("ABSTRACT_MODEL=prod-model\n", encoding="utf-8")
-    assert ctl.config_default("dev", "abstract_model", tmp_path) == "a model name"
-    assert ctl.config_default("prod", "abstract_model", tmp_path) == "prod-model"
+    (tmp_path / "dev.env").write_text('REWRITE_MODEL="a model name"\n', encoding="utf-8")
+    (tmp_path / "prod.env").write_text("REWRITE_MODEL=prod-model\n", encoding="utf-8")
+    assert ctl.config_default("dev", "rewrite_model", tmp_path) == "a model name"
+    assert ctl.config_default("prod", "rewrite_model", tmp_path) == "prod-model"

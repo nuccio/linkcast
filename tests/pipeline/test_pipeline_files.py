@@ -13,7 +13,7 @@ PIPELINE = REPO_ROOT / "src" / "linkcast" / "pipeline"
 WORKFLOW = PIPELINE / "workflow.yaml"
 SCRIPT = REPO_ROOT / "pipeline-deploy.sh"
 RUNBOOK = REPO_ROOT / "infra" / "pipeline.md"
-STEPS = ["extraction", "rewrite", "audio", "abstract", "mp3", "feed"]
+STEPS = ["extraction", "rewrite", "audio", "mp3", "feed"]
 
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 import test_infra_runbook as runbook  # noqa: E402
@@ -54,7 +54,7 @@ def test_workflow_is_the_only_writer_of_the_run():
     for step in STEPS:
         source = (PIPELINE / f"{step}.py").read_text(encoding="utf-8")
         assert "bigquery" not in source
-        if step in ("abstract", "rewrite"):
+        if step == "rewrite":
             # The only steps that read Firestore, and only the settings document.
             assert "settings" in source
             for write in (".set(", ".update(", ".delete(", ".create(", ".add(", "batch(", "transaction("):
@@ -126,7 +126,7 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
     names = [
         "ENVIRONMENT", "MOCK_STEPS", "STEP_MAX_RETRIES", "STEP_TIMEOUT_SECONDS",
         "STEP_RETRY_WAIT_SECONDS", "STEP_MAX_INSTANCES", "STEP_CONCURRENCY",
-        "DAILY_EPISODE_LIMIT", "TTS_VOICE", "ABSTRACT_MODEL", "REWRITE_MODEL", "FEED_TITLE", "DIGEST_MAX_ITEMS", "NOTION_VERSION",
+        "DAILY_EPISODE_LIMIT", "TTS_VOICE", "REWRITE_MODEL", "FEED_TITLE", "DIGEST_MAX_ITEMS", "NOTION_VERSION",
         # The names of the secrets and of the service accounts (#179).
         "FEED_TOKEN_SECRET", "API_SECRET_NAME", "NOTION_TOKEN_SECRET",
         "FEED_SA", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "DIGEST_SA",
@@ -138,7 +138,6 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
         assert list(values) == names
         assert values["FEED_TITLE"] == {"dev": "LinkCast (dev)", "prod": "LinkCast"}[env]
         assert values["ENVIRONMENT"] == env
-        assert values["ABSTRACT_MODEL"] == "gemini-3.5-flash-lite"
         assert values["REWRITE_MODEL"] == "gemini-3.8-flash"
         assert values["STEP_MAX_INSTANCES"] == "1"
         assert values["STEP_CONCURRENCY"] == {"dev": "8", "prod": "1"}[env]
@@ -152,7 +151,7 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
 def test_runbook_has_no_identifiers_and_known_variables_only():
     body = RUNBOOK.read_text(encoding="utf-8")
     assert runbook.identifier_problems(body) == []
-    allowed = runbook.VARIABLES | runbook.READ_VALUES | {"ENTRY_URL", "EXECUTION", "API_SECRET", "OLD_SECRET", "COVER", "step", "IMAGE"}
+    allowed = runbook.VARIABLES | runbook.READ_VALUES | {"ENTRY_URL", "EXECUTION", "API_SECRET", "OLD_SECRET", "COVER", "step", "IMAGE", "url"}
     for block in runbook.bash_blocks(body):
         assert not re.search(r"<[A-Z_]+>", block), block
         used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", block))
@@ -394,7 +393,6 @@ def test_config_values_fit_the_deploy_regex():
         for name, value in config_values(env).items():
             pattern = {
                 "FEED_TITLE": r"[A-Za-z0-9 ()_-]+",
-                "ABSTRACT_MODEL": r"[a-z0-9][a-z0-9.-]{0,63}",
                 "REWRITE_MODEL": r"[a-z0-9][a-z0-9.-]{0,63}",
                 **{key: r"[a-z][a-z0-9-]{4,98}[a-z0-9]" for key in runbook.NAME_VARIABLES},
             }.get(name, r"[A-Za-z0-9,_-]*")
@@ -404,7 +402,7 @@ def test_config_values_fit_the_deploy_regex():
 def test_deploy_passes_the_real_step_variables():
     text = SCRIPT.read_text(encoding="utf-8")
     for needle in ("FEED_BUCKET=${FEED_BUCKET}",
-                   "TTS_VOICE=${TTS_VOICE}", "ABSTRACT_MODEL=${ABSTRACT_MODEL}", "REWRITE_MODEL=${REWRITE_MODEL}", "GOOGLE_CLOUD_PROJECT=${PROJECT_ID}", "--timeout=600"):
+                   "TTS_VOICE=${TTS_VOICE}", "REWRITE_MODEL=${REWRITE_MODEL}", "GOOGLE_CLOUD_PROJECT=${PROJECT_ID}", "--timeout=600"):
         assert needle in text, needle
     read_setup = text.split("read_setup() {")[1].split("read_config() {")[0]
     assert "BUCKET_NAME" in read_setup
@@ -706,30 +704,24 @@ def test_digest_cap_is_higher_in_dev_than_in_prod():
     assert config_values("dev")["NOTION_VERSION"] == config_values("prod")["NOTION_VERSION"] == "2022-06-28"
 
 
-def test_prod_mocks_the_abstract_step_with_the_others():
-    assert config_values("prod")["MOCK_STEPS"] == "extraction,rewrite,audio,abstract,mp3,feed"
+def test_prod_mocks_the_five_steps():
+    assert config_values("prod")["MOCK_STEPS"] == "extraction,rewrite,audio,mp3,feed"
 
 
-def test_workflow_calls_abstract_only_without_a_brief_and_does_not_pass_its_output_on():
+def test_workflow_calls_the_five_steps_in_order_and_each_output_is_the_next_input():
     text = WORKFLOW.read_text(encoding="utf-8")
-    # The brief counts as empty once all whitespace is removed.
-    assert 'brief_empty: \'${text.replace_all_regex(args.brief, "\\\\s+", "") == ""}\'' in text
-    skip = text[text.index("- skip_abstract:") : text.index("- call_step:")]
-    assert 'step_name == "abstract" and not(brief_empty)' in skip and "next: continue" in skip
+    assert "step_list: [extraction, rewrite, audio, mp3, feed]" in text
+    assert "abstract" not in text and "brief_empty" not in text
     check = text[text.index("- check_step:") : text.index("- step_failed:")]
-    # Its output is not the input of the next step: the input of mp3 stays the MP3 of audio.
-    assert check.index('outcome.ok and step_name == "abstract"') < check.index("- pass_output:")
-    first = check.split("- condition:")[1]
-    assert first.strip().endswith("next: continue") and "pass_output" not in first
+    assert "pass_output" in check and "next: continue" in check
 
 
 def test_deploy_script_reads_the_model_with_dots_and_hands_it_to_the_workflow():
     code = script_code()
-    assert "ABSTRACT_MODEL) [[ $value =~ ^[a-z0-9][a-z0-9.-]{0,63}$ ]]" in code
     assert "REWRITE_MODEL) [[ $value =~ ^[a-z0-9][a-z0-9.-]{0,63}$ ]]" in code
-    assert "STEP_URL_ABSTRACT=${STEP_URL_ABSTRACT}" in code
-    assert "abstract) STEP_URL_ABSTRACT=$url ;;" in code
-    assert "step:abstract" in code
+    assert "ABSTRACT" not in code and "abstract" not in code
+    assert "STEP_URL_AUDIO=${STEP_URL_AUDIO},STEP_URL_MP3=${STEP_URL_MP3}" in code
+    assert "step:audio|step:mp3|step:feed" in code
 
 
 def test_runbook_step_loops_name_every_step():
@@ -745,14 +737,6 @@ def test_runbook_step_loops_name_every_step():
     assert len(loops) >= 2
     for loop in loops:
         assert loop.split() == STEPS, loop
-
-
-def test_runbook_abstract_step_has_invoker_grant():
-    text = RUNBOOK.read_text(encoding="utf-8")
-    section = text[text.index("## Pipeline 9") : text.index("## Sending links from the digest")]
-    grant = command(section, 'gcloud run services add-iam-policy-binding "linkcast-step-abstract-dev"')
-    assert "serviceAccount:${WORKFLOW_SA}@" in grant
-    assert "--role=\"roles/run.invoker\"" in grant
 
 
 def test_every_service_has_its_live_maxima_checked_at_both_levels():

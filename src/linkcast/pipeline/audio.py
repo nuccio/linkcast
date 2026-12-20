@@ -1,7 +1,8 @@
-"""The audio step: the Italian title and text read by Cloud Text-to-Speech.
+"""The audio step: the body of the episode read by Cloud Text-to-Speech.
 
 Run with gunicorn `linkcast.pipeline.audio:create_app()`. The output is one MP3
-file: the title, then the text, one request per chunk, the pieces joined.
+file: the body of the rewrite output (``spoken.py``), one request per chunk, the
+pieces joined. The title and the brief are spoken by the mp3 step.
 """
 
 import os
@@ -9,7 +10,7 @@ import os
 from google.api_core import exceptions as google_exceptions
 from google.cloud import texttospeech
 
-from linkcast.pipeline.spoken import article_speech
+from linkcast.pipeline.spoken import body_speech
 from linkcast.pipeline.step import StepError, api_error
 from linkcast.pipeline.step import create_app as _create_app
 from linkcast.pipeline.text import TTS_CHUNK_BYTES, chunk_text
@@ -36,7 +37,7 @@ def synthesize(client, voice: str, text: str) -> bytes:
 
 
 def run(ctx, client, voice: str) -> bytes:
-    return synthesize(client, voice, article_speech(ctx.read_input().decode("utf-8")))
+    return synthesize(client, voice, body_speech(ctx.read_input().decode("utf-8")))
 
 
 def build_app(step: str, step_run, bucket=None, client=None):

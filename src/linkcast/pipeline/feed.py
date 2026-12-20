@@ -5,8 +5,9 @@ of the mp3 step; the output file holds the name of the published object. The
 episode carries, as custom metadata, the original title of the article, the
 second line of the extraction output, as ``title`` (#156; with no title, the URL
 of the article) and, since #159, ``source`` (the site name file of the
-extraction, else the host of the URL without ``www.``), ``abstract`` (the file
-of the abstract step, else the brief) and ``url``. The feed service builds the
+extraction, else the host of the URL without ``www.``), ``abstract`` (the brief
+sent with the link, else the brief written by the rewrite step, #191) and
+``url``. The key keeps its name so that the feed service does not change. It builds the
 title and the notes from them. Each value is cut by bytes so that the metadata
 stays well below the 8 KiB limit of Cloud Storage; a URL that is too long is
 left out, never cut. The step also publishes the transcript of the episode
@@ -20,7 +21,7 @@ from urllib.parse import urlsplit
 from google.api_core import exceptions as google_exceptions
 
 from linkcast.pipeline.captions import mp3_seconds, webvtt
-from linkcast.pipeline.spoken import article_speech, spoken_abstract
+from linkcast.pipeline.spoken import body_speech, brief, opening_speech
 from linkcast.pipeline.step import StepError, api_error
 from linkcast.pipeline.step import create_app as _create_app
 
@@ -72,10 +73,11 @@ def episode_source(ctx) -> str:
 
 
 def episode_abstract(ctx) -> str:
-    """The abstract of the abstract step when its file exists, else the brief."""
-    text = read_text(ctx, f"{ctx.environment}/abstract/{ctx.link_id}.txt")
-    if text is None:
-        text = ctx.brief
+    """The brief sent with the link when there is one, else the brief of the rewrite output (line 3)."""
+    text = ctx.brief
+    if not text.strip():
+        rewrite = read_text(ctx, f"{ctx.environment}/rewrite/{ctx.link_id}.txt")
+        text = brief(rewrite) if rewrite is not None else ""
     return cut_bytes(" ".join(text.split()), MAX_ABSTRACT_BYTES)
 
 
@@ -94,15 +96,15 @@ def episode_transcript(ctx, episode: bytes) -> str | None:
     """The text the MP3 was made from, as WebVTT (#182, #188).
 
     None when the rewrite output is missing or the duration cannot be read. The
-    text is what the speech steps speak (``spoken.py``): the abstract or the
-    brief, then the article. The episode is the spoken intro followed by the
-    output of the audio step, so the two are measured apart; if it is not, the
-    text is spread over the whole.
+    text is what the speech steps speak (``spoken.py``): the opening (the title
+    and the brief), then the body. The episode is the spoken opening followed by
+    the output of the audio step, so the two are measured apart; if it is not,
+    the text is spread over the whole.
     """
     rewrite = read_text(ctx, f"{ctx.environment}/rewrite/{ctx.link_id}.txt")
     if rewrite is None:
         return None
-    intro, article = spoken_abstract(ctx), article_speech(rewrite)
+    intro, article = opening_speech(rewrite), body_speech(rewrite)
     try:
         blob = ctx.bucket.blob(f"{ctx.environment}/audio/{ctx.link_id}.mp3")
         audio = blob.download_as_bytes() if blob.exists() else b""

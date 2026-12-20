@@ -136,16 +136,16 @@ On the Mac, in your own terminal, logged in with `gcloud`, from the checkout wit
 ./pipeline-deploy.sh dev
 ```
 
-To deploy only some parts, name them after the environment: `workflow`, `entry`, `digest-reader` or `step:<name>` (one of `extraction`, `rewrite`, `audio`, `abstract`, `mp3`, `feed`), for example `./pipeline-deploy.sh dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when a step image is built or the entry function is deployed (its deploy from source uses it). The rest of this section describes a run with no part, which deploys everything but the digest reader: that part is deployed only when named, only to `dev` for now, after the steps of [digest-reader.md](digest-reader.md).
+To deploy only some parts, name them after the environment: `workflow`, `entry`, `digest-reader` or `step:<name>` (one of `extraction`, `rewrite`, `audio`, `mp3`, `feed`), for example `./pipeline-deploy.sh dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when a step image is built or the entry function is deployed (its deploy from source uses it). The rest of this section describes a run with no part, which deploys everything but the digest reader: that part is deployed only when named, only to `dev` for now, after the steps of [digest-reader.md](digest-reader.md).
 
-The script takes the latest `main`, asks you to type `deploy`, builds the six step images with Cloud Build, deploys the six step services (`linkcast-step-<step>-dev`) with the limits of `config/dev.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then disables Cloud Build again and deletes the buckets that Google creates along the way: the Cloud Build source buckets and the regional logs bucket (named with the project number) after a run that built an image, and the bucket `run-sources-<project id>-<region>` of the function's uploaded source after a run that deployed the function. The deploy of the function from source also creates an Artifact Registry repository `cloud-run-source-deploy`, which the script leaves in place (the teardown removes it). If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
+The script takes the latest `main`, asks you to type `deploy`, builds the five step images with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then disables Cloud Build again and deletes the buckets that Google creates along the way: the Cloud Build source buckets and the regional logs bucket (named with the project number) after a run that built an image, and the bucket `run-sources-<project id>-<region>` of the function's uploaded source after a run that deployed the function. The deploy of the function from source also creates an Artifact Registry repository `cloud-run-source-deploy`, which the script leaves in place (the teardown removes it). If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
 
 ## Pipeline 6: Let the workflow call the steps
 
 After the first deploy, once:
 
 ```bash
-for step in extraction rewrite audio abstract mp3 feed; do
+for step in extraction rewrite audio mp3 feed; do
   gcloud run services add-iam-policy-binding "linkcast-step-$step-dev" \
     --region="$REGION" \
     --member="serviceAccount:${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
@@ -188,14 +188,14 @@ gcloud storage ls "gs://$PIPELINE_BUCKET/dev/**"
 Checks of the skeleton:
 
 - [ ] There are seven files with the link id, one in each of `request/`, `extraction/`, `rewrite/`, `audio/`, `mp3/`, `feed/` and `outcome/`. The `feed/` file has six lines, the request line and one per step, in order, and the `outcome/` file says `processed`.
-- [ ] The tracking rows are `register` `done`, then `started` and `done` for each of the steps called (six, `abstract` only for a link with no brief), then `finish` `processed`.
+- [ ] The tracking rows are `register` `done`, then `started` and `done` for each of the steps called (five), then `finish` `processed`.
 - [ ] In the console, the Firestore document of the link has `status` `processed` and `stage` `feed`.
 - [ ] A link with `mock_reject` in its URL has only the `request/` and `outcome/` files, and no step rows. Its rows are `register` `rejected` and `finish` `rejected`, and its `status` is `rejected`.
 - [ ] A link with `?mock_fail=rewrite:permanent` in its URL has files up to `extraction/`, plus `outcome/`, which says it failed at `rewrite`. It has a `failed` row for `rewrite`, and its `status` is `failed`.
-- [ ] Each step service has the limits of `config/dev.env`: maximum instances 1, for the revision and for the service, and concurrency 8. Expected for each of the six: `1`, `1` and `8`:
+- [ ] Each step service has the limits of `config/dev.env`: maximum instances 1, for the revision and for the service, and concurrency 8. Expected for each of the five: `1`, `1` and `8`:
 
   ```bash
-  for step in extraction rewrite audio abstract mp3 feed; do
+  for step in extraction rewrite audio mp3 feed; do
     gcloud run services describe "linkcast-step-$step-dev" --region="$REGION" --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale",metadata.annotations."run.googleapis.com/maxScale",spec.template.spec.containerConcurrency)'
   done
   ```
@@ -290,9 +290,9 @@ Expected: `202` and the execution id. Within a few minutes:
 
 - [ ] Pages the extraction refuses end the run as `failed extraction: <reason>`, a permanent error (`422`) with no retry: `too short: <n> words` under 150 words (a short login page too), `too long: <n> characters` over 60,000, `paywalled` for a paywall page, `robots.txt disallows` when the site's `robots.txt` forbids the fetch (a `robots.txt` that times out or answers `5xx` does not stop the fetch: the step logs a warning with the host and goes on), `no article text` for a page that is not HTML or has no text to extract, `page too large` for a download over the size limit and `download failed: <status>` for a client error. A `5xx` or timeout of the download is transient (`503`) and is retried; after the retries are used up, the run can also end as `failed extraction: download unavailable: <status>`.
 
-## Pipeline 9: The abstract step (#159)
+## Pipeline 9: The Vertex AI grants (#159)
 
-A link sent without a brief gets an abstract written by Gemini on Vertex AI, from the first 500 characters of the article, by the new step `abstract` (`linkcast-step-abstract-dev`), which runs between `audio` and `mp3` only when the brief is empty. The episode is then titled `<source> - <article title>` and its notes hold the original title as a link to the article, a blank line and the abstract; the abstract (or the brief) is read at the start of the audio. In `prod` the step is a mock like the others. The step needs one more API and two more grants for `STEP_SA`; they change the real project, so you run them. From the shell, once, before the deploy:
+The abstract step of #159, which wrote an Italian abstract of a link sent without a brief, was removed by #191: the brief that the rewrite step writes replaces it ("Pipeline 11"). What stays from it are the API and the two grants that every Gemini call of the pipeline needs, now used by the `rewrite` step. They change the real project, so you run them. From the shell, once, before the first deploy of a Gemini step:
 
 ```bash
 gcloud services enable aiplatform.googleapis.com
@@ -304,51 +304,13 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --role="roles/datastore.viewer" --condition=None
 ```
 
-The three commands are all there is to do here. The first enables `aiplatform.googleapis.com`; the other two give roles to `$STEP_SA`, the service account of the pipeline steps of `dev`, the same one that got the bucket and Cloud Translation grants in "Pipeline 8": `roles/aiplatform.user`, so the `abstract` step can call Gemini, and `roles/datastore.viewer`, read-only, so it can read the document `settings/dev` with the Gemini model, never write. Expected: the first command reports the API enabled; each of the other two prints the project policy, which lists the new binding for the step account, so after the third both bindings are there.
+The first command enables `aiplatform.googleapis.com`; the other two give roles to `$STEP_SA`, the service account of the pipeline steps: `roles/aiplatform.user`, so the step can call Gemini, and `roles/datastore.viewer`, read-only, so it can read the document `settings/<env>` with the Gemini model, never write. Expected: the first command reports the API enabled; each of the other two prints the project policy, which lists the new binding for the step account. `dev` already has them. For `prod`, first run the loading line with `config/prod.env`, then the two grants, only when the rewrite step stops being a mock in `prod`. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
 
-The workflow account also needs to call the new service, as it does for the other steps in "Pipeline 6". After the deploy of the step (the service must exist), once:
-
-```bash
-gcloud run services add-iam-policy-binding "linkcast-step-abstract-dev" \
-  --region="$REGION" \
-  --member="serviceAccount:${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/run.invoker"
-```
-
-Expected: the updated policy of the service, which lists the workflow account as `roles/run.invoker`. Without it the workflow gets `HTTP 403` ("The IAM principal lacks run.routes.invoke") from the step. If you ran `for step in ...` of "Pipeline 6" with the six steps after the deploy, this is already done.
-
-Later, not now: for `prod`, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then run the two grants for the step account of `prod` (`STEP_SA` of `config/prod.env`) only when the step stops being a mock in `prod`. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
-
-Cost: under 0.001 USD of Gemini per link sent without a brief (about 150 tokens in and out at the price of `gemini-3.5-flash-lite`, on the official price page), plus at most 500 characters of Text-to-Speech, about 0.015 USD. A link with a brief costs nothing more.
-
-Deploy, in your own terminal on the Mac, the new step, the workflow (it calls six steps), the entry (the brief is optional) and the other steps, whose images changed too, then the feed service, which builds the new title and notes, as in "Pipeline 5" and "Updating the service" of [setup.md](setup.md#updating-the-service):
-
-```bash
-./pipeline-deploy.sh dev
-./gcp-deploy.sh dev
-```
-
-Then send two links of at least 150 words, one with a brief and one without:
-
-```bash
-scripts/send-link.sh "https://example.com/an-article" "A short brief"
-scripts/send-link.sh "https://example.com/another-article"
-```
-
-- [ ] Both links end as `processed`. The pipeline bucket has `abstract/<link id>.txt` for the link without a brief only, and `extraction/<link id>.site.txt` for both:
-
-  ```bash
-  gcloud storage ls "gs://$PIPELINE_BUCKET/dev/**"
-  ```
-
-- [ ] In the podcast app (Castamatic) both episodes are titled `<site name> - <article title>` (the host of the address when the page names no site), and the notes show the original title as a clickable link to the article, a blank line and the abstract: the brief for the first link, an Italian summary for the second. If the link is not clickable in the app, note it on issue #159: the feed service can add `content:encoded` with the same HTML.
-- [ ] The audio of both starts with the abstract, then the article. A link with a brief does not call Gemini.
-- [ ] The Gemini model is a setting: `./linkcast-ctl.sh settings show --env dev` prints it (`default` from `config/dev.env` until you set one), and `./linkcast-ctl.sh settings set abstract_model <model id> --env dev` changes it with no deploy ([ctl.md](ctl.md)).
-- [ ] If an episode has no abstract and the log of `linkcast-step-abstract-dev` has `abstract <link id> empty: HTTP 403` (or `404`, `401`), the role or the model id is wrong: check the two grants above and the model of `settings show`. An empty abstract never fails the episode. A `403` from Workflows itself ("The IAM principal lacks run.routes.invoke") that fails the run at the step is another cause: the `roles/run.invoker` grant of `$WORKFLOW_SA` on `linkcast-step-abstract-dev` above is missing.
+The episode is titled `<source> - <article title>`, and its notes hold the original title as a link to the article, a blank line and a summary: the brief sent with the link when there is one, else the brief the rewrite step wrote. The site name comes from `extraction/<link id>.site.txt`.
 
 ## Pipeline 10: The rewrite step (#177)
 
-The step `rewrite` (`linkcast-step-rewrite-dev`) replaces the translation: Gemini on Vertex AI writes the article in Italian for listening, one request per chunk of about 4,000 characters, and Cloud Translation is no longer used. The extraction now also writes `extraction/<link id>.blocks.json`, the article by kind of block, which the rewrite reads. No new API and no new role: the step uses `roles/aiplatform.user` and `roles/datastore.viewer` of `$STEP_SA` from "Pipeline 9" (the model is the setting `rewrite_model`, default `REWRITE_MODEL` of `config/<env>.env`, `gemini-3.8-flash` on the `global` location). In `prod` it stays a mock.
+The step `rewrite` (`linkcast-step-rewrite-dev`) replaces the translation: Gemini on Vertex AI writes the article in Italian for listening, and Cloud Translation is no longer used. Since #191 the text is a brief and a body written by a chain of requests, as "Pipeline 11" describes; the first version of the step, which rewrote the whole article chunk by chunk, is in the Git history. The extraction now also writes `extraction/<link id>.blocks.json`, the article by kind of block, which the rewrite reads. No new API and no new role: the step uses `roles/aiplatform.user` and `roles/datastore.viewer` of `$STEP_SA` from "Pipeline 9" (the model is the setting `rewrite_model`, default `REWRITE_MODEL` of `config/<env>.env`, `gemini-3.8-flash` on the `global` location). In `prod` it stays a mock.
 
 **What you deploy**, in your own terminal on the Mac, in this order so that no episode fails in between. First the extraction (it writes the blocks file) and the new step; the running workflow still calls the old steps:
 
@@ -379,13 +341,13 @@ Expected: the updated policy, with the workflow account as `roles/run.invoker`. 
 scripts/send-link.sh "https://example.com/an-article" "A short brief"
 ```
 
-- [ ] The run ends as `processed`. The pipeline bucket has `extraction/<link id>.blocks.json` and `rewrite/<link id>.txt` (request line, Italian title, Italian text) and no `translation/` file:
+- [ ] The run ends as `processed`. The pipeline bucket has `extraction/<link id>.blocks.json` and `rewrite/<link id>.txt` (request line, Italian title, brief, body) and no `translation/` file:
 
   ```bash
   gcloud storage ls "gs://$PIPELINE_BUCKET/dev/**"
   ```
 
-- [ ] The Firestore document of the link has `metadata` with, per chunk, `rewrite_chunk_<n>_sentences`, `_cap`, `_omitted`, `_list_valid`, `_within_cap`, `_chars_in` and `_chars_out`, and `rewrite_chunks`. Read the numbers after a few weeks of episodes: the omitted sentences are the ones the model declares, and the characters in and out show a shortening it did not declare. The step never asks again and never changes the text.
+- [ ] The Firestore document of the link has `metadata` with the numbers of the step, listed in "Pipeline 11".
 - [ ] The episode reads like a text written for the ear, in Italian, with the title in Italian (the feed still shows the original title).
 - [ ] A failure shows as `failed rewrite: <reason>` with no article text: `rewrite blocked: RECITATION` (or `SAFETY`) is permanent (`422`, no fallback); an empty, truncated or unreadable answer, `429`, `5xx` and timeouts are `503` and are retried. `rewrite failed: HTTP 403` or `404` means the role or the model id is wrong: check "Pipeline 9" and `./linkcast-ctl.sh settings show --env dev`.
 - [ ] The model changes with no deploy: `./linkcast-ctl.sh settings set rewrite_model <model id> --env dev` ([ctl.md](ctl.md)).
@@ -401,6 +363,64 @@ gcloud services disable translate.googleapis.com
 ```
 
 Expected: the service deleted, the project policy without the Cloud Translation binding for the step account, the API disabled. The old files `translation/<link id>.txt` in the pipeline bucket stay until you reset the environment.
+
+## Pipeline 11: The spoken text as a brief and a body (#191)
+
+Issue #191 changes what the episode says. The rewrite step writes the text with a chain of seven requests to Gemini (an eighth one shortens a body over 880 words): first the title and the context, then the approach, the implementations, the results, the limits and the open questions, which make the body, and last a brief of four short fields (who made it, what is new, how mature it is, the key result). The brief is spoken first, after the title, then the body. The brief sent with the link is no longer spoken: it goes into the episode notes, and without one the notes show the new brief. The abstract step of #159 is removed, so the workflow calls five steps. The design is in the issue #192. No new API and no new grant: the step uses the roles of "Pipeline 9". The step also saves `rewrite/<link id>.sections.json`, the answer to each request with its tokens, which you read to compare two versions of the prompts.
+
+Run it in this order. Load the variables first, as in "Loading the variables" of [setup.md](setup.md), with `config/dev.env`.
+
+**1. Check that `dev` runs the rewrite of #177.** The Firestore document of a recent episode (console, collection `links`) must have `rewrite_chunks` in its `metadata`. If it does not, deploy the current `main` first (`./pipeline-deploy.sh dev`), before you merge the pull request of #191.
+
+**2. Baseline, before the deploy.** Send the five test links while `dev` still runs the rewrite of #177: they are "today's episodes" for the comparison, and after the deploy they can no longer be made. Always without a brief, with the command at the end of this section. Wait until the five episodes are in the feed (the podcast app after a refresh, or `gcloud storage ls "gs://$BUCKET_NAME/dev/"`).
+
+**3. Deploy**, with no run in progress, because the shape of `rewrite/<link id>.txt` changes. In your own terminal on the Mac, in one command (the steps and the workflow must change together):
+
+```bash
+./pipeline-deploy.sh dev step:rewrite step:audio step:mp3 step:feed workflow
+```
+
+Expected: the four services and the workflow deployed. No new grant is needed: the workflow account already calls these services.
+
+**4. Second round.** Send the same five links again with the same command. Each run has its own link id, so the episodes of the baseline stay in the feed; the titles may be the same, so tell the two rounds apart by publication date. Each round counts as 5 episodes of the daily limit of `dev`, which is 50.
+
+**5. Comparison.** Listen to the two rounds in Castamatic, which shows the transcript of the private feed. The old episodes have no saved sections, so between the two rounds the comparison is by ear. Then read the saved answers and the numbers of the second round:
+
+```bash
+gcloud storage cat "gs://$PIPELINE_BUCKET/dev/rewrite/<link id>.sections.json"
+```
+
+and in the console the `metadata` of the link in Firestore: `rewrite_prompt_version`, `rewrite_article_words`, `rewrite_requests` (7, or 8 with a shortening), `rewrite_words` and `rewrite_over_ceiling` (more than 1,000 words), `rewrite_words_<field>` for the ten fields (0 means absent), `rewrite_marks` (the characters that the punctuation rule forbids, only counted), and `rewrite_tokens_in`, `rewrite_tokens_cached`, `rewrite_tokens_out`. A `rewrite_tokens_cached` of 0 on a long article means the automatic cache of the model is not working; below about 6,000 tokens it is expected. After a later change of the prompts, send the five links once more and compare the saved answers and the numbers first, then by ear.
+
+Checks:
+
+- [ ] The five links of the second round end as `processed`, with five tracking steps each.
+- [ ] The episode opens with the Italian title and a brief of about 20 to 30 seconds, then the body; a field the article does not cover is simply not said; no figure or name in it is missing from the article.
+- [ ] The episode is under about five minutes (`rewrite_words` under 1,000). The article of the test set that is only an abstract of a paper gives a short text with some empty fields.
+- [ ] The transcript in Castamatic is the same text as the audio, with the brief and the body in order.
+- [ ] A failure shows as `failed rewrite: <reason>` with no article text: `rewrite has no body` or `rewrite blocked: ...` is permanent (`422`); an unusable answer, `429`, `5xx`, a timeout or `rewrite out of time` are `503` and are retried, resuming from `sections.json`.
+
+The command of both rounds, from the repository root. It sends to `dev`, without a brief, and prints one `202 execution=...` line per link:
+
+```bash
+for url in \
+  "https://www.anthropic.com/research/migrating-api-to-rust" \
+  "https://huggingface.co/blog/training-swarms" \
+  "https://deepmind.google/blog/interpreting-mass-spectra-with-google-antigravity/" \
+  "https://huggingface.co/blog/ggml-org/llamacpp-amd-bench" \
+  "https://huggingface.co/papers/2611.28947"
+do
+  scripts/send-link.sh "$url"
+done
+```
+
+**Optional, when you no longer need it:** the service of the removed abstract step stays in the project, unused. Delete it with:
+
+```bash
+gcloud run services delete linkcast-step-abstract-dev --region="$REGION" --quiet
+```
+
+Expected: the service deleted. Nothing calls it any more, and leaving it costs nothing but clutter. The old files `abstract/<link id>.txt` stay in the pipeline bucket until you reset the environment.
 
 ## Sending links from the digest
 
@@ -666,10 +686,11 @@ gcloud storage ls "gs://$BUCKET_NAME/"
 Only if you want to remove the skeleton. The lines are for `dev`; if `prod` was set up, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then run again the lines that name `dev`, with `prod` in place of `dev`, and the lines that use the secret and account variables (`$STEP_SA`, `$API_SECRET_NAME` and the other names), which now point to `prod`:
 
 ```bash
-for step in extraction rewrite audio abstract mp3 feed; do
+for step in extraction rewrite audio mp3 feed; do
   gcloud run services delete "linkcast-step-$step-dev" --region="$REGION" --quiet
 done
 gcloud run services delete linkcast-step-translation-dev --region="$REGION" --quiet
+gcloud run services delete linkcast-step-abstract-dev --region="$REGION" --quiet
 gcloud run services delete linkcast-entry-dev --region="$REGION" --quiet
 gcloud workflows delete linkcast-episode-dev --location="$REGION" --quiet
 bq rm -r -f --dataset "${PROJECT_ID}:linkcast"

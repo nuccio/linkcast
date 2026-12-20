@@ -139,24 +139,34 @@ def test_source_falls_back_to_the_host_without_www(files):
     assert published({**extraction("T"), **files}, url="https://blog.example.com/p")["source"] == "blog.example.com"
 
 
-def test_the_generated_abstract_wins_over_the_brief():
-    files = {**extraction("T"), f"dev/abstract/{LINK_ID}.txt": "Un riassunto\ngenerato."}
-    assert published(files, brief="")["abstract"] == "Un riassunto generato."
+def with_brief_line(brief):
+    """A rewrite output whose line 3 is ``brief``."""
+    return {f"dev/rewrite/{LINK_ID}.txt": f"{URL} x\nTitolo\n{brief}\nUn corpo."}
 
 
-def test_an_empty_abstract_file_leaves_the_key_out():
-    files = {**extraction("T"), f"dev/abstract/{LINK_ID}.txt": ""}
+def test_the_brief_sent_with_the_link_is_in_the_notes_and_wins_over_the_new_brief():
+    files = {**extraction("T"), **with_brief_line("Un nuovo brief.")}
+    assert published(files, brief="a brief sent")["abstract"] == "a brief sent"
+
+
+def test_without_a_brief_sent_the_notes_have_line_3_of_the_rewrite_output():
+    files = {**extraction("T"), **with_brief_line("Un riassunto  scritto.")}
+    assert published(files, brief="")["abstract"] == "Un riassunto scritto."
+    assert published(files, brief="  ")["abstract"] == "Un riassunto scritto."
+
+
+def test_an_empty_line_3_and_no_brief_leaves_the_key_out():
+    files = {**extraction("T"), **with_brief_line("")}
     assert "abstract" not in published(files, brief="")
 
 
-def test_no_brief_and_no_abstract_file_leaves_the_key_out():
+def test_no_brief_and_no_rewrite_output_leaves_the_key_out():
     assert "abstract" not in published(extraction("T"), brief="")
 
 
 def test_values_are_cut_by_bytes_on_a_character_boundary():
-    files = {**extraction("\u00e8" * 400), **site("\u00e8" * 300),
-             f"dev/abstract/{LINK_ID}.txt": "\u00e8" * 2000}
-    metadata = published(files)
+    files = {**extraction("\u00e8" * 400), **site("\u00e8" * 300), **with_brief_line("\u00e8" * 2000)}
+    metadata = published(files, brief="")
     assert metadata["title"] == "\u00e8" * 400  # 800 bytes, under both cuts
     assert metadata["source"] == "\u00e8" * 100
     assert metadata["abstract"] == "\u00e8" * 750
@@ -164,10 +174,9 @@ def test_values_are_cut_by_bytes_on_a_character_boundary():
 
 
 def test_worst_case_metadata_stays_below_the_limit():
-    files = {**extraction("\U0001f600" * 500), **site("\U0001f600" * 300),
-             f"dev/abstract/{LINK_ID}.txt": "\U0001f600" * 2000}
+    files = {**extraction("\U0001f600" * 500), **site("\U0001f600" * 300), **with_brief_line("\U0001f600" * 2000)}
     url = "https://x.example/" + "a" * 1900
-    metadata = published(files, url=url)
+    metadata = published(files, url=url, brief="")
     total = sum(len(k.encode()) + len(v.encode()) for k, v in metadata.items())
     assert len(metadata["title"].encode()) <= 2000 and metadata["url"] == url
     assert total < 8 * 1024 - 1000
@@ -259,12 +268,13 @@ def test_real_step_publishes_through_the_app(monkeypatch):
 
 # The transcript of the episode (#182): the text the MP3 was made from, as WebVTT (#188).
 
-REWRITE = f"{URL} a brief\nTitle text\nPrimo paragrafo.\nSecondo paragrafo."
+REWRITE = f"{URL} a brief\nTitle text\nUn brief scritto.\nPrimo paragrafo.\nSecondo paragrafo."
 FRAME = bytes([0xFF, 0xF3, 0x84, 0xC4]) + b"\0" * 188  # an MP3 frame of 24 ms
-ARTICLE = ["Title text.", "Primo paragrafo.", "Secondo paragrafo."]
+OPENING = ["Title text.", "Un brief scritto."]
+BODY = ["Primo paragrafo.", "Secondo paragrafo."]
 
 
-def episode(env="dev", intro=100, article=1000, brief="a brief", extra=None, audio_output=True):
+def episode(env="dev", intro=100, article=1000, brief="a brief", extra=None, audio_output=True):  # noqa: E501
     """A link ready to publish; ``intro`` and ``article`` are numbers of frames."""
     files = {f"{env}/rewrite/{LINK_ID}.txt": REWRITE, **(extra or {})}
     if audio_output:
@@ -289,36 +299,35 @@ def cues(ctx):
     return [tuple(block.strip().split("\n")) for block in blocks]
 
 
-def test_transcript_is_the_brief_then_the_title_and_the_text():
-    assert [text for _, text in cues(episode())] == ["a brief", *ARTICLE]
+def test_transcript_is_the_title_the_brief_and_the_body():
+    assert [text for _, text in cues(episode())] == [*OPENING, *BODY]
 
 
-def test_transcript_has_the_abstract_instead_of_the_brief_when_there_is_one():
-    ctx = episode(extra={f"dev/abstract/{LINK_ID}.txt": "  Un riassunto.\n"})
-    assert [text for _, text in cues(ctx)] == ["Un riassunto.", *ARTICLE]
+def test_the_brief_sent_with_the_link_is_not_in_the_transcript():
+    assert "a brief" not in [text for _, text in cues(episode(brief="a brief"))]
 
 
-def test_transcript_has_no_intro_when_the_brief_is_empty():
-    found = cues(episode(intro=0, brief=""))
-    assert [text for _, text in found] == ARTICLE
+def test_transcript_has_only_the_title_when_the_brief_is_empty():
+    rewrite = {f"dev/rewrite/{LINK_ID}.txt": f"{URL} a brief\nTitle text\n\nPrimo paragrafo.\nSecondo paragrafo."}
+    assert [text for _, text in cues(episode(extra=rewrite))] == ["Title text.", *BODY]
+
+
+def test_transcript_without_a_title_and_a_brief_is_the_body_alone():
+    rewrite = {f"dev/rewrite/{LINK_ID}.txt": f"{URL} a brief\n\n\nOnly text."}
+    assert cues(episode(intro=0, extra=rewrite)) == [("00:00:00.000 --> 00:00:24.000", "Only text.")]
+
+
+def test_the_opening_has_its_own_duration_and_the_body_that_of_the_audio_file():
+    found = cues(episode())  # 100 frames of 24 ms for the opening, 1,000 for the body
     assert found[0][0].startswith("00:00:00.000 --> ")
-
-
-def test_transcript_without_a_title_is_the_text_alone():
-    ctx = episode(intro=0, brief="", extra={f"dev/rewrite/{LINK_ID}.txt": f"{URL} a brief\n\nOnly text."})
-    assert cues(ctx) == [("00:00:00.000 --> 00:00:24.000", "Only text.")]
-
-
-def test_the_article_starts_where_its_audio_starts_and_ends_with_the_episode():
-    found = cues(episode())
-    assert found[0][0] == "00:00:00.000 --> 00:00:02.400"
-    assert found[1][0].startswith("00:00:02.400 --> ")
+    assert found[1][0].endswith(" --> 00:00:02.400")
+    assert found[2][0].startswith("00:00:02.400 --> ")
     assert found[-1][0].endswith(" --> 00:00:26.400")
 
 
 def test_without_the_audio_output_the_text_is_spread_over_the_episode():
     found = cues(episode(audio_output=False))
-    assert [text for _, text in found] == ["a brief", *ARTICLE]
+    assert [text for _, text in found] == [*OPENING, *BODY]
     assert found[0][0].startswith("00:00:00.000 --> ")
     assert found[-1][0].endswith(" --> 00:00:26.400")
 
@@ -383,6 +392,6 @@ def test_the_transcript_is_exactly_what_the_speech_steps_speak():
     objects[f"dev/mp3/{LINK_ID}.mp3"] = mp3.run(ctx, client, "voice")
     ctx.input_name = f"dev/mp3/{LINK_ID}.mp3"
     found = cues(ctx)
-    article, intro = (call["input"].text for call in client.calls)
-    assert "\n".join(text for _, text in found) == f"{intro}\n{article}"
-    assert found[1][0].startswith("00:00:00.168 --> ")  # "a brief" is 7 frames
+    body, opening = (call["input"].text for call in client.calls)
+    assert "\n".join(text for _, text in found) == f"{opening}\n{body}"
+    assert found[1][0].startswith("00:00:00.273 --> ")  # the opening is 29 frames, the title 11 of its 28 characters
