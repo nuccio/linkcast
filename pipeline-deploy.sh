@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Deploys one environment of the pipeline (dev or prod): builds the five step
-# images with Cloud Build, deploys the five step services, the workflow and the
-# entry function, runs the checks and cleans up. Run only by the maintainer, in a
+# Deploys one environment of the pipeline (dev or prod): builds the one step image
+# (shared by the five steps) with Cloud Build, deploys the five step services, the
+# workflow and the entry function, runs the checks and cleans up. Run only by the maintainer, in a
 # terminal; see "Pipeline" in infra/pipeline.md.
 # Usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [digest-reader] [step:<name>]...
 # With no part it deploys everything but the digest reader; with parts, only
@@ -72,7 +72,7 @@ SEL_STEPS=""
 DEPLOY_WORKFLOW=0
 DEPLOY_ENTRY=0
 DEPLOY_DIGEST=0
-# Cloud Build is needed to build the step images and by the deploy from source.
+# Cloud Build is needed to build the step image and by the deploy from source.
 NEED_BUILD_API=0
 PROJECT_NUMBER=""
 CHECK_FAILED=0
@@ -246,7 +246,7 @@ step_confirm() {
     for step in $SEL_STEPS; do
       case ",$MOCK_STEPS," in *",$step,"*) ;; *) real="$real $step" ;; esac
     done
-    say "  - the step services (images built from this commit with Cloud Build):$SEL_STEPS"
+    say "  - the step services (one image built from this commit with Cloud Build):$SEL_STEPS"
     say "    real code (not in MOCK_STEPS):${real:- none}"
   fi
   if (( DEPLOY_WORKFLOW )); then
@@ -444,27 +444,27 @@ step_build() {
   fi
   COMMIT=$(git rev-parse --short=12 HEAD)
   ( umask 022; git archive HEAD | tar -x -C "$SRC" )
-  local step attempts
-  for step in $SEL_STEPS; do
-    attempts=0
-    progress "Building image linkcast-step-${step}:${COMMIT} (usually 1-2 minutes)..."
-    say "log: $LOGDIR/build-${step}.log"
+  # One image for every step: the step is chosen at deploy time with the variable STEP.
+  if [[ -n $SEL_STEPS ]]; then
+    local attempts=0
+    progress "Building image linkcast-pipeline:${COMMIT} (usually 1-2 minutes)..."
+    say "log: $LOGDIR/build.log"
     while true; do
       if gcloud builds submit "$SRC" --config "$SRC/src/linkcast/pipeline/cloudbuild.yaml" \
-        --substitutions="_DOCKERFILE=src/linkcast/pipeline/dockerfiles/${step}.Dockerfile,_IMAGE=${IMAGE_REPO}/linkcast-step-${step}:${COMMIT}" \
-        --region "$REGION" --project "$PROJECT_ID" >"$LOGDIR/build-${step}.log" 2>&1; then
+        --substitutions="_IMAGE=${IMAGE_REPO}/linkcast-pipeline:${COMMIT}" \
+        --region "$REGION" --project "$PROJECT_ID" >"$LOGDIR/build.log" 2>&1; then
         break
       fi
-      if grep -q 'PERMISSION_DENIED' "$LOGDIR/build-${step}.log" && (( attempts < 3 )); then
+      if grep -q 'PERMISSION_DENIED' "$LOGDIR/build.log" && (( attempts < 3 )); then
         attempts=$((attempts + 1))
         say "build: PERMISSION_DENIED right after enabling the API; retry $attempts of 3 in 60 seconds"
         sleep 60
       else
-        die "the build of the $step image failed"
+        die "the build of the step image failed"
       fi
     done
     progress_done
-  done
+  fi
 }
 
 fill_missing_urls() {
@@ -503,11 +503,11 @@ step_deploy() {
     progress "Deploying the service linkcast-step-${step}-${ENVIRONMENT} and reading it back (usually 1-2 minutes)..."
     say "log: $LOGDIR/deploy-${step}.log"
     gcloud run deploy "linkcast-step-${step}-${ENVIRONMENT}" \
-      --image="${IMAGE_REPO}/linkcast-step-${step}:${COMMIT}" \
+      --image="${IMAGE_REPO}/linkcast-pipeline:${COMMIT}" \
       --region="$REGION" --project "$PROJECT_ID" \
       --service-account="${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
       --no-allow-unauthenticated \
-      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@MOCK_STEPS=${MOCK_STEPS}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@TTS_VOICE=${TTS_VOICE}@REWRITE_MODEL=${REWRITE_MODEL}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}" \
+      --set-env-vars="^@^STEP=${step}@ENVIRONMENT=${ENVIRONMENT}@MOCK_STEPS=${MOCK_STEPS}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@TTS_VOICE=${TTS_VOICE}@REWRITE_MODEL=${REWRITE_MODEL}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}" \
       --timeout=600 \
       --min-instances=0 --max-instances="$STEP_MAX_INSTANCES" --max="$STEP_MAX_INSTANCES" --concurrency="$STEP_CONCURRENCY" \
       --memory=512Mi --cpu=1 --cpu-throttling \
