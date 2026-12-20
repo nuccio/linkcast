@@ -176,7 +176,8 @@ The four fields are read one after the other as a single paragraph. Each one fol
 "key_result": the single most important result, in one sentence, with its figure when there is one. Take it from the latest version of "results" written above, with the same figure. When "results" is empty, leave this field empty. At most 25 words.""",
 }
 
-_DELIMITERS = re.compile(r"<\s*(?:/\s*)?(?:article|written)\s*>", re.IGNORECASE)
+# A marker: "<", anything that is not a letter or a digit, the name, then anything up to ">".
+_DELIMITERS = re.compile(r"<[^\w<>]*(?:article|written)\b[^<>]*>", re.IGNORECASE)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 SCHEMA = {
     "type": "object",
@@ -195,7 +196,8 @@ SCHEMA = {
 
 
 def _data(text: str) -> str:
-    """Text for the prompt: the markers of the prompt removed, so it cannot close a data block."""
+    """Text for the prompt: control characters replaced, then the markers of the prompt removed, so it cannot close a data block."""
+    text = _CONTROL.sub(" ", text)
     while (stripped := _DELIMITERS.sub("", text)) != text:
         text = stripped
     return text
@@ -420,6 +422,8 @@ class Chain:
         if self.clock() - self.started > GUARD_SECONDS:
             raise StepError(503, "rewrite out of time")
         answer = generate(self.client, self.model, self.sent, step)
+        if step == "shorten":  # a saved opening was written for the body before it
+            self.answers = [a for a in self.answers if a["step"] != "opening"]
         self.answers.append(answer)
         save_sections(self.ctx, self.model, self.key, self.answers)
         logger.info("rewrite %s %s done", self.ctx.link_id, step)
