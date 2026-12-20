@@ -81,9 +81,11 @@ def chunk_blocks(blocks, target: int = REWRITE_CHUNK_CHARS) -> list[list]:
     """Group blocks (with ``kind`` and ``text``) in runs of whole blocks near ``target`` characters.
 
     The next block is added while that brings the length closer to the target.
-    Code, tables and captions do not count (they have no numbered sentence, so a chunk of them alone would have nothing to rewrite): they stay with the chunk they fall in. Only a
-    block longer than the target is split, at sentence ends (``chunk_text``,
-    whose limit is in bytes: the same for ASCII, safely lower for other text).
+    Code, tables and captions do not count (they have no numbered sentence, so
+    a chunk of them alone would have nothing to rewrite): they stay with the
+    chunk they fall in. Only a block longer than the target is split, at
+    sentence ends (``chunk_text``, whose limit is in bytes: the same for ASCII,
+    safely lower for other text).
     """
     pieces = []
     for block in blocks:

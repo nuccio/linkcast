@@ -330,7 +330,7 @@ def test_the_first_paragraph_is_not_in_the_context_when_only_a_part_of_it_is_in_
 
 
 def test_the_instruction_says_to_rewrite_all_of_the_article_even_if_it_is_in_the_context():
-    assert "even when it also appears in the context" in rewrite.SYSTEM_INSTRUCTION
+    assert "even when it also appears in the context, apart from the omissions allowed below" in rewrite.SYSTEM_INSTRUCTION
 
 
 def test_a_quote_with_no_named_speaker_is_not_given_one():
@@ -372,3 +372,13 @@ def test_the_service_answers_with_the_output_and_the_metadata(monkeypatch):
     assert response.status_code == 200 and body["output"] == f"dev/rewrite/{LINK_ID}.txt"
     assert body["metadata"]["rewrite_chunk_1_sentences"] == 11
     assert ctx.bucket.objects[body["output"]].decode().startswith(f"{URL} brief\nTitolo\n")
+
+
+def test_prompt_delimiter_removal_is_linear_on_long_runs_of_spaces():
+    import time
+
+    texts = ["<" + " " * 50_000, "<" + " " * 50_000 + "/", "<" + " " * 30_000 + "article" + " " * 30_000]
+    start = time.monotonic()
+    for text in texts:
+        assert rewrite._data(text) == text
+    assert time.monotonic() - start < 2
