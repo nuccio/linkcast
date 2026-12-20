@@ -102,3 +102,11 @@ def test_only_a_block_longer_than_the_target_is_split_at_sentence_ends():
 
 def test_no_blocks_no_chunks():
     assert chunk_blocks([]) == []
+
+
+def test_captions_travel_with_their_neighbours_and_never_make_a_chunk_of_their_own():
+    blocks = [para(4000)] + [Block("caption", "c" * 100) for _ in range(60)]
+    chunks = chunk_blocks(blocks)
+    assert len(chunks) == 1 and len(chunks[0]) == 61
+    blocks = [para(4000), para(4000)] + [Block("caption", "c" * 100) for _ in range(60)]
+    assert all(any(b.kind == "paragraph" for b in chunk) for chunk in chunk_blocks(blocks))

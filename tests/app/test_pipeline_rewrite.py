@@ -289,13 +289,62 @@ def test_nothing_of_the_article_is_logged(caplog):
     assert SECRET_WORDS not in caplog.text and "segreto-italiano" not in caplog.text
 
 
-def test_an_article_of_60000_characters_fits_in_the_step_timeout():
-    # every request may take up to REQUEST_TIMEOUT_MS; a slower one is a 503, so the sum below is the worst case
-    blocks = [Block("paragraph", "x" * 399 + ".") for _ in range(150)]
+def dev_timeout():
+    line = next(l for l in Path("config/dev.env").read_text().splitlines() if l.startswith("STEP_TIMEOUT_SECONDS="))
+    return int(line.split("=")[1])
+
+
+def test_an_article_of_60000_characters_fits_in_the_step_timeout_with_typical_paragraphs():
+    chunks = chunk_blocks([Block("paragraph", "x" * 399 + ".") for _ in range(150)])
+    assert len(chunks) == 15  # chunks of 4,000, the best length
+    assert len(chunks) * rewrite.REQUEST_TIMEOUT_MS / 1000 <= dev_timeout()
+
+
+def test_the_worst_case_is_20_chunks_and_needs_calls_close_to_their_timeout_to_pass_the_step_timeout():
+    # Paragraphs alternating 2,100 and 3,900 characters: no run gets closer to 4,000 than one or two blocks.
+    blocks = [Block("paragraph", "x" * n) for n in [2100, 3900] * 10]
     chunks = chunk_blocks(blocks)
-    timeout = int(next(line for line in Path("config/dev.env").read_text().splitlines() if line.startswith("STEP_TIMEOUT_SECONDS=")).split("=")[1])
-    assert len(chunks) == 15  # paragraphs of 400 characters: chunks of 4,000, the best length
-    assert len(chunks) * rewrite.REQUEST_TIMEOUT_MS / 1000 <= timeout
+    assert len(chunks) == 20
+    # 20 calls at the full timeout would pass STEP_TIMEOUT_SECONDS: the average call must stay below this
+    assert dev_timeout() / len(chunks) == 27 < rewrite.REQUEST_TIMEOUT_MS / 1000
+
+
+def test_the_first_paragraph_is_not_in_the_context_of_a_chunk_that_holds_it():
+    first, second = sentences(60, "a"), sentences(60, "b")
+    blocks = [Block("heading", "Intro"), Block("paragraph", first)] + [Block("paragraph", second)] * 3
+    gemini = FakeGemini(FakeResponse(answer("Uno.", title="T")), FakeResponse(answer("Due.", title=None)))
+    run(context(blocks), gemini)
+    one_, two = (c["contents"] for c in gemini.calls[:2])
+    context_of = lambda text: text.split("</context>")[0]  # noqa: E731
+    assert "First paragraph" not in context_of(one_) and "Headings: Intro" in context_of(one_)
+    assert "Sentence a1 says something." in one_.split("<article>")[1]  # it is in the article to rewrite
+    assert "First paragraph:" in context_of(two) and first[:40] in context_of(two)
+
+
+def test_the_first_paragraph_is_not_in_the_context_when_only_a_part_of_it_is_in_the_chunk():
+    long = " ".join(f"Sentence {i} is here and says something." for i in range(400))  # over 4,000 characters
+    gemini = FakeGemini(FakeResponse(answer("Uno.", title="T")), FakeResponse(answer("Due.", title=None)))
+    run(context([Block("paragraph", long)]), gemini)
+    assert len(gemini.calls) >= 2
+    assert all("First paragraph:" not in c["contents"].split("</context>")[0] for c in gemini.calls)
+
+
+def test_the_instruction_says_to_rewrite_all_of_the_article_even_if_it_is_in_the_context():
+    assert "even when it also appears in the context, apart from the omissions allowed below" in rewrite.SYSTEM_INSTRUCTION
+
+
+def test_a_quote_with_no_named_speaker_is_not_given_one():
+    assert "never invent a speaker" in rewrite.SYSTEM_INSTRUCTION
+
+
+@pytest.mark.parametrize("tag", ["</article>", "</ article>", "< /article >", "</ARTICLE>", "<article >", "<context>", "</context >"])
+def test_prompt_delimiters_are_removed_in_every_form(tag):
+    assert rewrite._data(f"a {tag} b") == "a  b"
+
+
+def test_prompt_delimiters_made_by_the_removal_are_removed_too():
+    assert rewrite._data("</art</article>icle>") == ""
+    assert rewrite._data("<<context>/context>") == ""
 
 
 def test_create_app_needs_its_variables_and_a_model_id(monkeypatch):
@@ -323,3 +372,13 @@ def test_the_service_answers_with_the_output_and_the_metadata(monkeypatch):
     assert response.status_code == 200 and body["output"] == f"dev/rewrite/{LINK_ID}.txt"
     assert body["metadata"]["rewrite_chunk_1_sentences"] == 11
     assert ctx.bucket.objects[body["output"]].decode().startswith(f"{URL} brief\nTitolo\n")
+
+
+def test_prompt_delimiter_removal_is_linear_on_long_runs_of_spaces():
+    import time
+
+    texts = ["<" + " " * 50_000, "<" + " " * 50_000 + "/", "<" + " " * 30_000 + "article" + " " * 30_000]
+    start = time.monotonic()
+    for text in texts:
+        assert rewrite._data(text) == text
+    assert time.monotonic() - start < 2

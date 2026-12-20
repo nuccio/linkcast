@@ -116,7 +116,7 @@ The Firestore document `settings/<env>` holds the run-time settings, which chang
    ./linkcast-ctl.sh settings set rewrite_model <model id> --env dev
    ```
 
-   The abstract step reads it on every call, so the next link uses it. A wrong model id gives episodes with no abstract (the step logs `abstract <link id> empty: HTTP 404`): set the right one, or go back to the default by deleting the field `abstract_model` in the Firestore console.
+   The abstract step reads it on every call, so the next link uses it. A wrong model id gives episodes with no abstract (the step logs `abstract <link id> empty: HTTP 404`): set the right one, or go back to the default by deleting the field `abstract_model` in the Firestore console. A wrong `rewrite_model` is worse: the rewrite step has no fallback, so the episode fails (`failed rewrite: rewrite failed: HTTP 404`, or `403`) until you set the right model or delete the field `rewrite_model`.
 
 `reset all` does not delete `settings/<env>`: settings are not data of the episodes. `reset work` deletes the pipeline objects under `<env>/`, so the files `extraction/<link id>.site.txt`, `extraction/<link id>.blocks.json`, `rewrite/<link id>.txt` and `abstract/<link id>.txt` go with them.
 

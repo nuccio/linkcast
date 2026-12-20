@@ -403,3 +403,26 @@ def test_mocked_extraction_builds_no_http_client(monkeypatch):
     monkeypatch.setenv("MOCK_STEPS", "extraction")
     monkeypatch.setenv("PIPELINE_BUCKET", "a-bucket")
     assert extraction.create_app(FakeBucket()) is not None
+
+
+def test_figures_of_a_page_with_main_and_article_are_read_once():
+    html = (
+        "<html><body><main><article><p>Intro text.</p><figure><img src='a.png' alt='An invented chart'>"
+        "<figcaption>Chart caption</figcaption></figure>" + TABLE_HTML + "</article></main></body></html>"
+    )
+    tree = trafilatura.utils.load_html(html.encode())
+    kinds = [(b.kind, b.text) for _, b in extraction._figures(tree)]
+    assert kinds == [
+        ("caption", "An invented chart"),
+        ("caption", "Chart caption"),
+        ("table", "Region | Rise\nNorth | 4%"),
+    ]
+
+
+def test_a_nested_page_gives_each_figure_once_and_the_same_plain_text():
+    nested = f"<main><article>{TABLE_HTML}<figure><figcaption>Only once</figcaption></figure></article></main>"
+    flat = f"<article>{TABLE_HTML}<figure><figcaption>Only once</figcaption></figure></article>"
+    a = extraction.extract_with_report(article_with(nested), URL)
+    b = extraction.extract_with_report(article_with(flat), URL)
+    assert [x.text for x in a[4] if x.kind in ("caption", "table")] == ["Region | Rise\nNorth | 4%", "Only once"]
+    assert a[2] == b[2]
