@@ -6,7 +6,7 @@ import pytest
 from google.api_core import exceptions as google_exceptions
 
 from linkcast.pipeline import feed
-from linkcast.pipeline.step import StepContext
+from linkcast.pipeline.step import StepContext, StepError
 from linkcast.storage import AudioStorage
 from pipeline_fakes import LINK_ID, FakeBucket
 
@@ -255,3 +255,80 @@ def test_real_step_publishes_through_the_app(monkeypatch):
         "source": "x.example",
         "url": "https://x.example/a",
     }
+
+
+# The transcript of the episode (#182): the text the MP3 was made from.
+
+REWRITE = f"{URL} a brief\nTitle text\nPrimo paragrafo.\nSecondo paragrafo."
+
+
+def with_rewrite(extra=None):
+    files = {**extraction("The Title"), f"dev/rewrite/{LINK_ID}.txt": REWRITE}
+    files.update(extra or {})
+    return context(files=files)
+
+
+def test_transcript_is_the_brief_then_the_title_and_the_text():
+    feed_bucket = FeedBucket()
+    feed.run(with_rewrite(), feed_bucket)
+    assert feed_bucket.objects[f"dev/{LINK_ID}.txt"] == (
+        b"a brief\n\nTitle text.\nPrimo paragrafo.\nSecondo paragrafo."
+    )
+    assert feed_bucket.content_types[f"dev/{LINK_ID}.txt"] == "text/plain; charset=utf-8"
+
+
+def test_transcript_has_the_abstract_instead_of_the_brief_when_there_is_one():
+    feed_bucket = FeedBucket()
+    feed.run(with_rewrite({f"dev/abstract/{LINK_ID}.txt": "  Un riassunto.\n"}), feed_bucket)
+    assert feed_bucket.objects[f"dev/{LINK_ID}.txt"].decode().startswith("Un riassunto.\n\nTitle text.")
+    assert b"a brief" not in feed_bucket.objects[f"dev/{LINK_ID}.txt"]
+
+
+def test_transcript_has_no_intro_when_the_brief_is_empty():
+    ctx = with_rewrite()
+    ctx.brief = ""
+    feed_bucket = FeedBucket()
+    feed.run(ctx, feed_bucket)
+    assert feed_bucket.objects[f"dev/{LINK_ID}.txt"] == b"Title text.\nPrimo paragrafo.\nSecondo paragrafo."
+
+
+def test_transcript_without_a_title_is_the_text_alone():
+    ctx = context(files={f"dev/rewrite/{LINK_ID}.txt": f"{URL} a brief\n\nOnly text."})
+    ctx.brief = ""
+    feed_bucket = FeedBucket()
+    feed.run(ctx, feed_bucket)
+    assert feed_bucket.objects[f"dev/{LINK_ID}.txt"] == b"Only text."
+
+
+def test_no_rewrite_output_means_no_transcript_and_the_episode_is_still_published():
+    feed_bucket = FeedBucket()
+    assert feed.run(context(), feed_bucket) == f"dev/{LINK_ID}.mp3".encode()
+    assert list(feed_bucket.objects) == [f"dev/{LINK_ID}.mp3"]
+
+
+def test_publishing_twice_gives_the_same_objects():
+    feed_bucket = FeedBucket()
+    feed.run(with_rewrite(), feed_bucket)
+    first = dict(feed_bucket.objects)
+    feed.run(with_rewrite(), feed_bucket)
+    assert feed_bucket.objects == first
+
+
+def test_transcript_goes_to_the_environment_folder():
+    feed_bucket = FeedBucket()
+    ctx = context("prod", {f"prod/rewrite/{LINK_ID}.txt": REWRITE})
+    feed.run(ctx, feed_bucket)
+    assert f"prod/{LINK_ID}.txt" in feed_bucket.objects
+
+
+def test_a_failed_transcript_write_is_a_503_and_publishes_no_episode():
+    feed_bucket = FeedBucket(error=google_exceptions.ServiceUnavailable("down"))
+    with pytest.raises(StepError) as raised:
+        feed.run(with_rewrite(), feed_bucket)
+    assert raised.value.status == 503
+    assert feed_bucket.objects == {}
+
+
+def test_the_transcript_is_never_logged(caplog):
+    feed.run(with_rewrite(), FeedBucket())
+    assert "Primo paragrafo" not in caplog.text

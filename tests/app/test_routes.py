@@ -417,3 +417,85 @@ def test_feed_uses_the_configured_cover(bucket):
     client = create_app(config, AudioStorage(bucket, "dev/")).test_client()
     body = client.get(FEED, base_url="http://svc.example.test").get_data(as_text=True)
     assert f'href="https://svc.example.test/feed/{TOKEN}/linkcast-cover-v2.png"' in body
+
+
+# The transcript route (#182).
+
+TRANSCRIPT = "Title text.\nPrimo paragrafo. ü".encode("utf-8")
+TRANSCRIPT_PATH = f"/feed/{TOKEN}/episodes/test-episode.txt"
+
+
+@pytest.fixture
+def with_transcript(bucket):
+    from datetime import datetime, timezone
+
+    from conftest import FakeBlob
+
+    bucket.blobs["dev/test-episode.txt"] = FakeBlob(
+        "dev/test-episode.txt", TRANSCRIPT, datetime(2026, 11, 1, tzinfo=timezone.utc)
+    )
+    return bucket
+
+
+def test_transcript_with_the_right_token(client, with_transcript):
+    response = client.get(TRANSCRIPT_PATH)
+    assert response.status_code == 200
+    assert response.mimetype == "text/plain"
+    assert response.data == TRANSCRIPT
+    assert response.headers["Content-Length"] == str(len(TRANSCRIPT))
+    assert response.headers["X-Content-Type-Options"] == "nosniff"
+    assert response.headers["X-Robots-Tag"] == "noindex"
+
+
+def test_transcript_head_has_the_same_headers_and_no_body(client, with_transcript):
+    response = client.head(TRANSCRIPT_PATH)
+    assert response.status_code == 200
+    assert response.data == b""
+    assert response.headers["Content-Length"] == str(len(TRANSCRIPT))
+
+
+def test_missing_transcript_is_404(client):
+    assert client.get(TRANSCRIPT_PATH).status_code == 404
+    assert client.get(f"/feed/{TOKEN}/episodes/second.txt").status_code == 404
+
+
+def test_transcript_with_a_wrong_token_is_404_and_does_not_touch_the_bucket(client, with_transcript):
+    with_transcript.reads.clear()
+    response = client.get("/feed/wrong-token/episodes/test-episode.txt")
+    assert response.status_code == 404
+    assert response.data == client.get("/feed/wrong-token/episodes/nope.txt").data
+    assert with_transcript.reads == []
+
+
+@pytest.mark.parametrize(
+    "name", ["..%2Ftest-episode.txt", ".txt", "a%2Fb.txt", ".hidden.txt"]
+)
+def test_transcript_with_a_bad_name_is_404_and_does_not_touch_the_bucket(client, with_transcript, name):
+    with_transcript.reads.clear()
+    assert client.get(f"/feed/{TOKEN}/episodes/{name}").status_code == 404
+    assert with_transcript.reads == []
+
+
+@pytest.mark.parametrize("method", ["post", "put", "delete"])
+def test_other_methods_on_the_transcript_give_the_same_404(client, with_transcript, method):
+    response = getattr(client, method)(TRANSCRIPT_PATH)
+    assert response.status_code == 404
+    assert response.data == client.get("/feed/wrong-token/episodes/nope.txt").data
+
+
+def test_the_feed_links_the_transcript_of_an_episode_that_has_one(client, with_transcript):
+    root = ET.fromstring(client.get(FEED, base_url="http://svc.example.test").data)
+    ns = "{https://podcastindex.org/namespace/1.0}transcript"
+    urls = {i.findtext("guid"): i.find(ns) for i in root.iter("item")}
+    assert urls["test-episode"].get("url") == (
+        f"https://svc.example.test/feed/{TOKEN}/episodes/test-episode.txt"
+    )
+    assert urls["second"] is None
+
+
+def test_the_transcript_is_never_logged(client, with_transcript, caplog):
+    with caplog.at_level(logging.INFO, logger="linkcast"):
+        client.get(TRANSCRIPT_PATH)
+    assert "Primo paragrafo" not in caplog.text
+    assert TOKEN not in caplog.text
+    assert "route=transcript status=200" in caplog.text

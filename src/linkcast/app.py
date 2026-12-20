@@ -24,7 +24,7 @@ logger = logging.getLogger("linkcast")
 AUDIO_PREFIXES = ("dev/", "prod/")
 DEFAULT_PORT = 8080
 # The route names of the request log and of the error log: one list, so they agree.
-ROUTES = ("feed", "episode", "file")
+ROUTES = ("feed", "episode", "transcript", "file")
 
 
 @dataclass(frozen=True)
@@ -186,6 +186,29 @@ def create_app(config: Config | None = None, storage: AudioStorage | None = None
             headers=headers,
             direct_passthrough=True,
         )
+
+    @app.get(
+        "/feed/<token>/episodes/<name>.txt",
+        endpoint="transcript",
+        provide_automatic_options=False,
+    )
+    def transcript(token: str, name: str):
+        # Order: token, then name, then the bucket (existence, size cap). The text
+        # is third-party article text: it is served under the token only.
+        if not authorized(token) or not is_valid_name(name):
+            return _not_found()
+        data = storage.get_transcript(name)
+        if data is None:
+            return _not_found()
+        headers = {
+            "Content-Length": str(len(data)),
+            "Cache-Control": "private, max-age=31536000, immutable",
+            "X-Content-Type-Options": "nosniff",
+        }
+        mimetype = "text/plain"
+        if request.method == "HEAD":
+            return Response(status=200, mimetype=mimetype, headers=headers)
+        return Response(data, mimetype=mimetype, headers=headers)
 
     @app.get("/feed/<token>/<file>", endpoint="file", provide_automatic_options=False)
     def file(token: str, file: str):

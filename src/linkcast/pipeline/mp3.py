@@ -8,23 +8,10 @@ Run with gunicorn `linkcast.pipeline.mp3:create_app()`. The input is the MP3 of
 the audio step; the output is the finished episode.
 """
 
-from google.api_core import exceptions as google_exceptions
-
 from linkcast.pipeline.audio import build_app, synthesize
-from linkcast.pipeline.step import api_error
+from linkcast.pipeline.spoken import spoken_abstract
 
 STEP = "mp3"
-
-
-def spoken_abstract(ctx) -> str:
-    """The generated abstract when its file exists, else the brief of the link."""
-    blob = ctx.bucket.blob(f"{ctx.environment}/abstract/{ctx.link_id}.txt")
-    try:
-        if blob.exists():
-            return blob.download_as_bytes().decode("utf-8", errors="replace")
-    except google_exceptions.GoogleAPICallError as exc:
-        raise api_error(exc, "abstract output") from None
-    return ctx.brief
 
 
 def run(ctx, client, voice: str) -> bytes:

@@ -178,3 +178,39 @@ def test_a_bad_address_with_no_abstract_gives_the_plain_title_only():
     item = _item(Episode("x", 1, CREATED, title="T", url="javascript:alert(1)"))
     assert item.find("link") is None
     assert item.find("description").text == "<p>T</p>"
+
+
+# The transcript of an episode (#182).
+
+PODCAST_NS = "https://podcastindex.org/namespace/1.0"
+
+
+def episode(name="one", transcript=False):
+    return Episode(name, 1, datetime(2026, 11, 1, tzinfo=timezone.utc), transcript=transcript)
+
+
+def test_an_episode_with_a_text_file_has_the_transcript_tag():
+    data = feed_xml([episode(transcript=True)])
+    item = ET.fromstring(data).find("channel/item")
+    tags = item.findall(f"{{{PODCAST_NS}}}transcript")
+    assert len(tags) == 1
+    assert tags[0].attrib == {
+        "url": "https://example.test/feed/TOKEN/episodes/one.txt",
+        "type": "text/plain",
+        "language": "it",
+    }
+    # The namespace is declared once, with the prefix podcast.
+    assert data.count(b'xmlns:podcast="https://podcastindex.org/namespace/1.0"') == 1
+    assert b"<podcast:transcript " in data
+
+
+def test_an_episode_without_a_text_file_has_no_tag_and_no_namespace():
+    data = feed_xml([episode(transcript=False)])
+    assert ET.fromstring(data).find("channel/item").find(f"{{{PODCAST_NS}}}transcript") is None
+    assert b"xmlns:podcast" not in data
+
+
+def test_only_the_items_with_a_text_file_carry_the_tag():
+    root = ET.fromstring(feed_xml([episode("old"), episode("new", transcript=True)]))
+    tags = [i.find(f"{{{PODCAST_NS}}}transcript") is not None for i in root.iter("item")]
+    assert tags == [False, True]
