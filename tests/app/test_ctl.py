@@ -35,13 +35,19 @@ FEED_OBJECTS = {
     "dev/test-episode.mp3",
     "dev/a1.mp3",
     "dev/a2.mp3",
+    "dev/a1.vtt",
+    "dev/a2.vtt",
+    "dev/orphan.vtt",  # a transcript whose MP3 is already gone
+    "dev/sub/nested.vtt",  # not directly under dev/: never touched
     "dev/notes.txt",
     "prod/cover.png",
     "prod/test-episode.mp3",
     "prod/p1.mp3",
+    "prod/p1.vtt",
     "cover.png",
     "test-episode.mp3",
     "x.mp3",
+    "x.vtt",
 }
 PIPELINE_OBJECTS = {
     "dev/request/a1.txt",
@@ -277,7 +283,11 @@ EXPECTED_DELETED = {
         {},
         0,
     ),
-    "episodes": ({"feed-b": {"dev/a1.mp3", "dev/a2.mp3"}}, {"links": {"a1", "a2"}}, 0),
+    "episodes": (
+        {"feed-b": {"dev/a1.mp3", "dev/a2.mp3", "dev/a1.vtt", "dev/a2.vtt", "dev/orphan.vtt"}},
+        {"links": {"a1", "a2"}},
+        0,
+    ),
     "history": ({}, {}, 3),
     "digest": ({}, {"digest_imports": {"dev-2026-12-09", "dev-2026-12-10"}}, 0),
 }
@@ -328,7 +338,7 @@ def test_prod_reset_leaves_dev_untouched(world):
     world.answers = ["prod"]
     assert world.main("reset", "all", "--env", "prod") == 0
     objects, docs, rows = world.snapshot()
-    assert objects["feed-b"] == FEED_OBJECTS - {"prod/p1.mp3"}
+    assert objects["feed-b"] == FEED_OBJECTS - {"prod/p1.mp3", "prod/p1.vtt"}
     assert objects["pipe-b"] == PIPELINE_OBJECTS - {"prod/request/p1.txt", "prod/audio/p1.mp3"}
     assert docs["links"] == {"a1", "a2"}
     assert docs["daily_limits"] == LIMITS - {"prod-2026-12-10"}
@@ -347,7 +357,11 @@ def test_cover_and_test_episode_survive_every_part(world, part, env):
         assert f"dev/{name}" in feed
         assert f"prod/{name}" in feed
     assert "dev/notes.txt" in feed
+    assert "dev/sub/nested.vtt" in feed
     assert "x.mp3" in feed
+    assert "x.vtt" in feed
+    if env == "dev":
+        assert "prod/p1.vtt" in feed
 
 
 def test_all_runs_episodes_work_history_digest_limits_in_order(world):
@@ -388,7 +402,7 @@ def test_episode_files_go_before_link_documents(world):
     world.answers = ["dev"]
     assert world.main("reset", "episodes", "--env", "dev") == 0
     kinds = [e[0] for e in world.journal]
-    assert kinds == ["gcs", "gcs", "firestore", "firestore"]
+    assert kinds == ["gcs"] * 5 + ["firestore"] * 2  # 2 MP3 + 3 transcripts, then the links
 
 
 def test_link_query_filters_by_environment_and_reads_no_article_field(world):
@@ -409,6 +423,8 @@ def test_dry_run_prints_the_plan_deletes_nothing_and_does_not_prompt(world, caps
     for needle in (
         "dev/a1.mp3",
         "dev/a2.mp3",
+        "dev/a1.vtt",
+        "dev/orphan.vtt",
         "a1",
         "dev/request/a1.txt",
         "dev-2026-12-09",
@@ -417,9 +433,19 @@ def test_dry_run_prints_the_plan_deletes_nothing_and_does_not_prompt(world, caps
     ):
         assert needle in out, needle
     assert "prod/p1.mp3" not in out
+    assert "prod/p1.vtt" not in out
+    assert "dev/sub/nested.vtt" not in out
     assert "dev/test-episode.mp3" not in out
     assert "secret article text" not in out
     assert "Dry run" in out
+
+
+def test_dry_run_lists_transcripts_on_a_line_of_their_own(world, capsys):
+    assert world.main("reset", "episodes", "--env", "dev", "--dry-run") == 0
+    lines = capsys.readouterr().out.splitlines()
+    vtt_line = next(i for i, l in enumerate(lines) if ".vtt" in l and l.rstrip().endswith(": 3"))
+    assert "dev/orphan.vtt" in "\n".join(lines[vtt_line + 1 : vtt_line + 5])
+    assert not any(l.rstrip().endswith(": 2") and ".vtt" in l for l in lines)
 
 
 def test_plan_comes_before_the_prompt(world, capsys):
@@ -670,6 +696,7 @@ def test_reset_help_names_what_each_part_deletes(capsys):
         "PIPELINE_BUCKET",
         "BUCKET_NAME",
         "test-episode.mp3",
+        ".vtt",
         "links",
         "step_runs",
         "digest_imports",
@@ -770,6 +797,7 @@ def test_runbook_covers_the_steps_and_has_no_identifiers():
         "streaming buffer",
         "linkcast-ctl stop --env",
         "test-episode.mp3",
+        "`.vtt` transcript",
         "./linkcast-ctl.sh stop --env dev",
         "./linkcast-ctl.sh start --env dev",
         "./linkcast-ctl.sh status --env dev",

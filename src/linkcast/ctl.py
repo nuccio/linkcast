@@ -10,7 +10,8 @@
 - ``limits``: the Firestore documents ``daily_limits/<env>-*``;
 - ``work``: every object under ``gs://$PIPELINE_BUCKET/<env>/``;
 - ``episodes``: every ``.mp3`` under ``gs://$BUCKET_NAME/<env>/`` except
-  ``test-episode.mp3``, then the Firestore ``links`` with ``environment == <env>``;
+  ``test-episode.mp3``, every ``.vtt`` transcript (#188) directly under it, with
+  or without its MP3, then the Firestore ``links`` with ``environment == <env>``;
 - ``history``: the BigQuery rows of ``linkcast.step_runs`` with ``environment = <env>``;
 - ``digest``: the Firestore documents ``digest_imports/<env>-*``, the records
   of the digest reader (#151), one per day: without it the reader treats that
@@ -94,7 +95,7 @@ PART_HELP = {
     "work": "the step files of the pipeline: every object under gs://$PIPELINE_BUCKET/<env>/",
     "episodes": (
         "the episodes: every .mp3 under gs://$BUCKET_NAME/<env>/ except test-episode.mp3, "
-        "then the Firestore links with environment <env>"
+        "every .vtt transcript directly under it, then the Firestore links with environment <env>"
     ),
     "history": "the run history: the BigQuery rows of linkcast.step_runs with environment <env>",
     "digest": (
@@ -370,13 +371,10 @@ def plan_work(env: str, config: Config, clients: Clients) -> Plan:
 
 def plan_episodes(env: str, config: Config, clients: Clients) -> Plan:
     prefix = f"{env}/"
-    blobs = [
-        b
-        for b in clients.storage.list_blobs(config.feed_bucket, prefix=prefix)
-        if b.name.startswith(prefix)
-        and b.name.endswith(".mp3")
-        and b.name.rsplit("/", 1)[-1] != TEST_EPISODE
-    ]
+    listed = [b for b in clients.storage.list_blobs(config.feed_bucket, prefix=prefix) if b.name.startswith(prefix)]
+    blobs = [b for b in listed if b.name.endswith(".mp3") and b.name.rsplit("/", 1)[-1] != TEST_EPISODE]
+    # The transcripts of #188: only the ones directly under <env>/, MP3 or not.
+    transcripts = [b for b in listed if b.name.endswith(".vtt") and "/" not in b.name[len(prefix) :]]
     # Only the environment field is read: never the URL, the brief or the text.
     snapshots = list(
         clients.firestore.collection("links")
@@ -386,16 +384,19 @@ def plan_episodes(env: str, config: Config, clients: Clients) -> Plan:
     )
     refs = [s.reference for s in snapshots]
     files = [b.name for b in blobs]
+    vtt_files = [b.name for b in transcripts]
     ids = [s.id for s in snapshots]
 
     def delete():
         delete_all(blobs)()  # files first
+        delete_all(transcripts)()
         delete_all(refs)()
 
     return Plan(
         "episodes",
         [
             (f".mp3 episodes under gs://{config.feed_bucket}/{prefix} (not {TEST_EPISODE})", len(files), files),
+            (f".vtt transcripts directly under gs://{config.feed_bucket}/{prefix}", len(vtt_files), vtt_files),
             (f"Firestore documents of links with environment {env}", len(ids), ids),
         ],
         delete,

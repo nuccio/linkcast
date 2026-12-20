@@ -57,12 +57,12 @@ For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on on
 |---|---|
 | `limits` | Firestore documents `daily_limits/<env>-*` (the daily counters) |
 | `work` | every object under `gs://$PIPELINE_BUCKET/<env>/` |
-| `episodes` | every `.mp3` under `gs://$BUCKET_NAME/<env>/` except `test-episode.mp3`, then the Firestore `links` documents with `environment == <env>`; always together, files first |
+| `episodes` | every `.mp3` under `gs://$BUCKET_NAME/<env>/` except `test-episode.mp3`, every `.vtt` transcript (#188) directly under `gs://$BUCKET_NAME/<env>/`, also one whose MP3 is already gone, then the Firestore `links` documents with `environment == <env>`; always together, files first. The dry run lists the transcripts on a line of their own |
 | `history` | the BigQuery rows of `linkcast.step_runs` with `environment = <env>` |
 | `digest` | Firestore documents `digest_imports/<env>-*` (the records of the digest reader, #151) |
 | `all` | `episodes`, `work`, `history`, `digest`, `limits`, in this order |
 
-It never deletes the cover, `test-episode.mp3`, any object outside `<env>/`, or anything of the other environment. Every part is idempotent: after a failure, run the same command again to finish the job.
+It never deletes the cover, `test-episode.mp3`, any object outside `<env>/`, or anything of the other environment. Every part is idempotent: after a failure, run the same command again to finish the job. The few `.txt` transcripts published by #182 are not selected: delete them by hand, once.
 
 ## Before you start: the entry must be closed
 
