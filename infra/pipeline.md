@@ -290,9 +290,11 @@ Expected: `202` and the execution id. Within a few minutes:
 
 - [ ] Pages the extraction refuses end the run as `failed extraction: <reason>`, a permanent error (`422`) with no retry: `too short: <n> words` under 150 words (a short login page too), `too long: <n> characters` over 60,000, `paywalled` for a paywall page, `robots.txt disallows` when the site's `robots.txt` forbids the fetch (a `robots.txt` that times out or answers `5xx` does not stop the fetch: the step logs a warning with the host and goes on), `no article text` for a page that is not HTML or has no text to extract, `page too large` for a download over the size limit and `download failed: <status>` for a client error. A `5xx` or timeout of the download is transient (`503`) and is retried; after the retries are used up, the run can also end as `failed extraction: download unavailable: <status>`.
 
-## Pipeline 9: The Vertex AI grants (#159)
+## Pipeline 10: The rewrite step (#177)
 
-The abstract step of #159, which wrote an Italian abstract of a link sent without a brief, was removed by #191: the brief that the rewrite step writes replaces it ("Pipeline 11"). What stays from it are the API and the two grants that every Gemini call of the pipeline needs, now used by the `rewrite` step. They change the real project, so you run them. From the shell, once, before the first deploy of a Gemini step:
+The step `rewrite` (`linkcast-step-rewrite-dev`) replaces the translation: Gemini on Vertex AI writes the article in Italian for listening, and Cloud Translation is no longer used. Since #191 the text is a brief and a body written by a chain of requests, as "Pipeline 11" describes; the first version of the step, which rewrote the whole article chunk by chunk, is in the Git history. The extraction now also writes `extraction/<link id>.blocks.json`, the article by kind of block, which the rewrite reads. The step needs the Vertex AI API and two roles for `$STEP_SA` (the model is the setting `rewrite_model`, default `REWRITE_MODEL` of `config/<env>.env`, `gemini-3.8-flash` on the `global` location). In `prod` it stays a mock.
+
+**Set-up of Gemini**, once, from the shell, before the first deploy of the step (the abstract step of #159, which first needed it, was removed by #191). The commands change the real project, so you run them:
 
 ```bash
 gcloud services enable aiplatform.googleapis.com
@@ -306,11 +308,9 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" \
 
 The first command enables `aiplatform.googleapis.com`; the other two give roles to `$STEP_SA`, the service account of the pipeline steps: `roles/aiplatform.user`, so the step can call Gemini, and `roles/datastore.viewer`, read-only, so it can read the document `settings/<env>` with the Gemini model, never write. Expected: the first command reports the API enabled; each of the other two prints the project policy, which lists the new binding for the step account. `dev` already has them. For `prod`, first run the loading line with `config/prod.env`, then the two grants, only when the rewrite step stops being a mock in `prod`. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
 
+The first command enables `aiplatform.googleapis.com`; the other two give roles to `$STEP_SA`, the service account of the pipeline steps: `roles/aiplatform.user`, so the step can call Gemini, and `roles/datastore.viewer`, read-only, so it can read the document `settings/<env>` with the Gemini model, never write. Expected: the first command reports the API enabled; each of the other two prints the project policy with the new binding. `dev` already has them. For `prod`, first run the loading line with `config/prod.env`, then the two grants, only when the step stops being a mock there. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
+
 The episode is titled `<source> - <article title>`, and its notes hold the original title as a link to the article, a blank line and a summary: the brief sent with the link when there is one, else the brief the rewrite step wrote. The site name comes from `extraction/<link id>.site.txt`.
-
-## Pipeline 10: The rewrite step (#177)
-
-The step `rewrite` (`linkcast-step-rewrite-dev`) replaces the translation: Gemini on Vertex AI writes the article in Italian for listening, and Cloud Translation is no longer used. Since #191 the text is a brief and a body written by a chain of requests, as "Pipeline 11" describes; the first version of the step, which rewrote the whole article chunk by chunk, is in the Git history. The extraction now also writes `extraction/<link id>.blocks.json`, the article by kind of block, which the rewrite reads. No new API and no new role: the step uses `roles/aiplatform.user` and `roles/datastore.viewer` of `$STEP_SA` from "Pipeline 9" (the model is the setting `rewrite_model`, default `REWRITE_MODEL` of `config/<env>.env`, `gemini-3.8-flash` on the `global` location). In `prod` it stays a mock.
 
 **What you deploy**, in your own terminal on the Mac, in this order so that no episode fails in between. First the extraction (it writes the blocks file) and the new step; the running workflow still calls the old steps:
 
@@ -349,7 +349,7 @@ scripts/send-link.sh "https://example.com/an-article" "A short brief"
 
 - [ ] The Firestore document of the link has `metadata` with the numbers of the step, listed in "Pipeline 11".
 - [ ] The episode reads like a text written for the ear, in Italian, with the title in Italian (the feed still shows the original title).
-- [ ] A failure shows as `failed rewrite: <reason>` with no article text: `rewrite blocked: RECITATION` (or `SAFETY`) is permanent (`422`, no fallback); an empty, truncated or unreadable answer, `429`, `5xx` and timeouts are `503` and are retried. `rewrite failed: HTTP 403` or `404` means the role or the model id is wrong: check "Pipeline 9" and `./linkcast-ctl.sh settings show --env dev`.
+- [ ] A failure shows as `failed rewrite: <reason>` with no article text: `rewrite blocked: RECITATION` (or `SAFETY`) is permanent (`422`, no fallback); an empty, truncated or unreadable answer, `429`, `5xx` and timeouts are `503` and are retried. `rewrite failed: HTTP 403` or `404` means the role or the model id is wrong: check "Pipeline 10" and `./linkcast-ctl.sh settings show --env dev`.
 - [ ] The model changes with no deploy: `./linkcast-ctl.sh settings set rewrite_model <model id> --env dev` ([ctl.md](ctl.md)).
 
 **Optional cleanup of the translation**, when you no longer need it (nothing calls it; leaving it costs nothing but clutter). Run the loading line first; the lines delete the unused service and its grant and disable the API:
@@ -366,7 +366,7 @@ Expected: the service deleted, the project policy without the Cloud Translation 
 
 ## Pipeline 11: The spoken text as a brief and a body (#191)
 
-Issue #191 changes what the episode says. The rewrite step writes the text with a chain of seven requests to Gemini (an eighth one shortens a body over 880 words): first the title and the context, then the approach, the implementations, the results, the limits and the open questions, which make the body, and last a brief of four short fields (who made it, what is new, how mature it is, the key result). The brief is spoken first, after the title, then the body. The brief sent with the link is no longer spoken: it goes into the episode notes, and without one the notes show the new brief. The abstract step of #159 is removed, so the workflow calls five steps. The design is in the issue #192. No new API and no new grant: the step uses the roles of "Pipeline 9". The step also saves `rewrite/<link id>.sections.json`, the answer to each request with its tokens, which you read to compare two versions of the prompts.
+Issue #191 changes what the episode says. The rewrite step writes the text with a chain of seven requests to Gemini (an eighth one shortens a body over 880 words): first the title and the context, then the approach, the implementations, the results, the limits and the open questions, which make the body, and last a brief of four short fields (who made it, what is new, how mature it is, the key result). The brief is spoken first, after the title, then the body. The brief sent with the link is no longer spoken: it goes into the episode notes, and without one the notes show the new brief. The abstract step of #159 is removed, so the workflow calls five steps. The design is in the issue #192. No new API and no new grant: the step uses the roles of "Pipeline 10". The step also saves `rewrite/<link id>.sections.json`, the answer to each request with its tokens, which you read to compare two versions of the prompts.
 
 Run it in this order. Load the variables first, as in "Loading the variables" of [setup.md](setup.md), with `config/dev.env`.
 
