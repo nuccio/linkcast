@@ -13,18 +13,6 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 RUNBOOK = REPO_ROOT / "infra" / "digest-sender.md"
 SETTINGS = REPO_ROOT / ".claude" / "settings.json"
 
-STEPS = [
-    "Preconditions",
-    "Secret file",
-    "Entry address file",
-    "Check",
-    "Test call",
-    "Scheduled task",
-    "Accepted risk",
-    "Rotation",
-    "Removal",
-]
-
 
 def text() -> str:
     return RUNBOOK.read_text(encoding="utf-8")

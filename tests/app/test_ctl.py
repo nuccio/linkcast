@@ -674,13 +674,6 @@ def test_empty_variable_counts_as_missing(world, capsys):
 # --- help ----------------------------------------------------------------------
 
 
-def help_of(*argv, capsys):
-    with pytest.raises(SystemExit) as exc:
-        ctl.parse_args([*argv, "--help"])
-    assert exc.value.code == 0
-    return capsys.readouterr().out
-
-
 # --- module, wrapper and runbook -------------------------------------------------
 
 

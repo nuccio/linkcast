@@ -14,17 +14,6 @@ RUNBOOK = REPO_ROOT / "infra" / "digest-reader.md"
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 import test_infra_runbook as runbook  # noqa: E402
 
-STEPS = [
-    "Preconditions",
-    "Notion integration",
-    "Service account and roles",
-    "Deploy",
-    "Test run",
-    "Manual resend",
-    "Rotation",
-    "Removal",
-]
-
 
 def text() -> str:
     return RUNBOOK.read_text(encoding="utf-8")

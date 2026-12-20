@@ -339,11 +339,6 @@ def test_setup_deny_entries_match_the_local_files_and_not_the_runbook(pattern):
     assert matches_deny_pattern(pattern, f"infra/{name}")
 
 
-LONG_COMMAND = re.compile(
-    r"\bgcloud (builds submit|run deploy|workflows deploy|services (enable|disable))\b"
-)
-
-
 def test_script_takes_dev_or_prod_and_refuses_anything_else():
     terminal = function_body("step_terminal")
     assert '[[ ${1:-} == "dev" || ${1:-} == "prod" ]] || die "$USAGE"' in terminal

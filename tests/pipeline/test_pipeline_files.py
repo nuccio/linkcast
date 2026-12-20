@@ -457,12 +457,6 @@ def test_feed_account_may_list_the_bucket_but_read_only_its_folder():
     ) in grants[0]
 
 
-def section(body: str, heading: str) -> str:
-    start = body.index(f"\n## {heading}")
-    end = body.find("\n## ", start + 1)
-    return body[start : end if end != -1 else len(body)]
-
-
 EXCLUSION = 'resource.labels.service_name=("linkcast" OR "linkcast-feed-dev" OR "linkcast-feed-prod")'
 
 
@@ -619,7 +613,3 @@ def test_every_service_has_its_live_maxima_checked_at_both_levels():
     assert 'check_live_maxima "linkcast-step-${step}-${ENVIRONMENT}" "$STEP_MAX_INSTANCES"' in code_text
     assert 'check_live_maxima "linkcast-entry-${ENVIRONMENT}" 1' in code_text
     assert 'check_live_maxima "linkcast-digest-reader-${ENVIRONMENT}" 1' in code_text
-
-
-def runbook_headings(body: str) -> list[str]:
-    return re.findall(r"^## (.+)$", body, flags=re.MULTILINE)
