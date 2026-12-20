@@ -127,3 +127,46 @@ def test_when_another_attempt_wrote_the_output_first_the_answer_names_it_and_has
     response = call(create_app("rewrite", bucket, run=run).test_client())
     assert response.status_code == 200 and response.get_json() == {"output": output}
     assert bucket.objects[output] == b"other attempt"
+
+
+def read_context(bucket):
+    from linkcast.pipeline.step import StepContext
+
+    return StepContext(LINK_ID, "dev", bucket, "dev/input.txt", "https://example.com/a", "")
+
+
+def test_read_text_returns_the_decoded_text():
+    ctx = read_context(FakeBucket({"dev/a.txt": "naïve\nline"}))
+    assert ctx.read_text("dev/a.txt", "a file") == "naïve\nline"
+
+
+def test_read_text_replaces_bytes_that_are_not_utf8():
+    ctx = read_context(FakeBucket({"dev/a.txt": b"ok \xff end"}))
+    assert ctx.read_text("dev/a.txt", "a file") == "ok \ufffd end"
+
+
+def test_read_text_returns_none_for_a_missing_object():
+    assert read_context(FakeBucket()).read_text("dev/a.txt", "a file") is None
+
+
+@pytest.mark.parametrize(
+    ("error", "status", "reason"),
+    [
+        (ServiceUnavailable("x"), 503, "a file unavailable"),
+        (PermissionDenied("x"), 422, "a file failed: PermissionDenied"),
+    ],
+)
+def test_read_text_maps_a_storage_error_to_api_error(error, status, reason):
+    class BrokenBucket(FakeBucket):
+        def blob(self, name):
+            blob = super().blob(name)
+
+            def fail():
+                raise error
+
+            blob.exists = fail
+            return blob
+
+    with pytest.raises(StepError) as raised:
+        read_context(BrokenBucket()).read_text("dev/a.txt", "a file")
+    assert (raised.value.status, raised.value.reason) == (status, reason)
