@@ -182,27 +182,27 @@ def test_workflow_expressions_have_no_single_quoted_literals():
     assert 'fields["updated"]' in text
 
 
-def test_error_handler_reads_the_status_first_and_guards_the_body_type():
-    # A structural check on the text (no YAML library is a dependency): each HTTP
-    # branch of the classify switch first sets the reason from the status alone,
-    # and reads e.body only inside a nested switch on get_type(e.body) == "map".
+def test_error_handler_reads_the_status_first_and_the_body_once():
+    # A structural check on the text (no YAML library is a dependency): the classify
+    # switch sets kind and reason from the status alone; the body is read once, in
+    # the step after it, only when there is a code and only if e.body is a map.
     text = WORKFLOW.read_text(encoding="utf-8")
     assert "if(" not in text
     handler = text[text.index("- classify:") : text.index("- after_call:")]
-    branches = re.split(r"^ {18}- condition: ", handler, flags=re.MULTILINE)[1:]
-    assert len(branches) == 3
-    assert branches[0].startswith("'${not(\"code\" in e)}'")
-    assert "e.body" not in branches[0]
-    for branch in branches[1:]:
-        first_assign = branch.index("assign:")
-        assert 'reason: \'${"HTTP " + string(e.code)}\'' in branch[first_assign:].split("switch:")[0]
-        before_switch, nested = branch.split("switch:", 1)
-        assert "e.body" not in before_switch
-        assert nested.lstrip().startswith("- condition: '${get_type(e.body) == \"map\"}'")
-        assert nested.count("e.body") == 2  # the condition and the read
-        assert 'map.get(e.body, "error")' in nested
-    assert branches[1].index("kind: transient") < branches[1].index("switch:")
-    assert branches[2].index("kind: permanent") < branches[2].index("switch:")
+    classify, read_body = handler.split("- read_body:")
+    assert "e.body" not in classify
+    assert len(re.findall(r"^ {18}- condition: ", classify, flags=re.MULTILINE)) == 3
+    assert read_body.count("e.body") == 2  # the condition and the read
+    assert read_body.lstrip().startswith("switch:")
+    assert "- condition: '${\"code\" in e}'" in read_body
+    assert read_body.index('"code" in e') < read_body.index("get_type(e.body)")
+    assert 'map.get(e.body, "error")' in read_body
+
+
+def test_step_request_has_no_params():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "params: {}" not in text
+    assert "body: {link_id: '${link_id}', input: '${input}', attempt: '${attempt}'}" in text
 
 
 def test_no_switch_branch_has_assign_beside_condition():

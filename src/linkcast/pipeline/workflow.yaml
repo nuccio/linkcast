@@ -125,7 +125,7 @@ run_step:
                   url: '${url}'
                   auth: {type: OIDC, audience: '${url}'}
                   timeout: '${int(sys.get_env("STEP_TIMEOUT_SECONDS"))}'
-                  body: {link_id: '${link_id}', input: '${input}', attempt: '${attempt}', params: {}}
+                  body: {link_id: '${link_id}', input: '${input}', attempt: '${attempt}'}
                 result: response
             - ok:
                 assign:
@@ -147,24 +147,21 @@ run_step:
                           assign:
                             - kind: transient
                             - reason: '${"HTTP " + string(e.code)}'
-                      - read_transient_body:
-                          switch:
-                            - condition: '${get_type(e.body) == "map"}'
-                              steps:
-                                - body_reason_transient:
-                                    assign:
-                                      - reason: '${default(map.get(e.body, "error"), "HTTP " + string(e.code))}'
                   - condition: true
                     steps:
                       - set_permanent:
                           assign:
                             - kind: permanent
                             - reason: '${"HTTP " + string(e.code)}'
-                      - read_permanent_body:
+            - read_body:
+                switch:
+                  - condition: '${"code" in e}'
+                    steps:
+                      - read_body_map:
                           switch:
                             - condition: '${get_type(e.body) == "map"}'
                               steps:
-                                - body_reason_permanent:
+                                - body_reason:
                                     assign:
                                       - reason: '${default(map.get(e.body, "error"), "HTTP " + string(e.code))}'
     - after_call:

@@ -1,6 +1,6 @@
 """The part shared by the six step services: the contract of a step.
 
-``POST /`` with ``{"link_id", "input", "attempt", "params"}``: the step reads
+``POST /`` with ``{"link_id", "input", "attempt"}``: the step reads
 the input file, writes ``<environment>/<step>/<link id>.txt`` and answers
 ``200`` with ``{"output": <object name>}`` (plus ``"metadata"``, flat numbers and booleans, when the
 step sets ``ctx.metadata``), or an error with ``{"error": <reason>}``.
