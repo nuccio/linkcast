@@ -3,7 +3,7 @@
 Run with gunicorn `linkcast.pipeline.extraction:create_app()`. The output is
 the request line, the title and the text. Static HTML only: no browser.
 Since #176 the step ends with a cleanup (``clean.py``): the structure of the
-page (Trafilatura's XML, plus the figure captions of the HTML) is reduced to
+page (Trafilatura's tree, plus the figure captions and image texts of the HTML) is reduced to
 labelled blocks without the noise, and the text written is derived from them.
 The site name Trafilatura finds (``og:site_name``, else the host) goes into a
 second file, ``<environment>/extraction/<link id>.site.txt``, one line, written
@@ -158,7 +158,7 @@ def extract_with_report(http, url: str) -> tuple[str, str, str, list[tuple[str, 
     if tree is None:
         raise StepError(422, "no article text")
     captions = _captions(tree)
-    clean.mark_superscripts(tree)
+    clean.prepare(tree)
     # Tables are off as before: with them on Trafilatura loses the text of pages laid out in tables.
     # Links and formatting are off: a heading that is a link keeps its words, and the space
     # after an inline element stays. Superscripts are marked in the tree before.

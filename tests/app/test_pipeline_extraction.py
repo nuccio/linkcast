@@ -105,6 +105,44 @@ def test_code_in_the_page_is_not_read_aloud():
     assert "plain pre" not in text and "a = 1" not in text
 
 
+def test_image_text_equal_to_the_heading_is_still_read():
+    lines = lines_of('<h2>Visual Studio Code</h2><p><img src="a.png" alt="Visual Studio Code"></p><p>It is an editor of text.</p>')
+    assert "Visual Studio Code" in lines and "It is an editor of text." in lines
+    lines = lines_of('<ul><li><img src="r.png" alt="Rome"> Rome</li><li><img alt="Oslo"> Oslo is cold</li></ul>')
+    assert "Rome" in lines and "Oslo is cold" in lines
+
+
+def test_double_line_break_is_a_paragraph_break():
+    body = "<p>First part here.<br><br>Second part here<br><br>Third part here.</p><p>One line<br>another line follows.</p>"
+    lines = lines_of(body)
+    assert ["First part here.", "Second part here", "Third part here.", "One line", "another line follows."] == lines[-5:]
+
+
+def test_one_line_pre_code_is_not_read_aloud():
+    assert not any("npm install" in line for line in lines_of("<pre><code>npm install boats</code></pre>"))
+
+
+def test_superscripts_in_a_page():
+    body = (
+        "<p>In the decay of uranium, <sup>238</sup>U turns into lead, said the old book, and 10<sup>2</sup> boats waited.<sup>1</sup></p>"
+        '<h2><a href="#emc">E = mc<sup>2</sup></a></h2>'
+        "<p>It ended.<sup>1 and the rest of the paragraph stays in the text, with many words in it.</p>"
+    )
+    lines = lines_of(body)
+    assert "In the decay of uranium, \u00b2\u00b3\u2078U turns into lead, said the old book, and 10\u00b2 boats waited." in lines
+    assert "E = mc\u00b2" in lines
+    assert any("and the rest of the paragraph stays in the text, with many words in it." in line for line in lines)
+
+
+def test_page_with_private_characters_is_read():
+    lines = lines_of("<p>A page with \ue0030\ue004 and \ue0001\ue001 marks in the text of the paragraph.</p>")
+    assert any(line.startswith("A page with") and "marks in the text" in line for line in lines)
+
+
+def test_docstring_does_not_speak_of_xml():
+    assert "XML" not in extraction.__doc__
+
+
 def test_unreadable_tree_gives_no_captions():
     assert extraction._captions(None) == []
 
