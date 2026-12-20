@@ -13,7 +13,7 @@ main:
           - environment: '${sys.get_env("ENVIRONMENT")}'
           - bucket: '${sys.get_env("PIPELINE_BUCKET")}'
           - execution: '${sys.get_env("GOOGLE_CLOUD_WORKFLOW_EXECUTION_ID")}'
-          - step_list: [extraction, translation, audio, abstract, mp3, feed]
+          - step_list: [extraction, rewrite, audio, abstract, mp3, feed]
           - stamp: '${text.replace_all_regex(text.substring(time.format(sys.now()), 0, 19), "[-:]", "")}'
           - suffix: '${text.substring(text.replace_all(uuid.generate(), "-", ""), 0, 6)}'
           - link_id: '${text.replace_all(stamp, "T", "-") + "-" + suffix}'

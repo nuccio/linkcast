@@ -1044,6 +1044,14 @@ def test_settings_show_prints_the_default_when_nothing_is_set(world, capsys):
     assert world.gcloud_calls == [] and world.prompts == []
 
 
+def test_settings_show_and_set_know_the_rewrite_model(world, capsys):
+    assert settings_main(world, "show", "--env", "dev") == 0
+    assert "rewrite_model: gemini-3.8-flash (default)" in capsys.readouterr().out
+    assert settings_main(world, "set", "rewrite_model", "gemini-3.8-flash-x", "--env", "dev") == 0
+    assert world.firestore.docs["settings"]["dev"]["rewrite_model"] == "gemini-3.8-flash-x"
+    assert settings_main(world, "set", "rewrite_model", "Bad Model", "--env", "dev") == 2
+
+
 def test_settings_show_prints_the_value_in_firestore(world, capsys):
     world.firestore.docs["settings"] = {"dev": {"abstract_model": "gemini-3.5-flash"}}
     assert settings_main(world, "show", "--env", "dev") == 0

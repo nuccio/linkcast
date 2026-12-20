@@ -9,11 +9,10 @@ dependencies = [
     "google-cloud-storage",
     "httpx>=0.29.0",
     "trafilatura>=2.4.0",
-    "google-cloud-translate>=3.28.0",
     "google-cloud-texttospeech>=2.38.0",
-    # The abstract step: Gemini on Vertex AI.
+    # The abstract and rewrite steps: Gemini on Vertex AI.
     "google-genai>=3.9.0,<4",
-    # The abstract step reads the run-time settings (settings/<env>).
+    # The Gemini steps read the run-time settings (settings/<env>).
     "google-cloud-firestore",
 ]
 

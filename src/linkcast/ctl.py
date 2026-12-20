@@ -46,8 +46,9 @@ of the Firestore document ``settings/<env>``, each with its value and ``(set)``
 when the document holds it or ``(default)`` when the value is the one of
 ``config/<env>.env``. ``settings set <key> <value> [--dry-run]`` writes one
 (merging, with an ``updated`` time); only known keys are accepted, for now
-``abstract_model`` (the Gemini model of the abstract step, #159), and the value
-must be a model id. ``reset all`` does not touch the settings. It needs only
+``abstract_model`` (the Gemini model of the abstract step, #159) and
+``rewrite_model`` (that of the rewrite step, #177), and the value must be a
+model id. ``reset all`` does not touch the settings. It needs only
 ``PROJECT_ID``.
 """
 
@@ -76,7 +77,11 @@ DIGEST_IMPORTS = "digest_imports"
 SETTINGS = "settings"
 # The known run-time settings: the name in Firestore, the line of config/<env>.env
 # that holds its default and the form a valid value has.
-SETTING_KEYS = {"abstract_model": ("ABSTRACT_MODEL", re.compile(r"[a-z0-9][a-z0-9.-]{0,63}"))}
+MODEL_ID = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
+SETTING_KEYS = {
+    "abstract_model": ("ABSTRACT_MODEL", MODEL_ID),
+    "rewrite_model": ("REWRITE_MODEL", MODEL_ID),
+}
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 ROME = ZoneInfo("Europe/Rome")
 INGRESS_ANNOTATION = "run.googleapis.com/ingress"

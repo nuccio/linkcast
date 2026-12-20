@@ -24,13 +24,12 @@ import re
 import httpx2
 from google.api_core import exceptions as google_exceptions
 
-from linkcast.pipeline.step import TRANSIENT, StepError, api_error
+from linkcast.pipeline.settings import MODEL_ID, read_model
+from linkcast.pipeline.step import StepError, api_error
 from linkcast.pipeline.step import create_app as _create_app
 
 STEP = "abstract"
-SETTINGS = "settings"
 SETTING = "abstract_model"
-MODEL_ID = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
 LOCATION = "global"
 MAX_INPUT_CHARS = 500
 MAX_OUTPUT_CHARS = 500
@@ -61,21 +60,6 @@ def tidy(text: str) -> str:
     if not text[MAX_OUTPUT_CHARS].isspace() and " " in cut:
         cut = cut.rsplit(" ", 1)[0]
     return cut.rstrip()
-
-
-def read_model(db, environment: str, default: str) -> str:
-    """The model of ``settings/<environment>``, or the default when it is not set or not valid."""
-    try:
-        snapshot = db.collection(SETTINGS).document(environment).get()
-        value = (snapshot.to_dict() or {}).get(SETTING) if snapshot.exists else None
-    except TRANSIENT as exc:
-        raise api_error(exc, "settings") from None
-    except Exception as exc:  # noqa: BLE001 - the setting is optional: the default is safe
-        logger.warning("settings unreadable (%s)", type(exc).__name__)
-        return default
-    if isinstance(value, str) and MODEL_ID.fullmatch(value):
-        return value
-    return default
 
 
 def article_beginning(ctx) -> str:
@@ -123,7 +107,7 @@ def run(ctx, client, db, default_model: str) -> bytes:
     beginning = article_beginning(ctx)
     if not beginning.strip():
         return b""
-    model = read_model(db, ctx.environment, default_model)
+    model = read_model(db, ctx.environment, default_model, SETTING)
     return generate(client, model, beginning, ctx.link_id).encode("utf-8")
 
 

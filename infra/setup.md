@@ -94,7 +94,7 @@ gcloud services enable run.googleapis.com firestore.googleapis.com \
   secretmanager.googleapis.com artifactregistry.googleapis.com
 ```
 
-Expected: `Operation "operations/..." finished successfully.` Cloud Storage and Logging are already enabled. Do not enable Cloud Translation or Text-to-Speech: they are not part of #1.
+Expected: `Operation "operations/..." finished successfully.` Cloud Storage and Logging are already enabled. Do not enable Text-to-Speech or Vertex AI: they are not part of #1.
 
 ## Step 3: Logging exclusion for the request log
 

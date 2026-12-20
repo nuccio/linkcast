@@ -21,8 +21,8 @@ import sys
 from dataclasses import dataclass
 
 PARAGRAPH, HEADING, LIST_ITEM, QUOTE = "paragraph", "heading", "list_item", "quote"
-CODE, CAPTION = "code", "caption"
-NOT_SPOKEN = (CODE, CAPTION)  # kept in the structured form, left out of the plain text
+CODE, CAPTION, TABLE = "code", "caption", "table"
+NOT_SPOKEN = (CODE, CAPTION, TABLE)  # kept in the structured form, left out of the plain text
 
 # Private-use characters, stripped from the page first: a note marker, the place
 # where something was removed, a masked inline-code span.
@@ -162,12 +162,39 @@ def _block(child, out: list, parent_kind: str) -> None:
         _flow(child, out, PARAGRAPH)
 
 
-def blocks_from_tree(body, captions=()) -> list[Block]:
-    """The blocks of the ``body`` tree of Trafilatura; the captions (from the HTML) go at the end."""
+def _key(text: str) -> str:
+    return re.sub(r"\W+", "", PRIVATE.sub("", text).lower())[:40]
+
+
+def place(blocks: list, figures) -> list:
+    """Put each figure (anchor, block) after the block that has the text of its anchor.
+
+    The anchor is the paragraph or heading that comes before the figure in the
+    page; the blocks are searched in order. A caption with no match goes at the
+    end; a table with no match is dropped (it is probably not part of the article).
+    """
+    keys = [_key(b.text) for b in blocks]
+    after, tail, pos = {}, [], 0
+    for anchor, figure in figures:
+        key = _key(anchor)
+        index = next((i for i in range(pos, len(blocks)) if key and keys[i] == key), None)
+        if index is not None:
+            after.setdefault(index, []).append(figure)
+            pos = index
+        elif figure.kind == CAPTION:
+            tail.append(figure)
+    out: list = []
+    for index, block in enumerate(blocks):
+        out.append(block)
+        out += after.get(index, [])
+    return out + tail
+
+
+def blocks_from_tree(body, figures=()) -> list[Block]:
+    """The blocks of the ``body`` tree of Trafilatura, with the figures (anchor, block) of the HTML placed."""
     out: list[Block] = []
     _flow(body, out, PARAGRAPH, top=True)
-    out += [Block(CAPTION, _squash(PRIVATE.sub("", c))) for c in captions]
-    return [b for b in out if b.text.strip()]
+    return [b for b in place(out, figures) if b.text.strip()]
 
 
 # --- text rules: (text, removed) -> text, the removed part replaced by GAP --------------------
@@ -288,7 +315,7 @@ NAV_SEPARATOR = re.compile(r"\s[|\u203a\u00bb\u00b7\u2022/>]\s")
 
 
 def keep_code(block: Block, removed: list):
-    if block.kind == CODE:
+    if block.kind in (CODE, TABLE):
         return bool(block.text.strip())
 
 
@@ -323,7 +350,7 @@ def clean(blocks) -> tuple[list[Block], list[tuple[str, str]]]:
     kept: list[Block] = []
     removed: list[tuple[str, str]] = []
     for block in blocks:
-        if block.kind != CODE:
+        if block.kind not in (CODE, TABLE):
             block = Block(block.kind, _squash(_apply(_squash(block.text), TEXT_RULES, removed)))
         verdict = next((v for rule in BLOCK_RULES if (v := rule(block, removed)) is not None), True)
         if verdict:
@@ -362,7 +389,7 @@ def main(argv=None) -> int:
 
     try:
         with httpx.Client(headers={"User-Agent": extraction.USER_AGENT}, timeout=20, follow_redirects=True) as http:
-            _, _, text, removed = extraction.extract_with_report(http, args[0])
+            _, _, text, removed, _ = extraction.extract_with_report(http, args[0])
     except StepError as exc:
         print(f"no text: {exc.reason}", file=sys.stderr)
         return 1

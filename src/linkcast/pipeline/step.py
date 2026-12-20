@@ -2,14 +2,15 @@
 
 ``POST /`` with ``{"link_id", "input", "attempt", "params"}``: the step reads
 the input file, writes ``<environment>/<step>/<link id>.txt`` and answers
-``200`` with ``{"output": <object name>}``, or an error with ``{"error": <reason>}``.
+``200`` with ``{"output": <object name>}`` (plus ``"metadata"``, flat numbers and booleans, when the
+step sets ``ctx.metadata``), or an error with ``{"error": <reason>}``.
 A step writes nothing else: no status and no tracking. Error reasons never
 contain the text of an article.
 """
 
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
 import httpx
@@ -49,6 +50,9 @@ class StepContext:
     input_name: str
     url: str
     brief: str
+    # Numbers and booleans a real step records about the episode; the answer
+    # carries them as "metadata" and the workflow stores them in Firestore.
+    metadata: dict = field(default_factory=dict)
 
     def read_input(self) -> bytes:
         return self.bucket.blob(self.input_name).download_as_bytes()
@@ -152,6 +156,8 @@ def create_app(step: str, bucket=None, run=None, extension: str = "txt") -> Flas
         content_type = "audio/mpeg" if extension == "mp3" else "text/plain; charset=utf-8"
         bucket.blob(output).upload_from_string(data, content_type=content_type)
         app.logger.info("%s %s done", step, link_id)
+        if context.metadata:
+            return jsonify(output=output, metadata=context.metadata), 200
         return jsonify(output=output), 200
 
     return app

@@ -17,9 +17,9 @@ def context(objects, source, brief="my brief"):
     return StepContext(LINK_ID, "dev", bucket, source, URL, brief)
 
 
-def translation_context(title, text):
+def rewrite_context(title, text):
     content = f"{URL} my brief\n{title}\n{text}"
-    return context({"dev/translation/x.txt": content}, "dev/translation/x.txt")
+    return context({"dev/rewrite/x.txt": content}, "dev/rewrite/x.txt")
 
 
 def spoken(client):
@@ -29,7 +29,7 @@ def spoken(client):
 def test_audio_speaks_title_then_text_in_chunks():
     paragraphs = [f"Paragraph {i} " + "word " * 600 for i in range(3)]
     client = FakeTTS()
-    out = audio.run(translation_context("The title", "\n".join(paragraphs)), client, VOICE)
+    out = audio.run(rewrite_context("The title", "\n".join(paragraphs)), client, VOICE)
     texts = spoken(client)
     assert len(texts) > 1
     assert texts[0].startswith("The title.")
@@ -40,13 +40,13 @@ def test_audio_speaks_title_then_text_in_chunks():
 
 def test_empty_title_is_not_spoken_as_a_dot():
     client = FakeTTS()
-    audio.run(translation_context("", "Some text."), client, VOICE)
+    audio.run(rewrite_context("", "Some text."), client, VOICE)
     assert spoken(client) == ["Some text."]
 
 
 def test_audio_uses_the_configured_voice():
     client = FakeTTS()
-    audio.run(translation_context("Title", "Text."), client, VOICE)
+    audio.run(rewrite_context("Title", "Text."), client, VOICE)
     call = client.calls[0]
     assert call["voice"].name == VOICE
     assert call["voice"].language_code == "it-IT"
@@ -92,14 +92,14 @@ def test_episode_with_no_abstract_file_and_no_brief_starts_with_the_article():
 def test_speech_unavailable_is_transient():
     client = FakeTTS(google_exceptions.ServiceUnavailable("x"))
     with pytest.raises(audio.StepError) as error:
-        audio.run(translation_context("Title", "Text."), client, VOICE)
+        audio.run(rewrite_context("Title", "Text."), client, VOICE)
     assert error.value.status == 503
 
 
 def test_speech_permission_denied_is_permanent_and_quiet():
     client = FakeTTS(google_exceptions.PermissionDenied("secret article text"))
     with pytest.raises(audio.StepError) as error:
-        audio.run(translation_context("Title", "Text."), client, VOICE)
+        audio.run(rewrite_context("Title", "Text."), client, VOICE)
     assert error.value.status == 422
     assert "secret article text" not in error.value.reason
 
@@ -131,13 +131,13 @@ def test_service_writes_the_mp3_file(monkeypatch):
     bucket = FakeBucket(
         {
             f"dev/request/{LINK_ID}.txt": f"{URL} my brief",
-            f"dev/translation/{LINK_ID}.txt": f"{URL} my brief\nTitle\nText.",
+            f"dev/rewrite/{LINK_ID}.txt": f"{URL} my brief\nTitle\nText.",
         }
     )
     app = audio.create_app(bucket, FakeTTS())
     reply = app.test_client().post(
         "/",
-        json={"link_id": LINK_ID, "input": f"dev/translation/{LINK_ID}.txt", "attempt": 1},
+        json={"link_id": LINK_ID, "input": f"dev/rewrite/{LINK_ID}.txt", "attempt": 1},
     )
     assert reply.status_code == 200
     assert bucket.objects[f"dev/audio/{LINK_ID}.mp3"] == b"MP3[Title.\nText.]"

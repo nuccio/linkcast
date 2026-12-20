@@ -8,6 +8,9 @@ labelled blocks without the noise, and the text written is derived from them.
 The site name Trafilatura finds (``og:site_name``, else the host) goes into a
 second file, ``<environment>/extraction/<link id>.site.txt``, one line, written
 before the output so that a retry never leaves an output without it (#159).
+The blocks are stored the same way in ``<environment>/extraction/<link id>.blocks.json``
+(``{"version": 1, "blocks": [{"kind", "text"}]}``, in article order, with the data
+tables and the captions in place), for the rewrite step (#177).
 """
 
 import json
@@ -125,23 +128,51 @@ def site_name(body: bytes, url: str) -> str:
     return name[:MAX_SITE_CHARS]
 
 
-def _captions(tree) -> list[str]:
-    """The figure captions and image alt texts of the page.
+def _table(table) -> str:
+    """The text of a data table (rows on lines, cells split by " | "), or "" for any other table.
 
-    Trafilatura drops the captions, and with its image option on it adds
-    caption-like paragraphs to the text, so both come from the HTML instead.
+    A data table has at least 2 rows and 2 columns and holds no other table.
+    """
+    if table.xpath(".//table"):
+        return ""
+    rows = [[" ".join(c.text_content().split()) for c in tr.xpath("./th|./td")] for tr in table.xpath(".//tr")]
+    rows = [r for r in rows if any(r)]
+    if len(rows) < 2 or max(len(r) for r in rows) < 2:
+        return ""
+    return clean.PRIVATE.sub("", "\n".join(" | ".join(r) for r in rows))
+
+
+def _figures(tree) -> list[tuple[str, clean.Block]]:
+    """The figure captions, image alt texts and data tables of the page, in page order.
+
+    Trafilatura drops them (tables only off: with them on it lost article text),
+    and with its image option on it adds caption-like paragraphs to the text, so
+    they come from the HTML. Each comes with its anchor, the text of the nearest
+    paragraph or heading before it ("" when none), which ``clean.place`` uses.
     """
     try:
-        scope = tree.xpath("//article|//main") or [tree]
-        texts = [n.text_content() for node in scope for n in node.xpath(".//figcaption")]
-        texts += [alt for node in scope for alt in node.xpath(".//img/@alt")]
-        return [" ".join(t.split()) for t in texts if t.strip()]
-    except Exception:  # noqa: BLE001 - captions are optional, the article is not
+        found = []
+        for root in tree.xpath("//article|//main") or [tree]:
+            anchor = ""
+            for node in root.iter("p", "h1", "h2", "h3", "h4", "h5", "h6", "figcaption", "img", "table"):
+                if node.tag == "figcaption" or node.tag == "img":
+                    text = node.text_content() if node.tag == "figcaption" else node.get("alt", "")
+                    text = " ".join(clean.PRIVATE.sub("", text).split())
+                    if text:
+                        found.append((anchor, clean.Block(clean.CAPTION, text)))
+                elif node.tag == "table":
+                    text = _table(node)
+                    if text:
+                        found.append((anchor, clean.Block(clean.TABLE, text)))
+                elif not any(a.tag in ("figure", "figcaption", "table") for a in node.iterancestors()):
+                    anchor = " ".join(node.text_content().split()) or anchor
+        return found
+    except Exception:  # noqa: BLE001 - figures are optional, the article is not
         return []
 
 
-def extract_with_report(http, url: str) -> tuple[str, str, str, list[tuple[str, str]]]:
-    """Return the title, the site name, the plain text and the removed parts (rule, text)."""
+def extract_with_report(http, url: str) -> tuple[str, str, str, list[tuple[str, str]], list[clean.Block]]:
+    """Return the title, the site name, the plain text, the removed parts (rule, text) and the blocks."""
     if not robots_allows(http, url):
         raise StepError(422, "robots.txt disallows")
     status, body, content_type = fetch(http, url)
@@ -157,7 +188,7 @@ def extract_with_report(http, url: str) -> tuple[str, str, str, list[tuple[str, 
     tree = trafilatura.utils.load_html(body)
     if tree is None:
         raise StepError(422, "no article text")
-    captions = _captions(tree)
+    figures = _figures(tree)
     clean.prepare(tree)
     # Tables are off as before: with them on Trafilatura loses the text of pages laid out in tables.
     # Links and formatting are off: a heading that is a link keeps its words, and the space
@@ -174,7 +205,7 @@ def extract_with_report(http, url: str) -> tuple[str, str, str, list[tuple[str, 
     )
     if document is None or document.body is None:
         raise StepError(422, "no article text")
-    blocks, removed = clean.clean(clean.blocks_from_tree(document.body, captions))
+    blocks, removed = clean.clean(clean.blocks_from_tree(document.body, figures))
     title = document.title or ""
     text = clean.plain_text(blocks, removed)
     if not text.strip():
@@ -184,23 +215,29 @@ def extract_with_report(http, url: str) -> tuple[str, str, str, list[tuple[str, 
         raise StepError(422, f"too short: {words} words")
     if len(text) > MAX_CHARS:
         raise StepError(422, f"too long: {len(text)} characters")
-    return title, site_name(body, url), text, removed
+    return title, site_name(body, url), text, removed, blocks
 
 
 def extract(http, url: str) -> tuple[str, str, str]:
     """Return the title, the text and the site name of the article at the URL."""
-    title, site, text, _ = extract_with_report(http, url)
+    title, site, text, _, _ = extract_with_report(http, url)
     return title, text, site
 
 
-def run(ctx, http) -> bytes:
-    title, text, site = extract(http, ctx.url)
+def _put(ctx, name: str, data: str, content_type: str) -> None:
     try:
-        ctx.bucket.blob(f"{ctx.environment}/extraction/{ctx.link_id}.site.txt").upload_from_string(
-            site, content_type="text/plain; charset=utf-8"
+        ctx.bucket.blob(f"{ctx.environment}/extraction/{ctx.link_id}.{name}").upload_from_string(
+            data, content_type=content_type
         )
     except google_exceptions.GoogleAPICallError as exc:
         raise api_error(exc, "extraction output") from None
+
+
+def run(ctx, http) -> bytes:
+    title, site, text, _, blocks = extract_with_report(http, ctx.url)
+    _put(ctx, "site.txt", site, "text/plain; charset=utf-8")
+    structured = {"version": 1, "blocks": [{"kind": b.kind, "text": b.text} for b in blocks]}
+    _put(ctx, "blocks.json", json.dumps(structured, ensure_ascii=False), "application/json; charset=utf-8")
     return f"{ctx.url} {ctx.brief}\n{title}\n{text}".encode("utf-8")
 
 
