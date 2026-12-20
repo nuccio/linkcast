@@ -422,7 +422,7 @@ def pipeline_config(tmp_path: Path, env: str, text: str, extra_env=None):
     (tmp_path / "config" / f"{env}.env").write_text(text, encoding="utf-8")
     return run_bash(
         PIPELINE_DEPLOY, ["parse_assignment", "read_config"], f"read_config {env}", tmp_path,
-        ["ENVIRONMENT", "MOCK_STEPS", "TTS_VOICE", "ABSTRACT_MODEL", "DAILY_EPISODE_LIMIT",
+        ["ENVIRONMENT", "MOCK_STEPS", "TTS_VOICE", "REWRITE_MODEL", "DAILY_EPISODE_LIMIT",
          "API_SECRET_NAME", "NOTION_TOKEN_SECRET", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "DIGEST_SA",
          "FEED_SA", "FEED_TOKEN_SECRET"],
         extra_env,
@@ -437,7 +437,7 @@ def test_pipeline_deploy_reads_the_real_config_files(env, tmp_path):
     assert values["ENVIRONMENT"] == env
     for name, pattern in NAMES.items():
         assert values[name] == pattern.format(env=env)
-    assert values["ABSTRACT_MODEL"] == "gemini-3.5-flash-lite"
+    assert values["REWRITE_MODEL"] == "gemini-3.8-flash"
 
 
 def without_line(env: str, name: str) -> str:

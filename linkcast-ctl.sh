@@ -5,7 +5,7 @@
 #        ./linkcast-ctl.sh start|stop|status --env dev|prod
 #        ./linkcast-ctl.sh digest show --env dev|prod [--date YYYY-MM-DD]
 #        ./linkcast-ctl.sh settings show --env dev|prod
-#        ./linkcast-ctl.sh settings set abstract_model <model id> --env dev|prod [--dry-run]
+#        ./linkcast-ctl.sh settings set rewrite_model <model id> --env dev|prod [--dry-run]
 #
 # Needs PROJECT_ID and REGION (load `gcp.env`, see infra/setup.md); reset also needs
 # PIPELINE_BUCKET, BUCKET_NAME and Application Default Credentials;

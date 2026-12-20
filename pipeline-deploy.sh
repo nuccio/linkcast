@@ -17,7 +17,7 @@ umask 077
 # read the whole file before it runs any of it (the pull below may replace it).
 
 # A value inherited from the caller's environment must never become exported.
-unset STEP_URL_EXTRACTION STEP_URL_REWRITE STEP_URL_AUDIO STEP_URL_ABSTRACT STEP_URL_MP3 STEP_URL_FEED
+unset STEP_URL_EXTRACTION STEP_URL_REWRITE STEP_URL_AUDIO STEP_URL_MP3 STEP_URL_FEED
 
 # Repository hooks and fsmonitor must not run during a deploy.
 git() { command git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
@@ -38,7 +38,6 @@ IMAGE_REPO=""
 COMMIT=""
 ENVIRONMENT=""
 MOCK_STEPS=""
-ABSTRACT_MODEL=""
 REWRITE_MODEL=""
 STEP_MAX_RETRIES=""
 STEP_TIMEOUT_SECONDS=""
@@ -64,11 +63,10 @@ DIGEST_TITLE_PREFIX=""
 STEP_URL_EXTRACTION=""
 STEP_URL_REWRITE=""
 STEP_URL_AUDIO=""
-STEP_URL_ABSTRACT=""
 STEP_URL_MP3=""
 STEP_URL_FEED=""
-STEPS="extraction rewrite audio abstract mp3 feed"
-USAGE="usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [digest-reader] [step:extraction|step:rewrite|step:audio|step:abstract|step:mp3|step:feed]..."
+STEPS="extraction rewrite audio mp3 feed"
+USAGE="usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [digest-reader] [step:extraction|step:rewrite|step:audio|step:mp3|step:feed]..."
 # What to deploy: everything unless parts are given (see parse_parts).
 SEL_STEPS=""
 DEPLOY_WORKFLOW=0
@@ -383,8 +381,7 @@ read_config() {
         [[ $value =~ ^[A-Za-z0-9,_-]*$ ]] || die "$name in $file has an invalid form"
         printf -v "$name" '%s' "$value"
         ;;
-      # A model id has dots: ABSTRACT_MODEL has a pattern of its own.
-      ABSTRACT_MODEL) [[ $value =~ ^[a-z0-9][a-z0-9.-]{0,63}$ ]] || die "ABSTRACT_MODEL in $file has an invalid form"; ABSTRACT_MODEL=$value ;;
+      # A model id has dots: REWRITE_MODEL has a pattern of its own.
       REWRITE_MODEL) [[ $value =~ ^[a-z0-9][a-z0-9.-]{0,63}$ ]] || die "REWRITE_MODEL in $file has an invalid form"; REWRITE_MODEL=$value ;;
       # Names of secrets and service accounts (short names, no project id).
       FEED_TOKEN_SECRET | API_SECRET_NAME | NOTION_TOKEN_SECRET)
@@ -400,7 +397,7 @@ read_config() {
   done <"$file"
   [[ $ENVIRONMENT == "$1" ]] || die "ENVIRONMENT in $file is not $1"
   local required
-  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE ABSTRACT_MODEL REWRITE_MODEL DIGEST_MAX_ITEMS NOTION_VERSION API_SECRET_NAME NOTION_TOKEN_SECRET STEP_SA WORKFLOW_SA ENTRY_SA DIGEST_SA; do
+  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE REWRITE_MODEL DIGEST_MAX_ITEMS NOTION_VERSION API_SECRET_NAME NOTION_TOKEN_SECRET STEP_SA WORKFLOW_SA ENTRY_SA DIGEST_SA; do
     [[ -n ${!required} ]] || die "$required is missing in $file"
   done
   [[ $DAILY_EPISODE_LIMIT =~ ^[1-9][0-9]*$ ]] || die "DAILY_EPISODE_LIMIT in $file is not a positive integer"
@@ -510,7 +507,7 @@ step_deploy() {
       --region="$REGION" --project "$PROJECT_ID" \
       --service-account="${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
       --no-allow-unauthenticated \
-      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@MOCK_STEPS=${MOCK_STEPS}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@TTS_VOICE=${TTS_VOICE}@ABSTRACT_MODEL=${ABSTRACT_MODEL}@REWRITE_MODEL=${REWRITE_MODEL}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}" \
+      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@MOCK_STEPS=${MOCK_STEPS}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@TTS_VOICE=${TTS_VOICE}@REWRITE_MODEL=${REWRITE_MODEL}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}" \
       --timeout=600 \
       --min-instances=0 --max-instances="$STEP_MAX_INSTANCES" --max="$STEP_MAX_INSTANCES" --concurrency="$STEP_CONCURRENCY" \
       --memory=512Mi --cpu=1 --cpu-throttling \
@@ -522,7 +519,6 @@ step_deploy() {
       extraction) STEP_URL_EXTRACTION=$url ;;
       rewrite) STEP_URL_REWRITE=$url ;;
       audio) STEP_URL_AUDIO=$url ;;
-      abstract) STEP_URL_ABSTRACT=$url ;;
       mp3) STEP_URL_MP3=$url ;;
       feed) STEP_URL_FEED=$url ;;
     esac
@@ -542,7 +538,7 @@ step_deploy() {
       --source="$SRC/src/linkcast/pipeline/workflow.yaml" \
       --location="$REGION" --project "$PROJECT_ID" \
       --service-account="${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-      --set-env-vars="ENVIRONMENT=${ENVIRONMENT},PIPELINE_BUCKET=${PIPELINE_BUCKET},STEP_MAX_RETRIES=${STEP_MAX_RETRIES},STEP_TIMEOUT_SECONDS=${STEP_TIMEOUT_SECONDS},STEP_RETRY_WAIT_SECONDS=${STEP_RETRY_WAIT_SECONDS},STEP_URL_EXTRACTION=${STEP_URL_EXTRACTION},STEP_URL_REWRITE=${STEP_URL_REWRITE},STEP_URL_AUDIO=${STEP_URL_AUDIO},STEP_URL_ABSTRACT=${STEP_URL_ABSTRACT},STEP_URL_MP3=${STEP_URL_MP3},STEP_URL_FEED=${STEP_URL_FEED}" \
+      --set-env-vars="ENVIRONMENT=${ENVIRONMENT},PIPELINE_BUCKET=${PIPELINE_BUCKET},STEP_MAX_RETRIES=${STEP_MAX_RETRIES},STEP_TIMEOUT_SECONDS=${STEP_TIMEOUT_SECONDS},STEP_RETRY_WAIT_SECONDS=${STEP_RETRY_WAIT_SECONDS},STEP_URL_EXTRACTION=${STEP_URL_EXTRACTION},STEP_URL_REWRITE=${STEP_URL_REWRITE},STEP_URL_AUDIO=${STEP_URL_AUDIO},STEP_URL_MP3=${STEP_URL_MP3},STEP_URL_FEED=${STEP_URL_FEED}" \
       </dev/null >"$LOGDIR/deploy-workflow.log" 2>&1 || die "the deploy of the workflow failed"
     progress_done
   fi

@@ -17,31 +17,32 @@ def context(objects, source, brief="my brief"):
     return StepContext(LINK_ID, "dev", bucket, source, URL, brief)
 
 
-def rewrite_context(title, text):
-    content = f"{URL} my brief\n{title}\n{text}"
-    return context({"dev/rewrite/x.txt": content}, "dev/rewrite/x.txt")
+def rewrite_context(title, text, brief="Un brief."):
+    content = f"{URL} my brief\n{title}\n{brief}\n{text}"
+    return context({f"dev/rewrite/{LINK_ID}.txt": content}, f"dev/rewrite/{LINK_ID}.txt")
 
 
 def spoken(client):
     return [c["input"].text for c in client.calls]
 
 
-def test_audio_speaks_title_then_text_in_chunks():
+def test_audio_speaks_the_body_only_in_chunks():
     paragraphs = [f"Paragraph {i} " + "word " * 600 for i in range(3)]
     client = FakeTTS()
     out = audio.run(rewrite_context("The title", "\n".join(paragraphs)), client, VOICE)
     texts = spoken(client)
     assert len(texts) > 1
-    assert texts[0].startswith("The title.")
+    assert texts[0].startswith("Paragraph 0")
+    assert not any("The title" in t or "Un brief" in t for t in texts)
     for text in texts:
         assert len(text.encode("utf-8")) <= TTS_CHUNK_BYTES
     assert out == b"".join(b"MP3[" + t.encode("utf-8") + b"]" for t in texts)
 
 
-def test_empty_title_is_not_spoken_as_a_dot():
+def test_audio_with_no_body_is_empty():
     client = FakeTTS()
-    audio.run(rewrite_context("", "Some text."), client, VOICE)
-    assert spoken(client) == ["Some text."]
+    assert audio.run(rewrite_context("Title", ""), client, VOICE) == b""
+    assert client.calls == []
 
 
 def test_audio_uses_the_configured_voice():
@@ -53,40 +54,48 @@ def test_audio_uses_the_configured_voice():
     assert call["audio_config"].audio_encoding.name == "MP3"
 
 
-def test_episode_starts_with_the_brief():
+def episode(title="Un titolo", brief="Un brief.", **kwargs):
+    ctx = rewrite_context(title, "Un corpo.", brief)
+    ctx.bucket.objects["dev/audio/x.mp3"] = b"AUDIO"
+    ctx.input_name = "dev/audio/x.mp3"
+    for key, value in kwargs.items():
+        setattr(ctx, key, value)
+    return ctx
+
+
+def test_episode_starts_with_the_title_and_the_brief_then_the_body_audio():
+    client = FakeTTS()
+    out = mp3.run(episode(), client, VOICE)
+    assert spoken(client) == ["Un titolo.\nUn brief."]
+    assert out == b"MP3[Un titolo.\nUn brief.]AUDIO"
+
+
+def test_the_brief_sent_with_the_link_is_not_spoken():
+    client = FakeTTS()
+    mp3.run(episode(brief="Un brief."), client, VOICE)  # the request brief of the context is "my brief"
+    assert "my brief" not in spoken(client)[0]
+
+
+def test_episode_with_an_empty_brief_starts_with_the_title():
+    client = FakeTTS()
+    assert mp3.run(episode(brief=""), client, VOICE) == b"MP3[Un titolo.]AUDIO"
+
+
+def test_a_title_that_ends_with_a_stop_gets_no_second_one():
+    assert mp3.run(episode(title="Fatto!"), FakeTTS(), VOICE) == b"MP3[Fatto!\nUn brief.]AUDIO"
+
+
+def test_episode_with_no_title_and_no_brief_starts_with_the_body():
+    client = FakeTTS()
+    assert mp3.run(episode(title="", brief=""), client, VOICE) == b"AUDIO"
+    assert client.calls == []
+
+
+def test_mp3_without_the_rewrite_output_is_a_422():
     ctx = context({"dev/audio/x.mp3": b"AUDIO"}, "dev/audio/x.mp3")
-    client = FakeTTS()
-    out = mp3.run(ctx, client, VOICE)
-    assert out == b"MP3[my brief]AUDIO"
-    assert spoken(client) == ["my brief"]
-
-
-def test_episode_starts_with_the_generated_abstract_when_there_is_one():
-    ctx = context(
-        {"dev/audio/x.mp3": b"AUDIO", f"dev/abstract/{LINK_ID}.txt": "Un riassunto."},
-        "dev/audio/x.mp3",
-        brief="",
-    )
-    client = FakeTTS()
-    assert mp3.run(ctx, client, VOICE) == b"MP3[Un riassunto.]AUDIO"
-    assert spoken(client) == ["Un riassunto."]
-
-
-@pytest.mark.parametrize("brief", ["", "  "])
-def test_episode_with_an_empty_abstract_and_no_brief_starts_with_the_article(brief):
-    ctx = context(
-        {"dev/audio/x.mp3": b"AUDIO", f"dev/abstract/{LINK_ID}.txt": ""}, "dev/audio/x.mp3", brief=brief
-    )
-    client = FakeTTS()
-    assert mp3.run(ctx, client, VOICE) == b"AUDIO"
-    assert client.calls == []
-
-
-def test_episode_with_no_abstract_file_and_no_brief_starts_with_the_article():
-    ctx = context({"dev/audio/x.mp3": b"AUDIO"}, "dev/audio/x.mp3", brief="")
-    client = FakeTTS()
-    assert mp3.run(ctx, client, VOICE) == b"AUDIO"
-    assert client.calls == []
+    with pytest.raises(audio.StepError) as error:
+        mp3.run(ctx, FakeTTS(), VOICE)
+    assert error.value.status == 422
 
 
 def test_speech_unavailable_is_transient():
@@ -131,7 +140,7 @@ def test_service_writes_the_mp3_file(monkeypatch):
     bucket = FakeBucket(
         {
             f"dev/request/{LINK_ID}.txt": f"{URL} my brief",
-            f"dev/rewrite/{LINK_ID}.txt": f"{URL} my brief\nTitle\nText.",
+            f"dev/rewrite/{LINK_ID}.txt": f"{URL} my brief\nTitle\nUn brief.\nText.",
         }
     )
     app = audio.create_app(bucket, FakeTTS())
@@ -140,4 +149,4 @@ def test_service_writes_the_mp3_file(monkeypatch):
         json={"link_id": LINK_ID, "input": f"dev/rewrite/{LINK_ID}.txt", "attempt": 1},
     )
     assert reply.status_code == 200
-    assert bucket.objects[f"dev/audio/{LINK_ID}.mp3"] == b"MP3[Title.\nText.]"
+    assert bucket.objects[f"dev/audio/{LINK_ID}.mp3"] == b"MP3[Text.]"

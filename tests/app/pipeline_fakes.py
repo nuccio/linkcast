@@ -18,7 +18,11 @@ class FakeBlob:
         data = self.bucket.objects[self.name]
         return data.decode("utf-8") if isinstance(data, bytes) else data
 
-    def upload_from_string(self, data, content_type=None):
+    def upload_from_string(self, data, content_type=None, if_generation_match=None):
+        if if_generation_match == 0 and self.name in self.bucket.objects:
+            from google.api_core.exceptions import PreconditionFailed
+
+            raise PreconditionFailed("the object exists")
         self.bucket.objects[self.name] = data
 
 

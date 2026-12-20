@@ -1,9 +1,11 @@
 """The text of an episode as it is spoken: one definition for the speech steps and the transcript.
 
-The MP3 is made of two parts: the abstract (or the brief), spoken by the ``mp3``
-step, then the article, spoken by the ``audio`` step from the output of the
-rewrite. The ``feed`` step publishes the same text as the transcript of the
-episode (#182), so the pieces are defined here and nowhere else.
+The output of the rewrite step has the request line, the Italian title, the
+brief on one line (may be empty) and the body, one paragraph per line (#191).
+The MP3 is made of two parts: the opening (the title, then the brief), spoken
+by the ``mp3`` step, and the body, spoken by the ``audio`` step. The ``feed``
+step publishes the same two pieces as the transcript of the episode (#182), so
+they are defined here and nowhere else.
 """
 
 from google.api_core import exceptions as google_exceptions
@@ -11,24 +13,35 @@ from google.api_core import exceptions as google_exceptions
 from linkcast.pipeline.step import api_error
 
 
-def spoken_abstract(ctx) -> str:
-    """The generated abstract when its file exists, else the brief of the link."""
-    blob = ctx.bucket.blob(f"{ctx.environment}/abstract/{ctx.link_id}.txt")
+def read_rewrite(ctx) -> str | None:
+    """The output of the rewrite step for the link, or None when it does not exist."""
+    blob = ctx.bucket.blob(f"{ctx.environment}/rewrite/{ctx.link_id}.txt")
     try:
-        if blob.exists():
-            return blob.download_as_bytes().decode("utf-8", errors="replace")
+        if not blob.exists():
+            return None
+        return blob.download_as_bytes().decode("utf-8", errors="replace")
     except google_exceptions.GoogleAPICallError as exc:
-        raise api_error(exc, "abstract output") from None
-    return ctx.brief
+        raise api_error(exc, "rewrite output") from None
 
 
-def article_speech(rewrite: str) -> str:
-    """What the audio step speaks from the rewrite output: the title, then the text.
+def parts(rewrite: str) -> tuple[str, str, str]:
+    """The title, the brief and the body of the rewrite output; each may be empty."""
+    lines = rewrite.split("\n", 3) + ["", "", ""]
+    return lines[1].strip(), lines[2].strip(), lines[3]
 
-    The output has the request line, the Italian title and the text. A title is
-    spoken as a sentence of its own; with no title the text is spoken alone.
-    """
-    lines = rewrite.split("\n", 2)
-    title = lines[1].strip() if len(lines) > 1 else ""
-    text = lines[2] if len(lines) > 2 else ""
-    return f"{title}.\n{text}" if title else text
+
+def brief(rewrite: str) -> str:
+    return parts(rewrite)[1]
+
+
+def opening_speech(rewrite: str) -> str:
+    """What the mp3 step speaks first: the title as a sentence of its own, then the brief."""
+    title, intro, _ = parts(rewrite)
+    if title and title[-1] not in ".!?":
+        title += "."
+    return "\n".join(piece for piece in (title, intro) if piece)
+
+
+def body_speech(rewrite: str) -> str:
+    """What the audio step speaks from the rewrite output: the body."""
+    return parts(rewrite)[2]

@@ -1,18 +1,11 @@
-"""Splits text into chunks: by bytes for the speech API, by whole blocks for the rewrite."""
+"""Splits text into chunks of bytes for the speech API."""
 
 import re
 
 TTS_CHUNK_BYTES = 4500
-REWRITE_CHUNK_CHARS = 4000
-UNCOUNTED = ("code", "table", "caption")  # travel with their neighbours, do not count in the length
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _SPACE = re.compile(r"\s+")
-
-
-def sentences(text: str) -> list[str]:
-    """The sentences of a text, split after ``.``, ``!`` or ``?`` followed by a space."""
-    return [part for part in _SENTENCE_END.split(text.strip()) if part]
 
 
 def _size(text: str) -> int:
@@ -75,32 +68,3 @@ def chunk_text(text: str, max_bytes: int) -> list[str]:
     """
     chunks = [c.strip() for c in _split(text.strip(), max_bytes, 0)]
     return [c for c in chunks if c]
-
-
-def chunk_blocks(blocks, target: int = REWRITE_CHUNK_CHARS) -> list[list]:
-    """Group blocks (with ``kind`` and ``text``) in runs of whole blocks near ``target`` characters.
-
-    The next block is added while that brings the length closer to the target.
-    Code, tables and captions do not count (they have no numbered sentence, so
-    a chunk of them alone would have nothing to rewrite): they stay with the
-    chunk they fall in. Only a block longer than the target is split, at
-    sentence ends (``chunk_text``, whose limit is in bytes: the same for ASCII,
-    safely lower for other text).
-    """
-    pieces = []
-    for block in blocks:
-        if block.kind not in UNCOUNTED and len(block.text) > target:
-            pieces += [type(block)(block.kind, part) for part in chunk_text(block.text, target)]
-        else:
-            pieces.append(block)
-    chunks, current, size = [], [], 0
-    for block in pieces:
-        length = 0 if block.kind in UNCOUNTED else len(block.text)
-        if length and size and abs(size + length - target) >= abs(size - target):
-            chunks.append(current)
-            current, size = [], 0
-        current.append(block)
-        size += length
-    if current:
-        chunks.append(current)
-    return chunks

@@ -119,7 +119,7 @@ def handle(
     url = body.get("url")
     if not isinstance(url, str) or not URL.fullmatch(url):
         return {"error": "url must be an http or https address without spaces"}, 400
-    # The brief is optional: without one the abstract step writes the abstract (#159).
+    # The brief is optional: it is not spoken, it goes into the episode notes (#191).
     brief = body.get("brief", "")
     if not isinstance(brief, str):
         return {"error": "brief must be a string"}, 400
