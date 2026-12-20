@@ -382,7 +382,7 @@ def test_service_writes_request_line_title_text(monkeypatch):
     bucket = FakeBucket({request: f"{URL} a short brief"})
     app = extraction.create_app(bucket, FakeHttp({URL: page("article.html")}))
     response = app.test_client().post(
-        "/", json={"link_id": LINK_ID, "input": request, "attempt": 1, "params": {}}
+        "/", json={"link_id": LINK_ID, "input": request, "attempt": 1}
     )
     assert response.status_code == 200
     lines = bucket.objects[f"dev/extraction/{LINK_ID}.txt"].decode().split("\n")
@@ -400,7 +400,7 @@ def test_service_writes_the_site_name_file_with_the_output(monkeypatch):
     bucket = FakeBucket({request: f"{URL} "})
     app = extraction.create_app(bucket, FakeHttp({URL: with_site_name("My Site")}))
     app.test_client().post(
-        "/", json={"link_id": LINK_ID, "input": request, "attempt": 1, "params": {}}
+        "/", json={"link_id": LINK_ID, "input": request, "attempt": 1}
     )
     assert bucket.objects[f"dev/extraction/{LINK_ID}.site.txt"] == "My Site"
 

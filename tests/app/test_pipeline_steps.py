@@ -24,7 +24,7 @@ def client(step, bucket):
 
 def call(http, input_name, attempt=1, link_id=LINK_ID):
     return http.post(
-        "/", json={"link_id": link_id, "input": input_name, "attempt": attempt, "params": {}}
+        "/", json={"link_id": link_id, "input": input_name, "attempt": attempt}
     )
 
 

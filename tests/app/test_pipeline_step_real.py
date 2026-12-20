@@ -18,7 +18,7 @@ def env(monkeypatch):
 
 def call(http):
     return http.post(
-        "/", json={"link_id": LINK_ID, "input": REQUEST, "attempt": 1, "params": {}}
+        "/", json={"link_id": LINK_ID, "input": REQUEST, "attempt": 1}
     )
 
 
