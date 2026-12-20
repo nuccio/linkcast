@@ -15,7 +15,7 @@ Storage permissions are limited to the folder of the environment by IAM conditio
 
 ## The feed service
 
-The maintainer creates these resources by hand, following [`infra/setup.md`](../infra/setup.md). No session creates or changes anything in the project. The region is `europe-west1`.
+The maintainer creates these resources by hand, following [`infra/setup.md`](../infra/setup.md); the first setup is drawn in [`issue-1-architecture.svg`](diagrams/issue-1-architecture.svg) (the design of #1, not updated). No session creates or changes anything in the project. The region is `europe-west1`.
 
 | Resource | Purpose |
 |---|---|
@@ -34,14 +34,14 @@ IAM roles of `FEED_SA`: `roles/storage.objectViewer` on the feed bucket with a c
 
 The runbook takes the project id, the region and the bucket names from shell variables, and the names of the secrets and of the service accounts from `config/<env>.env`. The maintainer copies [`gcp.example.env`](../gcp.example.env) to a local `gcp.env`, fills it in and loads it with the line of "Loading the variables" in the runbook. Git ignores `gcp.env`; it holds the real values and is never committed.
 
-Text-to-Speech and Vertex AI are not enabled by #1. The pipeline runbook ([infra/pipeline.md](../infra/pipeline.md)) enables them for the real steps, with the other APIs, before the deploy ("Pipeline 1"): `texttospeech.googleapis.com` (#134) and `aiplatform.googleapis.com`. Cloud Translation (`translate.googleapis.com`, enabled by #134) is no longer used since #177 and is not set up; a note in "Pipeline 4" says how to remove it. The rewrite step (#177, #191) calls Gemini on Vertex AI (location `global`); they need `roles/aiplatform.user` and the read-only `roles/datastore.viewer` for the account `STEP_SA` of `config/<env>.env`. The runbook ends with the Castamatic test and a teardown section that removes everything.
+Text-to-Speech and Vertex AI are not enabled by #1. The pipeline runbook ([infra/pipeline.md](../infra/pipeline.md)) enables them for the real steps, with the other APIs, before the deploy ("Pipeline 1"): `texttospeech.googleapis.com` and `aiplatform.googleapis.com`. Cloud Translation (`translate.googleapis.com`) is no longer used and is not set up; a note in "Pipeline 4" says how to remove it. The rewrite step calls Gemini on Vertex AI (location `global`); they need `roles/aiplatform.user` and the read-only `roles/datastore.viewer` for the account `STEP_SA` of `config/<env>.env`. The runbook ends with the Castamatic test and a teardown section that removes everything.
 
 ## Status
 
 The resources exist only once the maintainer has run the runbook; this page does not record whether that has happened. Identifiers (project id, bucket name, service address, token) are never written here.
 
-## The pipeline (#111)
+## The pipeline
 
-The walking skeleton of the core workflow adds a bucket and a BigQuery dataset, shared by the environments, and for each environment three service accounts (`ENTRY_SA`, `WORKFLOW_SA`, `STEP_SA`, named in `config/<env>.env`), a Workflows workflow `linkcast-episode-<env>`, a Cloud Run function `linkcast-entry-<env>` and six Cloud Run services `linkcast-step-<step>-<env>`. The pipeline bucket deletes its objects 30 days after they were created. The design is in [`docs/core-workflow.md`](core-workflow.md) and the steps the maintainer runs by hand are in [`infra/pipeline.md`](../infra/pipeline.md).
+The core workflow adds a bucket and a BigQuery dataset, shared by the environments, and for each environment three service accounts (`ENTRY_SA`, `WORKFLOW_SA`, `STEP_SA`, named in `config/<env>.env`), a Workflows workflow `linkcast-episode-<env>`, a Cloud Run function `linkcast-entry-<env>` and five Cloud Run services `linkcast-step-<step>-<env>`. The pipeline bucket deletes its objects 30 days after they were created. The design is in [`docs/core-workflow.md`](core-workflow.md) and the steps the maintainer runs by hand are in [`infra/pipeline.md`](../infra/pipeline.md).
 
-The digest reader of #151 adds, per environment: the service account `DIGEST_SA`, the private Cloud Run function `linkcast-digest-reader-<env>`, the Cloud Scheduler job `linkcast-digest-reader-<env>` (daily, 08:30 Europe/Rome; the Cloud Scheduler API is enabled for it), and the secret `NOTION_TOKEN_SECRET`, the token of a read-only Notion integration connected to one page. It writes the Firestore collection `digest_imports`. It runs in `dev` only until the prod values are agreed. At about 0.45 USD per article, 5 items a day are about 68 USD a month, above the budget of 5 USD a month, which only warns: the budget is raised, or the cap lowered, as Decision 2 of #151 says. Steps: [`infra/digest-reader.md`](../infra/digest-reader.md).
+The digest reader of #151 adds, per environment: the service account `DIGEST_SA`, the private Cloud Run function `linkcast-digest-reader-<env>`, the Cloud Scheduler job `linkcast-digest-reader-<env>` (daily, 08:30 Europe/Rome; the Cloud Scheduler API is enabled for it), and the secret `NOTION_TOKEN_SECRET`, the token of a read-only Notion integration connected to one page. It writes the Firestore collection `digest_imports`. It runs in `dev` only until the prod values are agreed. The cost per article is in [`docs/core-workflow.md`](core-workflow.md#cost); 5 items a day for a month are above the budget of 5 USD, which only warns: the budget is raised, or the cap lowered, as Decision 2 of #151 says. Steps: [`infra/digest-reader.md`](../infra/digest-reader.md).
