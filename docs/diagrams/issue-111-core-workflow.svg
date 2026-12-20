@@ -61,8 +61,8 @@
 <text x="925.0" y="560" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Feed bucket, &lt;env&gt;/</text>
 <text x="925.0" y="576" font-size="10" fill="#5f6368" text-anchor="middle">&lt;link id&gt;.mp3 and &lt;link id&gt;.vtt (transcript)</text>
 <text x="925.0" y="589" font-size="10" fill="#5f6368" text-anchor="middle">cover .png</text>
-<line x1="1007" y1="256" x2="1007" y2="540" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
-<text x="1015" y="400" font-size="10" fill="#5f6368" text-anchor="start">publishes</text>
+<polyline points="1060,240 1080,240 1080,568 1062,568" fill="none" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="1074" y="522" font-size="10" fill="#5f6368" text-anchor="end">publishes</text>
 <rect x="790" y="630" width="270" height="56" rx="6" fill="#e8f0fe" stroke="#1a73e8"/>
 <text x="925.0" y="650" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">linkcast-feed-&lt;env&gt;</text>
 <text x="925.0" y="666" font-size="10" fill="#5f6368" text-anchor="middle">RSS, MP3 with byte ranges,</text>
