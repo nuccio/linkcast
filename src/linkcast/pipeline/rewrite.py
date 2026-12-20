@@ -7,8 +7,7 @@ source name, and asks Gemini on Vertex AI (location ``global``) for the fields
 of the episode, one step at a time: the title and the context, then the
 approach, the implementations, the results, the limits and the open questions
 (the body), and last the opening (who, what, maturity, key result: the brief).
-When the body is over ``SHORTEN_ABOVE`` words one more request shortens it
-before the opening is written. The design and the prompts are in the issue
+The code never cuts the text. The design and the prompts are in the issue
 #192; a change to a prompt is the maintainer's.
 
 Every request has the same system instruction, schema and thinking level, and
@@ -19,25 +18,22 @@ the request line, the Italian title, the brief on one line, then the body, one
 paragraph per line. An absent field is an empty string and is left out.
 
 ``<environment>/rewrite/<link id>.sections.json`` is saved after every request.
-A retry resumes from it, only when its fingerprint (model, thinking level,
-prompts and article) is the same. No request starts after ``GUARD_SECONDS``.
+It is there to read a failed run and to compare prompts; a retry never reads it
+and runs the whole chain again.
 
 The model is the field ``rewrite_model`` of the Firestore document
 ``settings/<environment>``, else ``REWRITE_MODEL``. Errors: ``429``, ``5xx``,
 timeouts, connection errors and an empty, truncated, unparsable or wrongly named
 answer are ``503`` (the workflow retries); a blocked answer (safety,
 recitation), any other refusal of the API and a body with no field are ``422``.
-The failure of the shortening never fails the episode. The step records numbers
-only (``ctx.metadata``). No article text, prompt or answer is ever logged or put
-in an error.
+The step records numbers only (``ctx.metadata``). No article text, prompt or answer
+is ever logged or put in an error.
 """
 
-import hashlib
 import json
 import logging
 import os
 import re
-import time
 
 # google-genai sends its requests through httpx2, its own copy of httpx: its
 # timeouts and connection errors are not the classes of httpx.
@@ -52,14 +48,11 @@ from linkcast.pipeline.step import create_app as _create_app
 STEP = "rewrite"
 SETTING = "rewrite_model"
 LOCATION = "global"
-PROMPT_VERSION = 1  # a label for people; the fingerprint is what a retry compares
+PROMPT_VERSION = 1  # a label for people, to compare two versions of the prompts
 MAX_OUTPUT_TOKENS = 8192  # an answer is a few hundred tokens; the rest is thinking
-# 8 requests of 60 seconds are 480 seconds, inside the 540 of the step. No request starts after the guard:
-# the last one then ends at 510 seconds at the latest.
+# 7 requests of 60 seconds are 420 seconds, inside the 540 of the step.
 REQUEST_TIMEOUT_MS = 60_000
-GUARD_SECONDS = 450
-SHORTEN_ABOVE = 880  # words of the body; the ceiling of the episode is 1,000 with the opening
-CEILING = 1000
+CEILING = 1000  # words of the episode, the opening included; above it the metadata says so, the text is never cut
 FULL_ARTICLE_WORDS = 760  # an article with fewer words gets lower maxima
 MAX_CODE_CHARS = 600
 MAX_TABLE_CHARS = 4000
@@ -77,7 +70,7 @@ MAXIMA = {
 }
 # The requests of the chain: the step and the fields it asks for.
 CHAIN = [("context_goals", ["title", "context_goals"])] + [(name, [name]) for name in BODY[1:]]
-NAMES = dict(CHAIN) | {"shorten": BODY, "opening": OPENING}
+NAMES = dict(CHAIN) | {"opening": OPENING}
 MARKS = re.compile(r"[()\[\]:;–—\"“”«»*#]")
 
 SYSTEM_INSTRUCTION = """\
@@ -127,8 +120,7 @@ In every step:
 - In a field of the body, start a new line every two or three sentences. Make the first sentence say what the field is about, so that the listener notices the change of subject without a heading.
 - Before you answer, check that every statement is in the article and that there is no punctuation other than full stops and commas."""
 
-# The text of each step. ``{max}`` is the maximum of the field (lowered for a short article); ``{body_words}``
-# and ``{body_max}`` are filled in for the shortening.
+# The text of each step. ``{max}`` is the maximum of the field (lowered for a short article).
 STEP_TEXTS = {
     "context_goals": """\
 NEXT STEP: write "title" and "context_goals".
@@ -156,10 +148,6 @@ NEXT STEP: write "limits".
 NEXT STEP: write "open_questions".
 
 "open_questions": the questions the authors leave open and the next steps they announce, as they state them. Do not write a conclusion, a moral or a goodbye. At most {max} words.""",
-    "shorten": """\
-NEXT STEP: shorten the body.
-
-The body written so far has {body_words} words, which is too long. Write again its six fields, "context_goals", "approach", "implementations", "results", "limits" and "open_questions", in at most {body_max} words in all. Cut the least important details of "approach" and "implementations" first, then those of "results". Keep the main figures and the limits. Add nothing new. Leave empty the fields that are empty now, and do not empty any other. This version replaces the one above.""",
     "opening": """\
 NEXT STEP: write the opening, "who", "what", "maturity" and "key_result".
 
@@ -356,46 +344,8 @@ def generate(client, model: str, content: str, step: str) -> dict:
     return parse(response, step)
 
 
-def fingerprint(model: str, prefix: str) -> str:
-    """What a saved answer depends on: the model, the thinking level, the prompts and the article."""
-    parts = [model, "LOW", SYSTEM_INSTRUCTION, prefix, STEP_TEXTS]
-    return hashlib.sha256(json.dumps(parts, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
-
-
-def _valid_answer(answer) -> bool:
-    try:
-        fields, tokens = answer["fields"], answer["tokens"]
-        return (
-            answer["step"] in NAMES
-            and [f["name"] for f in fields] == NAMES[answer["step"]]
-            and all(isinstance(f["text"], str) for f in fields)
-            and all(isinstance(tokens[k], int) and not isinstance(tokens[k], bool) for k in ("in", "cached", "out"))
-        )
-    except (KeyError, TypeError):
-        return False
-
-
-def load_sections(ctx, key: str) -> list[dict]:
-    """The answers saved by an earlier attempt, only when they were made with the same fingerprint."""
-    blob = ctx.bucket.blob(f"{ctx.environment}/rewrite/{ctx.link_id}.sections.json")
-    try:
-        if not blob.exists():
-            return []
-        data = json.loads(blob.download_as_bytes().decode("utf-8"))
-    except google_exceptions.GoogleAPICallError as exc:
-        raise api_error(exc, "sections file") from None
-    except ValueError:
-        return []
-    if not isinstance(data, dict) or data.get("version") != 1 or data.get("fingerprint") != key:
-        return []
-    answers = data.get("answers")
-    if not isinstance(answers, list) or not all(_valid_answer(a) for a in answers):
-        return []
-    return answers
-
-
-def save_sections(ctx, model: str, key: str, answers: list[dict]) -> None:
-    data = {"version": 1, "prompt_version": PROMPT_VERSION, "model": model, "fingerprint": key, "answers": answers}
+def save_sections(ctx, model: str, answers: list[dict]) -> None:
+    data = {"version": 1, "prompt_version": PROMPT_VERSION, "model": model, "answers": answers}
     blob = ctx.bucket.blob(f"{ctx.environment}/rewrite/{ctx.link_id}.sections.json")
     try:
         blob.upload_from_string(json.dumps(data, ensure_ascii=False).encode("utf-8"), content_type="application/json")
@@ -404,28 +354,20 @@ def save_sections(ctx, model: str, key: str, answers: list[dict]) -> None:
 
 
 class Chain:
-    """The requests of one article: the message that grows, the saved answers, the time guard."""
+    """The requests of one article: the message that grows, the answers."""
 
-    def __init__(self, ctx, client, model, prefix, clock, started):
-        self.ctx, self.client, self.model, self.clock, self.started = ctx, client, model, clock, started
-        self.key = fingerprint(model, prefix)
-        self.answers = load_sections(ctx, self.key)
+    def __init__(self, ctx, client, model, prefix):
+        self.ctx, self.client, self.model = ctx, client, model
+        self.answers: list[dict] = []
         self.message = prefix
         self.sent = prefix
 
     def ask(self, step: str, text: str) -> dict:
-        """The answer of one step: the saved one, or a new request. The step is not added to the message yet."""
+        """The answer of a new request for one step. The step is not added to the message yet."""
         self.sent = f"{self.message}\n\n{text}"
-        saved = next((a for a in self.answers if a["step"] == step), None)
-        if saved is not None:
-            return saved
-        if self.clock() - self.started > GUARD_SECONDS:
-            raise StepError(503, "rewrite out of time")
         answer = generate(self.client, self.model, self.sent, step)
-        if step == "shorten":  # a saved opening was written for the body before it
-            self.answers = [a for a in self.answers if a["step"] != "opening"]
         self.answers.append(answer)
-        save_sections(self.ctx, self.model, self.key, self.answers)
+        save_sections(self.ctx, self.model, self.answers)
         logger.info("rewrite %s %s done", self.ctx.link_id, step)
         return answer
 
@@ -438,18 +380,7 @@ def _texts(answer: dict) -> dict[str, str]:
     return {f["name"]: f["text"] for f in answer["fields"]}
 
 
-def _shortened(original: dict[str, str], answer: dict) -> dict[str, str] | None:
-    """The shortened body when the answer can replace the original: shorter, with the same empty fields."""
-    shorter = _texts(answer)
-    if sum(words(t) for t in shorter.values()) >= sum(words(t) for t in original.values()):
-        return None
-    if any(bool(shorter[name]) != bool(original[name]) for name in BODY):
-        return None
-    return shorter
-
-
-def run(ctx, client, db, default_model: str, clock=time.monotonic) -> bytes:
-    started = clock()
+def run(ctx, client, db, default_model: str) -> bytes:
     blocks = load_blocks(ctx)
     lines = ctx.read_input().decode("utf-8").split("\n", 2)
     source_title = lines[1].strip() if len(lines) > 1 else ""
@@ -457,7 +388,7 @@ def run(ctx, client, db, default_model: str, clock=time.monotonic) -> bytes:
     article_words = sum(words(b.text) for b in blocks)
     limits = maxima(article_words)
     prefix = "\n\n".join([article_text(source_title, load_source(ctx), blocks), RULES, HOW_TO_WORK])
-    chain = Chain(ctx, client, model, prefix, clock, started)
+    chain = Chain(ctx, client, model, prefix)
 
     fields: dict[str, str] = {}
     for step, names in CHAIN:
@@ -468,28 +399,17 @@ def run(ctx, client, db, default_model: str, clock=time.monotonic) -> bytes:
     if not any(body.values()):
         raise StepError(422, "rewrite has no body")
 
-    body_words, shortened = sum(words(t) for t in body.values()), False
-    if body_words > SHORTEN_ABOVE:
-        text = step_text("shorten", body_words=body_words, body_max=sum(limits[n] for n in BODY))
-        try:
-            answer = chain.ask("shorten", text)
-        except StepError as error:
-            logger.info("rewrite %s shorten failed %d", ctx.link_id, error.status)
-        else:
-            if (shorter := _shortened(body, answer)) is not None:
-                body, shortened = shorter, True
-                chain.keep(answer)
     opening = _texts(chain.ask("opening", step_text("opening")))
 
     title = fields["title"] or " ".join(_CONTROL.sub(" ", _data(source_title)).split())[:MAX_TITLE_CHARS]
     brief = " ".join(opening[name] for name in OPENING if opening[name])
     text = "\n".join(body[name] for name in BODY if body[name])
-    record(ctx, article_words, 6 + 1 + shortened, chain.answers, {**body, **opening}, f"{brief}\n{text}")
+    record(ctx, article_words, 6 + 1, chain.answers, {**body, **opening}, f"{brief}\n{text}")
     return f"{ctx.url} {ctx.brief}\n{title}\n{brief}\n{text}".encode("utf-8")
 
 
 def record(ctx, article_words: int, requests: int, answers: list[dict], used: dict[str, str], spoken: str) -> None:
-    """The numbers of the episode, from the answers saved (so a retry counts the requests made before)."""
+    """The numbers of the episode, from the answers of this run."""
     total = sum(words(text) for text in used.values())
     metadata = ctx.metadata
     metadata["rewrite_prompt_version"] = PROMPT_VERSION
