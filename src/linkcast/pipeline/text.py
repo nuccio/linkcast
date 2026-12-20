@@ -4,7 +4,7 @@ import re
 
 TTS_CHUNK_BYTES = 4500
 REWRITE_CHUNK_CHARS = 4000
-UNCOUNTED = ("code", "table")  # travel with their neighbours, do not count in the length
+UNCOUNTED = ("code", "table", "caption")  # travel with their neighbours, do not count in the length
 
 _SENTENCE_END = re.compile(r"(?<=[.!?])\s+")
 _SPACE = re.compile(r"\s+")
@@ -81,7 +81,7 @@ def chunk_blocks(blocks, target: int = REWRITE_CHUNK_CHARS) -> list[list]:
     """Group blocks (with ``kind`` and ``text``) in runs of whole blocks near ``target`` characters.
 
     The next block is added while that brings the length closer to the target.
-    Code and tables do not count: they stay with the chunk they fall in. Only a
+    Code, tables and captions do not count (they have no numbered sentence, so a chunk of them alone would have nothing to rewrite): they stay with the chunk they fall in. Only a
     block longer than the target is split, at sentence ends (``chunk_text``,
     whose limit is in bytes: the same for ASCII, safely lower for other text).
     """

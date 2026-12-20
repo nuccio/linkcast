@@ -350,10 +350,10 @@ scripts/send-link.sh "https://example.com/another-article"
 
 The step `rewrite` (`linkcast-step-rewrite-dev`) replaces the translation: Gemini on Vertex AI writes the article in Italian for listening, one request per chunk of about 4,000 characters, and Cloud Translation is no longer used. The extraction now also writes `extraction/<link id>.blocks.json`, the article by kind of block, which the rewrite reads. No new API and no new role: the step uses `roles/aiplatform.user` and `roles/datastore.viewer` of `$STEP_SA` from "Pipeline 9" (the model is the setting `rewrite_model`, default `REWRITE_MODEL` of `config/<env>.env`, `gemini-3.8-flash` on the `global` location). In `prod` it stays a mock.
 
-**What you deploy**, in your own terminal on the Mac: the extraction (it writes the blocks file), the new step, and the workflow (its list of steps changed):
+**What you deploy**, in your own terminal on the Mac, in this order so that no episode fails in between. First the extraction (it writes the blocks file) and the new step; the running workflow still calls the old steps:
 
 ```bash
-./pipeline-deploy.sh dev step:extraction step:rewrite workflow
+./pipeline-deploy.sh dev step:extraction step:rewrite
 ```
 
 Then, once, after the deploy of the step (the service must exist), let the workflow account call it:
@@ -365,7 +365,13 @@ gcloud run services add-iam-policy-binding "linkcast-step-rewrite-dev" \
   --role="roles/run.invoker"
 ```
 
-Expected: the updated policy, with the workflow account as `roles/run.invoker`. Without it the workflow gets `HTTP 403` from the step.
+Expected: the updated policy, with the workflow account as `roles/run.invoker`. Without it the workflow gets `HTTP 403` from the step. Only now deploy the workflow, whose list of steps changed:
+
+```bash
+./pipeline-deploy.sh dev workflow
+```
+
+`prod` needs the same grant on `linkcast-step-rewrite-prod` (with `config/prod.env` loaded) before its workflow is deployed, even while the step is a mock.
 
 **How to check the run.** Send a link of at least 150 words:
 

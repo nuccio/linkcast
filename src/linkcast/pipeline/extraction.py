@@ -152,7 +152,7 @@ def _figures(tree) -> list[tuple[str, clean.Block]]:
     """
     try:
         found = []
-        for root in tree.xpath("//article|//main") or [tree]:
+        for root in tree.xpath("(//article|//main)[not(ancestor::article or ancestor::main)]") or [tree]:
             anchor = ""
             for node in root.iter("p", "h1", "h2", "h3", "h4", "h5", "h6", "figcaption", "img", "table"):
                 if node.tag == "figcaption" or node.tag == "img":
