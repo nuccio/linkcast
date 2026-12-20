@@ -70,12 +70,10 @@ class FakeResponse:
         return self._text
 
 
-def chain(shorten=None, opening=None, **texts):
-    """The seven answers of a normal run; ``shorten`` (a dict of texts) adds the request before the opening."""
+def chain(opening=None, **texts):
+    """The seven answers of a normal run."""
     responses = [FakeResponse(fields(["title", "context_goals"], texts))]
     responses += [FakeResponse(fields([name], texts)) for name in BODY_NAMES[1:]]
-    if shorten is not None:
-        responses.append(FakeResponse(fields(BODY_NAMES, shorten)))
     responses.append(FakeResponse(opening or fields(OPENING_NAMES, texts)))
     return responses
 
@@ -212,7 +210,6 @@ PROMPT_HASHES = {
     "results": "53090644b7219c45931b2881bd86ffcd8aa9e31bff4a8fc725fcc9f82d15473d",
     "limits": "a94be5718a65706dba5f364443df48c4e8bdda091d9576b360a96fb4075f2900",
     "open_questions": "65f8c7a06051d418bdc9afaf3e4461f7a0e51e7bd67c50558a033fc22a6576b2",
-    "shorten": "813fb6fbb47a35851a0427c684d9d1123f02ceb1e9003d5ac88e7c5c30c88ab7",
     "opening": "d59ec790d7994e9277dae69496de90963dbdd0504208b2328b292776e88a0599",
 }
 
@@ -477,70 +474,14 @@ def body_of(total):
     return texts
 
 
-def test_no_extra_request_at_880_words():
-    gemini = FakeGemini(*chain(**body_of(880)))
-    ctx = context()
-    run(ctx, gemini)
-    assert len(gemini.calls) == 7 and ctx.metadata["rewrite_requests"] == 7 and ctx.metadata["rewrite_over_ceiling"] is False
-
-
-def test_above_880_words_one_extra_request_shortens_the_body_before_the_opening():
-    shorter = body_of(700)
-    gemini = FakeGemini(*chain(shorten=shorter, **body_of(881)))
-    ctx = context()
-    out = run(ctx, gemini)
-    assert len(gemini.calls) == 8 and ctx.metadata["rewrite_requests"] == 8
-    shorten, opening = gemini.calls[6]["contents"], gemini.calls[7]["contents"]
-    assert steps_asked(gemini)[6] == " shorten the body."
-    assert "has 881 words" in shorten and "in at most 760 words in all" in shorten
-    assert opening.startswith(f"{shorten}\n\n{written(BODY_NAMES, shorter)}\n\nNEXT STEP: write the opening")
-    assert out.count("parola") == 700
-    assert ctx.metadata["rewrite_words_approach"] == 116 and ctx.metadata["rewrite_over_ceiling"] is False
-
-
-def test_a_shortening_that_is_longer_incomplete_or_changes_the_empty_fields_is_refused_and_the_original_kept():
-    original = body_of(900)
-    longer = body_of(950)
-    wrong_empty = {**body_of(700), "limits": ""}
-    cases = [
-        FakeResponse(fields(BODY_NAMES, longer)),
-        FakeResponse(fields(BODY_NAMES, original)),  # not shorter
-        FakeResponse(fields(BODY_NAMES[:5], body_of(700))),  # a missing field
-        FakeResponse(fields(BODY_NAMES, wrong_empty)),  # a field emptied
-        FakeResponse("not json"),
-        FakeResponse(fields(BODY_NAMES[::-1], body_of(700))),
-    ]
-    for case in cases:
-        responses = chain(**original)
-        responses.insert(6, case)
-        gemini = FakeGemini(*responses)
+def test_a_long_body_is_kept_whole_with_seven_requests_and_over_the_ceiling_is_recorded():
+    for total, over in ((900, False), (1100, True)):
         ctx = context()
+        gemini = FakeGemini(*chain(**body_of(total)))
         out = run(ctx, gemini)
-        assert len(gemini.calls) == 8
-        opening = gemini.calls[7]["contents"]
-        assert opening.rsplit("\n\nNEXT STEP:", 1)[0].endswith(written(BODY_NAMES[-1:], original)), "the answer of request 6 is the last"
-        assert opening.count("\n<written>\n") == 6
-        assert ctx.metadata["rewrite_requests"] == 7
-        assert out.count("parola") == 900 and ctx.metadata["rewrite_over_ceiling"] is False
-
-
-def test_a_shortening_that_fails_never_fails_the_episode():
-    for error in (api_error(503), api_error(400), FakeResponse("", finish=FINISH.SAFETY), FakeResponse(fields(BODY_NAMES), finish=FINISH.MAX_TOKENS)):
-        responses = chain(**body_of(900))
-        responses.insert(6, error)
-        gemini = FakeGemini(*responses)
-        ctx = context()
-        out = run(ctx, gemini)
-        assert len(gemini.calls) == 8 and out.count("parola") == 900
-
-
-def test_a_body_that_stays_over_the_ceiling_is_recorded_and_never_cut():
-    ctx = context()
-    responses = chain(**body_of(1100))
-    responses.insert(6, FakeResponse(fields(BODY_NAMES, body_of(1050))))  # shorter, and still over the ceiling
-    out = run(ctx, FakeGemini(*responses))
-    assert out.count("parola") == 1050
-    assert ctx.metadata["rewrite_over_ceiling"] is True and ctx.metadata["rewrite_words"] > 1000
+        assert len(gemini.calls) == 7 and ctx.metadata["rewrite_requests"] == 7
+        assert out.count("parola") == total
+        assert ctx.metadata["rewrite_over_ceiling"] is over
 
 
 # ---- sections.json and the retry ----------------------------------------------------------------
@@ -595,13 +536,6 @@ def test_a_stale_or_unreadable_file_is_ignored_and_replaced():
     assert len(gemini.calls) == 7 and len(saved(ctx)["answers"]) == 7
 
 
-def test_the_shortening_is_kept_in_the_file_next_to_the_original():
-    ctx = context()
-    run(ctx, FakeGemini(*chain(shorten=body_of(700), **body_of(900))))
-    data = saved(ctx)
-    assert [a["step"] for a in data["answers"]][-2:] == ["shorten", "opening"] and len(data["answers"]) == 8
-
-
 def test_a_failed_save_of_the_file_is_a_503():
     from google.api_core import exceptions as google_exceptions
 
@@ -637,18 +571,18 @@ def test_no_request_starts_after_450_seconds_and_the_retry_starts_again():
     assert len(retry.calls) == 7
 
 
-def test_the_guard_does_not_act_in_the_normal_worst_case_of_eight_requests():
+def test_the_guard_does_not_act_in_the_normal_worst_case_of_seven_requests():
     clock = [0.0]
-    gemini = FakeGemini(*chain(shorten=body_of(700), **body_of(900)), clock=clock, step=60)
+    gemini = FakeGemini(*chain(**body_of(900)), clock=clock, step=60)
     run(context(), gemini, clock=lambda: clock[0])
-    assert len(gemini.calls) == 8  # the eighth starts at 420 seconds
+    assert len(gemini.calls) == 7  # the seventh starts at 360 seconds
 
 
 def test_the_timeouts_fit_in_the_step_timeout():
     line = next(l for l in Path("config/dev.env").read_text().splitlines() if l.startswith("STEP_TIMEOUT_SECONDS="))
     step_timeout = int(line.split("=")[1])
     assert rewrite.REQUEST_TIMEOUT_MS == 60_000 and rewrite.GUARD_SECONDS == 450
-    assert 8 * rewrite.REQUEST_TIMEOUT_MS / 1000 <= step_timeout
+    assert 7 * rewrite.REQUEST_TIMEOUT_MS / 1000 <= step_timeout
     assert rewrite.GUARD_SECONDS + rewrite.REQUEST_TIMEOUT_MS / 1000 < step_timeout
 
 

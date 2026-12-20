@@ -7,8 +7,7 @@ source name, and asks Gemini on Vertex AI (location ``global``) for the fields
 of the episode, one step at a time: the title and the context, then the
 approach, the implementations, the results, the limits and the open questions
 (the body), and last the opening (who, what, maturity, key result: the brief).
-When the body is over ``SHORTEN_ABOVE`` words one more request shortens it
-before the opening is written. The design and the prompts are in the issue
+The code never cuts the text. The design and the prompts are in the issue
 #192; a change to a prompt is the maintainer's.
 
 Every request has the same system instruction, schema and thinking level, and
@@ -27,9 +26,8 @@ The model is the field ``rewrite_model`` of the Firestore document
 timeouts, connection errors and an empty, truncated, unparsable or wrongly named
 answer are ``503`` (the workflow retries); a blocked answer (safety,
 recitation), any other refusal of the API and a body with no field are ``422``.
-The failure of the shortening never fails the episode. The step records numbers
-only (``ctx.metadata``). No article text, prompt or answer is ever logged or put
-in an error.
+The step records numbers only (``ctx.metadata``). No article text, prompt or answer
+is ever logged or put in an error.
 """
 
 import json
@@ -53,12 +51,11 @@ SETTING = "rewrite_model"
 LOCATION = "global"
 PROMPT_VERSION = 1  # a label for people, to compare two versions of the prompts
 MAX_OUTPUT_TOKENS = 8192  # an answer is a few hundred tokens; the rest is thinking
-# 8 requests of 60 seconds are 480 seconds, inside the 540 of the step. No request starts after the guard:
+# 7 requests of 60 seconds are 420 seconds, inside the 540 of the step. No request starts after the guard:
 # the last one then ends at 510 seconds at the latest.
 REQUEST_TIMEOUT_MS = 60_000
 GUARD_SECONDS = 450
-SHORTEN_ABOVE = 880  # words of the body; the ceiling of the episode is 1,000 with the opening
-CEILING = 1000
+CEILING = 1000  # words of the episode, the opening included; above it the metadata says so, the text is never cut
 FULL_ARTICLE_WORDS = 760  # an article with fewer words gets lower maxima
 MAX_CODE_CHARS = 600
 MAX_TABLE_CHARS = 4000
@@ -76,7 +73,7 @@ MAXIMA = {
 }
 # The requests of the chain: the step and the fields it asks for.
 CHAIN = [("context_goals", ["title", "context_goals"])] + [(name, [name]) for name in BODY[1:]]
-NAMES = dict(CHAIN) | {"shorten": BODY, "opening": OPENING}
+NAMES = dict(CHAIN) | {"opening": OPENING}
 MARKS = re.compile(r"[()\[\]:;–—\"“”«»*#]")
 
 SYSTEM_INSTRUCTION = """\
@@ -126,8 +123,7 @@ In every step:
 - In a field of the body, start a new line every two or three sentences. Make the first sentence say what the field is about, so that the listener notices the change of subject without a heading.
 - Before you answer, check that every statement is in the article and that there is no punctuation other than full stops and commas."""
 
-# The text of each step. ``{max}`` is the maximum of the field (lowered for a short article); ``{body_words}``
-# and ``{body_max}`` are filled in for the shortening.
+# The text of each step. ``{max}`` is the maximum of the field (lowered for a short article).
 STEP_TEXTS = {
     "context_goals": """\
 NEXT STEP: write "title" and "context_goals".
@@ -155,10 +151,6 @@ NEXT STEP: write "limits".
 NEXT STEP: write "open_questions".
 
 "open_questions": the questions the authors leave open and the next steps they announce, as they state them. Do not write a conclusion, a moral or a goodbye. At most {max} words.""",
-    "shorten": """\
-NEXT STEP: shorten the body.
-
-The body written so far has {body_words} words, which is too long. Write again its six fields, "context_goals", "approach", "implementations", "results", "limits" and "open_questions", in at most {body_max} words in all. Cut the least important details of "approach" and "implementations" first, then those of "results". Keep the main figures and the limits. Add nothing new. Leave empty the fields that are empty now, and do not empty any other. This version replaces the one above.""",
     "opening": """\
 NEXT STEP: write the opening, "who", "what", "maturity" and "key_result".
 
@@ -393,16 +385,6 @@ def _texts(answer: dict) -> dict[str, str]:
     return {f["name"]: f["text"] for f in answer["fields"]}
 
 
-def _shortened(original: dict[str, str], answer: dict) -> dict[str, str] | None:
-    """The shortened body when the answer can replace the original: shorter, with the same empty fields."""
-    shorter = _texts(answer)
-    if sum(words(t) for t in shorter.values()) >= sum(words(t) for t in original.values()):
-        return None
-    if any(bool(shorter[name]) != bool(original[name]) for name in BODY):
-        return None
-    return shorter
-
-
 def run(ctx, client, db, default_model: str, clock=time.monotonic) -> bytes:
     started = clock()
     blocks = load_blocks(ctx)
@@ -423,23 +405,12 @@ def run(ctx, client, db, default_model: str, clock=time.monotonic) -> bytes:
     if not any(body.values()):
         raise StepError(422, "rewrite has no body")
 
-    body_words, shortened = sum(words(t) for t in body.values()), False
-    if body_words > SHORTEN_ABOVE:
-        text = step_text("shorten", body_words=body_words, body_max=sum(limits[n] for n in BODY))
-        try:
-            answer = chain.ask("shorten", text)
-        except StepError as error:
-            logger.info("rewrite %s shorten failed %d", ctx.link_id, error.status)
-        else:
-            if (shorter := _shortened(body, answer)) is not None:
-                body, shortened = shorter, True
-                chain.keep(answer)
     opening = _texts(chain.ask("opening", step_text("opening")))
 
     title = fields["title"] or " ".join(_CONTROL.sub(" ", _data(source_title)).split())[:MAX_TITLE_CHARS]
     brief = " ".join(opening[name] for name in OPENING if opening[name])
     text = "\n".join(body[name] for name in BODY if body[name])
-    record(ctx, article_words, 6 + 1 + shortened, chain.answers, {**body, **opening}, f"{brief}\n{text}")
+    record(ctx, article_words, 6 + 1, chain.answers, {**body, **opening}, f"{brief}\n{text}")
     return f"{ctx.url} {ctx.brief}\n{title}\n{brief}\n{text}".encode("utf-8")
 
 
