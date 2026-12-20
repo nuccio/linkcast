@@ -2,8 +2,9 @@
 
 ``python -m linkcast.ctl reset <part> --env dev|prod [--dry-run]``,
 ``python -m linkcast.ctl start|stop|status --env dev|prod`` and
-``python -m linkcast.ctl digest show --env dev|prod [--date YYYY-MM-DD]`` and
-``python -m linkcast.ctl settings show|set ... --env dev|prod``.
+``python -m linkcast.ctl digest show --env dev|prod [--date YYYY-MM-DD]``,
+``python -m linkcast.ctl settings show|set ... --env dev|prod`` and
+``python -m linkcast.ctl watch --env dev|prod [link_id]`` (follows the links step by step).
 
 ``reset`` brings one environment back to a clean state, by parts:
 
@@ -68,6 +69,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -502,6 +504,19 @@ def parse_args(argv):
     )
     show.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
     show.add_argument("--date", type=date.fromisoformat, help="the day, YYYY-MM-DD (default: today in Rome)")
+    watch_command = commands.add_parser(
+        "watch",
+        help="follow the links of an environment step by step (the stage each one is in)",
+        description=(
+            "Follow the pipeline in real time: one line at every change of a link in Firestore "
+            "(time, link id, status, stage, the step that just finished, the error). Without a link id "
+            "it follows every link created after the command started, until Ctrl-C; with a link id it "
+            "follows that link and stops when it is processed, failed or rejected. It never prints "
+            "a URL, a brief or an article text."
+        ),
+    )
+    watch_command.add_argument("link_id", nargs="?", help="follow only this link (default: every new link)")
+    watch_command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
     settings = commands.add_parser("settings", help="the run-time settings, stored in Firestore")
     settings_commands = settings.add_subparsers(dest="settings_command", required=True)
     settings_show_command = settings_commands.add_parser("show", help="show the settings and where each value comes from")
@@ -536,6 +551,79 @@ def digest_show(args, config: Config, build_clients, today) -> int:
             print(f"  item {number}: execution {item['execution']}")
         else:
             print(f"  item {number}: {item.get('error') or 'no outcome'}")
+    return 0
+
+
+FINAL_STATUSES = ("processed", "failed", "rejected")
+
+
+def link_state(data: dict) -> tuple:
+    """What `watch` shows of a link: the status, the stage, the names of the finished steps and the error.
+
+    Never the URL, the brief, an output or the metadata.
+    """
+    error = data.get("error") or {}
+    return (data.get("status"), data.get("stage"), sorted(data.get("outputs") or {}),
+            error.get("step"), error.get("reason"))
+
+
+def watch_line(time: datetime, link_id: str, previous: tuple | None, data: dict) -> str | None:
+    """The line for a link that changed, or None when nothing worth showing changed."""
+    state = link_state(data)
+    if state == previous:
+        return None
+    outputs, error = state[2], data.get("error") or {}
+    line = f"{time:%H:%M:%S} {link_id} {data.get('status') or '-'} {data.get('stage') or '-'}"
+    finished = [name for name in outputs if previous is None or name not in previous[2]]
+    if finished:
+        line += f" done={','.join(finished)}"
+    if error:
+        line += f" error={error.get('step') or '-'}: {error.get('reason') or '-'}"
+    return line
+
+
+def wait_for_stop(stop: threading.Event) -> None:
+    """Wait for the event in short turns, so that Ctrl-C is delivered at once."""
+    while not stop.wait(0.5):
+        pass
+
+
+def watch(args, config: Config, build_clients, wait, now) -> int:
+    clients = build_clients(config)
+    started = now()
+    stop = threading.Event()
+    seen: dict[str, tuple] = {}
+
+    def on_snapshot(snapshots, changes, read_time):
+        for snapshot in snapshots:
+            if not snapshot.exists:
+                continue
+            data = snapshot.to_dict()
+            if data.get("environment") != args.env:
+                continue
+            line = watch_line(now(), snapshot.id, seen.get(snapshot.id), data)
+            if line:
+                print(line, flush=True)
+                seen[snapshot.id] = link_state(data)
+            # The workflow writes the final status first and the error in a second write: wait for it.
+            status = data.get("status")
+            if args.link_id and (status == "processed" or (status in FINAL_STATUSES and data.get("error"))):
+                stop.set()
+
+    links = clients.firestore.collection("links")
+    if args.link_id:
+        target = links.document(args.link_id)
+        print(f"watching {args.env} link {args.link_id} until it is processed, failed or rejected", flush=True)
+    else:
+        target = links.where(filter=clients.field_filter("created", ">=", started))
+        print(f"watching the links created in {args.env} from now on (Ctrl-C to stop)", flush=True)
+    listener = target.on_snapshot(on_snapshot)
+    try:
+        wait(stop)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        listener.unsubscribe()
     return 0
 
 
@@ -640,10 +728,17 @@ def reset(args, config: Config, build_clients, run, ask) -> int:
 
 
 def main(
-    argv=None, environ=None, build_clients=build_real_clients, run=subprocess.run, ask=input, today=today_in_rome
+    argv=None,
+    environ=None,
+    build_clients=build_real_clients,
+    run=subprocess.run,
+    ask=input,
+    today=today_in_rome,
+    wait=wait_for_stop,
+    now=lambda: datetime.now(timezone.utc),
 ) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
-    if args.command in ("digest", "settings"):
+    if args.command in ("digest", "settings", "watch"):
         names = DIGEST_VARIABLES
     else:
         names = SERVICE_VARIABLES if args.command in SERVICE_COMMANDS else VARIABLES
@@ -660,6 +755,8 @@ def main(
         return status(args, config, run)
     if args.command == "digest":
         return digest_show(args, config, build_clients, today)
+    if args.command == "watch":
+        return watch(args, config, build_clients, wait, now)
     if args.command == "settings":
         runner = settings_show if args.settings_command == "show" else settings_set
         return runner(args, config, build_clients)

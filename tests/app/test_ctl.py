@@ -111,10 +111,33 @@ class FakeDocument:
         data = self.db.docs.get(self.collection, {}).get(self.id)
         return FakeDocumentSnapshot(data)
 
+    def on_snapshot(self, callback):
+        self.db.listeners.append((self.collection, (), self.id))
+        self.db.deliver = lambda batch: callback([FakeWatchedSnapshot(i, d) for i, d in batch if i == self.id], [], None)
+        return FakeWatchHandle(self.db)
+
     def set(self, data, merge=False):
         assert merge is True
         self.db.docs.setdefault(self.collection, {}).setdefault(self.id, {}).update(data)
         self.db.log.append(("firestore-set", self.collection, self.id))
+
+
+class FakeWatchHandle:
+    def __init__(self, db):
+        self.db = db
+
+    def unsubscribe(self):
+        self.db.unsubscribed += 1
+
+
+class FakeWatchedSnapshot:
+    """What a Firestore listener hands to the callback: an id and a document."""
+
+    def __init__(self, doc_id, data):
+        self.id, self.exists, self._data = doc_id, True, data
+
+    def to_dict(self):
+        return dict(self._data)
 
 
 class FakeDocumentSnapshot:
@@ -135,6 +158,11 @@ class FakeQuery:
 
     def where(self, *, filter):
         return FakeQuery(self.db, self.collection, (*self.filters, filter), self.fields)
+
+    def on_snapshot(self, callback):
+        self.db.listeners.append((self.collection, self.filters, None))
+        self.db.deliver = lambda batch: callback([FakeWatchedSnapshot(i, d) for i, d in batch], [], None)
+        return FakeWatchHandle(self.db)
 
     def select(self, fields):
         return FakeQuery(self.db, self.collection, self.filters, list(fields))
@@ -162,6 +190,10 @@ class FakeFirestore:
         }
         self.log = []
         self.selects = []
+        self.batches = []  # what a listener delivers, one list of (id, data) per snapshot
+        self.listeners = []
+        self.unsubscribed = 0
+        self.deliver = None  # the callback of the listener, set when it is registered
 
     def collection(self, name):
         return FakeQuery(self, name)
@@ -1107,3 +1139,141 @@ def test_config_default_keeps_a_value_with_spaces_and_uses_the_file_of_the_envir
     (tmp_path / "prod.env").write_text("REWRITE_MODEL=prod-model\n", encoding="utf-8")
     assert ctl.config_default("dev", tmp_path) == "a model name"
     assert ctl.config_default("prod", tmp_path) == "prod-model"
+
+
+# --- watch (#228) -------------------------------------------------------------------
+
+START = datetime(2026, 12, 21, 10, 0, 0, tzinfo=ZoneInfo("UTC"))
+SECRET = {"url": "https://secret.example/a", "brief": "secret brief", "metadata": {"title": "secret title"}}
+
+
+def link(status, stage, outputs=(), error=None, environment="dev", **extra):
+    data = {
+        "environment": environment,
+        "status": status,
+        "stage": stage,
+        "outputs": {step: "secret article text" for step in outputs},
+        **SECRET,
+        **extra,
+    }
+    if error:
+        data["error"] = error
+    return data
+
+
+def watch(world, *argv, environ=DIGEST_ENVIRON):
+    def wait(stop):
+        """Firestore delivers one snapshot at a time while the command waits, and none after it stopped.
+        The test plays the maintainer's Ctrl-C when the command does not stop alone."""
+        for batch in world.firestore.batches:
+            if stop.is_set():
+                return
+            world.firestore.deliver(batch)
+        if not stop.is_set():
+            raise KeyboardInterrupt
+
+    return ctl.main(
+        ["watch", *argv],
+        environ=environ,
+        build_clients=world.clients,
+        run=world.run,
+        ask=world.ask,
+        wait=wait,
+        now=lambda: START,
+    )
+
+
+def test_watch_prints_one_line_per_change_and_none_for_an_unchanged_snapshot(world, capsys):
+    world.firestore.batches = [
+        [("l1", link("pending", "register"))],
+        [("l1", link("pending", "register"))],
+        [("l1", link("running", "extraction"))],
+        [("l1", link("running", "rewrite", outputs=["extraction"]))],
+    ]
+    assert watch(world, "--env", "dev") == 0
+    lines = [l for l in capsys.readouterr().out.splitlines() if " l1 " in l]
+    assert len(lines) == 3
+    assert "pending" in lines[0] and "register" in lines[0]
+    assert "running" in lines[1] and "extraction" in lines[1]
+    assert "rewrite" in lines[2] and "extraction" in lines[2] and "done" in lines[2]
+
+
+def test_watch_shows_the_time_the_link_id_status_and_stage(world, capsys):
+    world.firestore.batches = [[("l1", link("running", "audio"))]]
+    watch(world, "--env", "dev")
+    assert "10:00:00 l1 running audio" in capsys.readouterr().out.replace("\t", " ")
+
+
+def test_watch_listens_on_links_created_since_the_start_and_unsubscribes(world):
+    watch(world, "--env", "dev")
+    assert world.firestore.listeners == [("links", (("created", ">=", START),), None)]
+    assert world.firestore.unsubscribed == 1
+
+
+def test_watch_ignores_the_links_of_the_other_environment(world, capsys):
+    world.firestore.batches = [[("p1", link("running", "audio", environment="prod"))]]
+    watch(world, "--env", "dev")
+    assert " p1 " not in capsys.readouterr().out
+
+
+def test_watch_shows_the_error_step_and_reason(world, capsys):
+    world.firestore.batches = [
+        [("l1", link("failed", "audio", error={"step": "audio", "kind": "permanent", "reason": "speech quota"}))]
+    ]
+    watch(world, "--env", "dev")
+    out = capsys.readouterr().out
+    assert "failed" in out and "audio" in out and "speech quota" in out
+
+
+def test_watch_prints_no_url_brief_text_or_metadata(world, capsys):
+    world.firestore.batches = [[("l1", link("running", "rewrite", outputs=["extraction"]))]]
+    watch(world, "--env", "dev")
+    out = capsys.readouterr()
+    for needle in ("secret.example", "secret brief", "secret title", "secret article text"):
+        assert needle not in out.out + out.err
+
+
+def test_watch_with_a_link_id_listens_on_that_document(world):
+    world.firestore.batches = [[("l1", link("processed", "feed"))]]
+    assert watch(world, "--env", "dev", "l1") == 0
+    assert world.firestore.listeners == [("links", (), "l1")]
+    assert world.firestore.unsubscribed == 1
+
+
+@pytest.mark.parametrize("final", ["processed", "failed", "rejected"])
+def test_watch_with_a_link_id_stops_by_itself_on_a_final_status(world, capsys, final):
+    world.firestore.batches = [[("l1", link("running", "audio"))], [("l1", link(final, "feed"))]]
+    assert watch(world, "--env", "dev", "l1") == 0  # the test wait would raise KeyboardInterrupt if it were still waiting
+    assert final in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("final", ["failed", "rejected"])
+def test_watch_with_a_link_id_waits_for_the_error_of_a_failed_link(world, capsys, final):
+    # The workflow patches the status first and the error in a second write.
+    error = {"step": "audio", "kind": "permanent", "reason": "speech quota"}
+    world.firestore.batches = [[("l1", link(final, "audio"))], [("l1", link(final, "audio", error=error))]]
+    watch(world, "--env", "dev", "l1")
+    assert "speech quota" in capsys.readouterr().out
+
+
+def test_watch_with_a_link_id_ignores_a_document_of_the_other_environment(world, capsys):
+    world.firestore.batches = [[("l1", link("processed", "feed", environment="prod"))]]
+    watch(world, "--env", "dev", "l1")
+    assert "l1 processed" not in capsys.readouterr().out
+
+
+def test_watch_ctrl_c_ends_with_success(world, capsys):
+    assert watch(world, "--env", "dev") == 0
+    assert world.gcloud_calls == [] and world.prompts == []
+
+
+def test_watch_needs_only_project_id(world, capsys):
+    assert watch(world, "--env", "dev", environ={}) == 2
+    assert "PROJECT_ID" in capsys.readouterr().err
+    assert world.built == 0
+
+
+def test_watch_is_in_the_runbook_the_readme_and_the_layout():
+    for path in (RUNBOOK, REPO_ROOT / "README.md", REPO_ROOT / "CLAUDE.md"):
+        assert "watch" in path.read_text(encoding="utf-8"), path
+    assert "linkcast-ctl.sh watch --env dev" in RUNBOOK.read_text(encoding="utf-8")
