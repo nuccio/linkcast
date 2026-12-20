@@ -207,29 +207,22 @@ def maxima(article_words: int) -> dict[str, int]:
 
 def load_blocks(ctx) -> list[Block]:
     """The blocks the extraction stored for the link; 422 when the file is missing or unreadable."""
-    blob = ctx.bucket.blob(f"{ctx.environment}/extraction/{ctx.link_id}.blocks.json")
+    text = ctx.read_text(f"{ctx.environment}/extraction/{ctx.link_id}.blocks.json", "blocks file")
+    if text is None:
+        raise StepError(422, "the blocks file does not exist")
     try:
-        if not blob.exists():
-            raise StepError(422, "the blocks file does not exist")
-        data = json.loads(blob.download_as_bytes().decode("utf-8"))
+        data = json.loads(text)
         if data["version"] != 1:
             raise ValueError
         return [Block(str(item["kind"]), str(item["text"])) for item in data["blocks"]]
-    except google_exceptions.GoogleAPICallError as exc:
-        raise api_error(exc, "blocks file") from None
     except (ValueError, KeyError, TypeError):
         raise StepError(422, "the blocks file is not valid") from None
 
 
 def load_source(ctx) -> str:
     """The site name found by the extraction; empty when there is none."""
-    blob = ctx.bucket.blob(f"{ctx.environment}/extraction/{ctx.link_id}.site.txt")
-    try:
-        if not blob.exists():
-            return ""
-        return " ".join(blob.download_as_bytes().decode("utf-8", errors="replace").split())
-    except google_exceptions.GoogleAPICallError as exc:
-        raise api_error(exc, "site file") from None
+    text = ctx.read_text(f"{ctx.environment}/extraction/{ctx.link_id}.site.txt", "site file")
+    return " ".join((text or "").split())
 
 
 def block_line(block: Block) -> str:
