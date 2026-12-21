@@ -104,6 +104,10 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
 
 From the sixth real run. The two image builds (pipeline and feed) stage their source and logs under `gs://${PIPELINE_BUCKET}/dev/build/`. The source build of the entry function stages its zip in the bucket `run-sources-…`, writes its logs only to Cloud Logging, and runs as `AGENT_SA` through `--build-service-account`.
 
+## Reporting a real run
+
+A worker writes the full output of each script to a log file in its own scratchpad, never in the repo or in `/tmp`. In its chat it shows the maintainer the last 20 lines or so of each script, with project ids, bucket names, service URLs, emails and tokens replaced by `<project>`, `<pipeline-bucket>`, `<url>`, `<email>` and `<token>`. It deletes the log at the end of the session.
+
 ## Stopping and rollback
 
 Stop at once. It is reversed with `enable`:

@@ -142,3 +142,10 @@ def test_where_the_builds_write_is_stated():
     assert "gs://${PIPELINE_BUCKET}/dev/build/" in section
     assert "run-sources-" in section and "Cloud Logging" in section
     assert "--build-service-account" in section and "AGENT_SA" in section
+
+
+def test_reporting_a_real_run_is_described():
+    section = text().split("## Reporting a real run", 1)[1].split("## Stopping and rollback", 1)[0]
+    assert "scratchpad" in section and "last 20 lines" in section
+    assert "<project>" in section and "<pipeline-bucket>" in section and "<url>" in section
+    assert "deletes the log" in section
