@@ -86,19 +86,26 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
    CLOUDSDK_CONFIG="$HOME/.config/gcloud-agents" gcloud auth application-default login --impersonate-service-account="${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"
    ```
 
-   Check that the configuration holds the agents' account and only that (it prints `ok` or `mismatch`, never an address):
+   Check that the configuration holds the agents' account and only that (it prints `ok` or `mismatch`, never an address; the deploy scripts make the same check):
 
    ```bash
    [[ "$(CLOUDSDK_CONFIG="$HOME/.config/gcloud-agents" gcloud auth list --format='value(account)')" == "$AGENT_GOOGLE_ACCOUNT" ]] && echo ok || echo mismatch
    ```
 
-   On `mismatch`, another account is logged in: run `CLOUDSDK_CONFIG="$HOME/.config/gcloud-agents" gcloud auth revoke --all`, then log in again as above in a private window.
+   On `mismatch`, another account is logged in: run both revokes, then redo both logins above in a private window:
+
+   ```bash
+   CLOUDSDK_CONFIG="$HOME/.config/gcloud-agents" gcloud auth application-default revoke
+   CLOUDSDK_CONFIG="$HOME/.config/gcloud-agents" gcloud auth revoke --all
+   ```
+
+   The browser login of `application-default login` must also use the dedicated account.
 
    The file of application default credentials in that directory is of the impersonated type: it holds no key and no login of the owner. `linkcast-ctl` uses it.
 
 8. In the app, add `CLOUDSDK_CONFIG` with the absolute path of `~/.config/gcloud-agents` to the worker preset. Do not add it to the coordinator preset.
 
-9. In a new worker session and a new coordinator session, paste the check after setup of [the workflow document](../docs/maintainer-agent-workflow.md#check-after-setup); every line prints `ok`. Then the real run: a worker session runs `./pipeline-deploy.sh dev` and `./gcp-deploy.sh dev` and reads their logs. It confirms what this runbook leaves open: that the deploy with `--set-secrets` needs no secret role for the deployer, that the build flags work (see "Where the builds write" below), and that a disabled `AGENT_SA` stops at once.
+9. In a new worker session and a new coordinator session, paste the check after setup of [the workflow document](../docs/maintainer-agent-workflow.md#check-after-setup); every line prints `ok`. Then the real run: a worker session runs `./pipeline-deploy.sh dev` and `./gcp-deploy.sh dev` and reads their logs. Run 6 showed that the deploys with `--set-secrets` need no extra secret role and that the entry build runs as `AGENT_SA` through `--build-service-account` (see "Where the builds write" below). Still untested: that disabling `AGENT_SA` stops everything at once.
 
 ## Where the builds write
 
@@ -106,7 +113,7 @@ From the sixth real run. The two image builds (pipeline and feed) stage their so
 
 ## Reporting a real run
 
-A worker writes the full output of each script to a log file in its own scratchpad, never in the repo or in `/tmp`. In its chat it shows the maintainer the last 20 lines or so of each script, with project ids, bucket names, service URLs, emails and tokens replaced by `<project>`, `<pipeline-bucket>`, `<url>`, `<email>` and `<token>`. It deletes the log at the end of the session.
+A worker writes the full output of each script to a log file in its own scratchpad, never in the repo or in `/tmp` (the rule is about the worker's own copy of the output; the scripts keep their own logs under `${TMPDIR:-/tmp}`). In its chat it shows the maintainer the last 20 lines or so of each script, with project ids, bucket names, service URLs, emails and tokens replaced by `<project>`, `<pipeline-bucket>`, `<url>`, `<email>` and `<token>`. It deletes the log at the end of the session.
 
 ## Stopping and rollback
 

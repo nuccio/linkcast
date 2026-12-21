@@ -149,3 +149,13 @@ def test_reporting_a_real_run_is_described():
     assert "scratchpad" in section and "last 20 lines" in section
     assert "<project>" in section and "<pipeline-bucket>" in section and "<url>" in section
     assert "deletes the log" in section
+
+
+def test_a_mismatch_revokes_both_logins_and_run_6_is_recorded():
+    body = text()
+    remedy = body.split("On `mismatch`", 1)[1].split("The file of application default", 1)[0]
+    assert "gcloud auth application-default revoke" in remedy and "gcloud auth revoke --all" in remedy
+    assert "must also use the dedicated account" in remedy
+    step9 = body.split("9. In a new worker session", 1)[1].split("## Where the builds write", 1)[0]
+    assert "Run 6 showed" in step9 and "--set-secrets" in step9 and "Still untested" in step9 and "disabling `AGENT_SA`" in step9
+    assert "`${TMPDIR:-/tmp}`" in body.split("## Reporting a real run", 1)[1]

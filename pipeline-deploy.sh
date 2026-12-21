@@ -12,7 +12,7 @@
 # until its prod values are agreed; see infra/digest-reader.md.
 #
 # Agents' mode: dev only, never the digest reader; it refuses unless gcloud
-# impersonates AGENT_SA; it asks for no typed confirmation; it needs a clean
+# impersonates AGENT_SA and holds only the agents' Google account; it asks for no typed confirmation; it needs a clean
 # checkout at origin/main (after a fetch, no switch and no pull); it never
 # enables, disables or lists APIs; builds run as AGENT_SA with their source and
 # logs under dev/build/ of the pipeline bucket, and the entry function's source
@@ -435,8 +435,9 @@ step_account() {
       || die "gcloud does not impersonate the agents' account"
     # The login of the agents' configuration must be the agents' Google account, and only that.
     [[ -n $AGENT_GOOGLE_ACCOUNT ]] || die "AGENT_GOOGLE_ACCOUNT is empty in gcp.env"
-    active=$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
-    [[ $active == "$AGENT_GOOGLE_ACCOUNT" ]] || die "the active gcloud account is not the agents' Google account"
+    # Every credentialed account of the configuration, not only the active one: exactly one, the agents' account.
+    active=$(gcloud auth list --format='value(account)' 2>/dev/null || true)
+    [[ $active == "$AGENT_GOOGLE_ACCOUNT" ]] || die "the gcloud configuration does not hold the agents' Google account alone"
   else
     active=$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
     [[ -n $active ]] || die "no active gcloud account: log in by hand first"

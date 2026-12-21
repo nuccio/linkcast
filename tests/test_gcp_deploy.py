@@ -467,7 +467,7 @@ def test_agents_mode_refuses_when_the_active_account_is_not_the_agents_google_ac
     account = function_body("step_account")
     agents = account[account.index("if (( AGENTS )); then") : account.index("else")]
     assert '[[ -n $AGENT_GOOGLE_ACCOUNT ]] || die "AGENT_GOOGLE_ACCOUNT is empty in gcp.env"' in agents
-    assert "gcloud auth list --filter=status:ACTIVE" in agents
+    assert "gcloud auth list --format='value(account)'" in agents and "status:ACTIVE" not in agents
     assert '[[ $active == "$AGENT_GOOGLE_ACCOUNT" ]]' in agents
     # The messages never print an address.
     for line in agents.splitlines():
