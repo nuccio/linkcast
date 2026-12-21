@@ -123,6 +123,14 @@ def test_gcp_env_is_read_as_data_and_never_sourced():
     assert "STEP_SA" not in text and "API_SECRET_NAME" not in text
 
 
+def test_script_refuses_adc_only_in_the_default_configuration():
+    code = "\n".join(code_lines())
+    assert '"$HOME/.config/gcloud/application_default_credentials.json"' in code
+    assert "CLOUDSDK_CONFIG" not in code
+    setup = (REPO_ROOT / "infra" / "setup.md").read_text(encoding="utf-8")
+    assert "no application default credentials in the default configuration" in setup
+
+
 def test_script_never_logs_in_or_out():
     text = script_text()
     assert "gcloud auth login" not in text

@@ -250,7 +250,7 @@ def test_owners_setup_keeps_the_gcloud_login_in_a_separate_directory():
         '[ -z "$AGENT_ROLE" ] && export CLOUDSDK_CONFIG=',
         "`pipeline-deploy.sh`",
         "never log in or out",
-        "Application default credentials are never created",
+        "Application default credentials, which `linkcast-ctl` needs, are created only in the owner's configuration",
     ):
         assert required in step, f"point 6 does not mention {required!r}"
     assert "gcloud auth revoke --all" not in step
@@ -261,6 +261,8 @@ def test_check_after_setup_keeps_the_google_cloud_line():
     notes = section(text, "Check after setup")
     assert "gcloud auth list --format='value(account)'" in notes
     assert "gcloud auth revoke --all" not in notes
+    assert '"$HOME/.config/gcloud/application_default_credentials.json"' in notes
+    assert "${CLOUDSDK_CONFIG:-" not in notes
 
 
 def test_deploy_script_paths_are_protected_paths():

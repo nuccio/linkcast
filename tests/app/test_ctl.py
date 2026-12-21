@@ -786,6 +786,7 @@ def test_runbook_covers_the_steps_and_has_no_identifiers():
     for needle in (
         "set -a; source gcp.env; source config/dev.env; set +a",
         "gcloud auth application-default login",
+        "`CLOUDSDK_CONFIG`",
         "--dry-run",
         "./linkcast-ctl.sh reset all --env dev",
         "streaming buffer",

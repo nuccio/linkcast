@@ -4,7 +4,7 @@
 
 **Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards; `./linkcast-ctl.sh digest show --help` explains the record of the digest reader. The help needs no variables and touches nothing.
 
-**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `gcp.env` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME` (the line is in "Loading the variables" of [setup.md](setup.md#loading-the-variables)). `reset` uses your Application Default Credentials; `start`, `stop` and `status` need only `PROJECT_ID` and `REGION`, and call `gcloud` with your own login; `digest show`, `settings show|set` and `watch` need only `PROJECT_ID` and your Application Default Credentials.
+**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `gcp.env` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME` (the line is in "Loading the variables" of [setup.md](setup.md#loading-the-variables)). `reset` uses your Application Default Credentials; `start`, `stop` and `status` need only `PROJECT_ID` and `REGION`, and call `gcloud` with your own login; `digest show`, `settings show|set` and `watch` need only `PROJECT_ID` and your Application Default Credentials. Your Application Default Credentials live in your own configuration: `CLOUDSDK_CONFIG` is set in that terminal (item 6 of the owner's set-up in [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)), so they never go to `~/.config/gcloud`.
 
 ## Opening and closing the public services
 
@@ -79,6 +79,8 @@ It never deletes the cover, `test-episode.mp3`, any object outside `<env>/`, or 
    set -a; source gcp.env; source config/dev.env; set +a
    gcloud auth application-default login
    ```
+
+   Run it in your own terminal, where `CLOUDSDK_CONFIG` is set. The deploy scripts accept the file there, so no `revoke` is needed before a deploy.
 
    The first run of the tool installs the `ctl` dependency group (`google-cloud-firestore`, `google-cloud-bigquery`) in the local environment with `uv`.
 
