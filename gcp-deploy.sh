@@ -265,8 +265,8 @@ step_account() {
   local active adc
   active=$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
   [[ -n $active ]] || die "no active gcloud account: log in by hand first"
-  adc="${CLOUDSDK_CONFIG:-$HOME/.config/gcloud}/application_default_credentials.json"
-  [[ ! -e $adc ]] || die "an application default credentials file exists; remove it first"
+  adc="$HOME/.config/gcloud/application_default_credentials.json"
+  [[ ! -e $adc ]] || die "application default credentials exist in the default configuration ~/.config/gcloud, where sessions find them; remove them first"
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/gcp-deploy.XXXXXX")
   LOGDIR="$WORK/logs"
   SRC="$WORK/src"

@@ -110,6 +110,12 @@ def test_deploy_script_never_logs_in_and_asks_for_confirmation():
     assert not re.search(r"\b(source|eval)\b[^\n]*(setup\.sh|\.env)", code)
 
 
+def test_deploy_script_refuses_adc_only_in_the_default_configuration():
+    code = script_code()
+    assert '"$HOME/.config/gcloud/application_default_credentials.json"' in code
+    assert "CLOUDSDK_CONFIG" not in code
+
+
 def test_deploy_script_has_no_real_identifier(monkeypatch):
     # The Cloud Build bucket names are derived names of the same kind.
     monkeypatch.setattr(

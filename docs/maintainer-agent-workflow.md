@@ -202,7 +202,7 @@ A session runs as the same macOS user as the maintainer, so anything the maintai
    [ -z "$AGENT_ROLE" ] && export CLOUDSDK_CONFIG="$HOME/.config/gcloud-owner"
    ```
 
-   The default `~/.config/gcloud` stays without a login, so a session, whose preset sets `AGENT_ROLE`, finds none. The owner runs `gcp-deploy.sh` and `pipeline-deploy.sh` from their own terminal, logged in there; the scripts never log in or out. Application default credentials are never created (no `gcloud auth application-default login`); if one exists, the owner removes it with `gcloud auth application-default revoke`, and `firebase logout` for a `firebase` login. Every other command that changes the project is run from Cloud Shell or from the owner's own terminal. The service account keys of the project, if any, are not stored on this macOS user either.
+   The default `~/.config/gcloud` stays without a login, so a session, whose preset sets `AGENT_ROLE`, finds none. The owner runs `gcp-deploy.sh` and `pipeline-deploy.sh` from their own terminal, logged in there; the scripts never log in or out. Application default credentials, which `linkcast-ctl` needs, are created only in the owner's configuration, with `gcloud auth application-default login` in the owner's own terminal, where `CLOUDSDK_CONFIG` is set; there they sit next to the owner's `gcloud` login and give a session nothing more. They never exist in the default `~/.config/gcloud`: if a file is there, the owner removes it with `env -u CLOUDSDK_CONFIG gcloud auth application-default revoke`, and runs `firebase logout` for a `firebase` login. Every other command that changes the project is run from Cloud Shell or from the owner's own terminal. The service account keys of the project, if any, are not stored on this macOS user either.
 
 What the owner keeps: GitHub in the browser (approving issues and designs, reviewing and merging the final PR, the rulesets), the Google Cloud console in the browser and Cloud Shell, and SSH through 1Password for their own projects.
 
@@ -252,7 +252,7 @@ case "$(git ls-remote --get-url git@github.com:o/r.git)" in https://*) echo "ok 
 echo check | ssh-keygen -Y sign -n git -f "$(git config user.signingkey)" >/dev/null 2>&1 && echo "ok signing works without an SSH agent" || echo "FAIL signing needs an SSH agent or a passphrase"
 gh api -i user 2>/dev/null | grep -i '^x-oauth-scopes:' | grep -q 'read:org' && echo "ok token has read:org" || echo "FAIL token lacks read:org"
 [ -z "$(gcloud auth list --format='value(account)' 2>/dev/null)" ] && echo "ok gcloud has no login" || echo "FAIL gcloud has a login"
-[ ! -e "${CLOUDSDK_CONFIG:-$HOME/.config/gcloud}/application_default_credentials.json" ] && echo "ok no application default credentials" || echo "FAIL application default credentials file present"
+[ ! -e "$HOME/.config/gcloud/application_default_credentials.json" ] && echo "ok no application default credentials in ~/.config/gcloud" || echo "FAIL application default credentials file in ~/.config/gcloud"
 ```
 
 Notes:
