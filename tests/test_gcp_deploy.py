@@ -451,3 +451,13 @@ def test_agents_mode_deploys_the_feed_service_with_no_invoker_flag():
     deploy = function_body("step_deploy")
     assert "allow-unauthenticated" not in deploy
     assert "AGENTS" not in deploy
+
+
+def test_gcp_env_falls_back_to_the_main_checkout_in_a_worktree():
+    body = function_body("read_setup")
+    assert 'local file="gcp.env"' in body
+    assert "git rev-parse --path-format=absolute --git-common-dir" in body
+    assert 'file="$(dirname "$common")/gcp.env"' in body
+    # The fallback is tried only when the checkout root has no file, and the old message stays.
+    assert body.index("if [[ ! -f $file ]]; then") < body.index("git rev-parse")
+    assert 'die "gcp.env not found in the checkout root (copy gcp.example.env to it)"' in body

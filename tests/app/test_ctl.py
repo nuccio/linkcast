@@ -1317,7 +1317,7 @@ def test_prod_is_still_allowed_with_no_role(world):
 
 def test_the_wrapper_reads_gcp_env_as_data_when_the_project_is_not_set(tmp_path):
     body = WRAPPER.read_text(encoding="utf-8")
-    block = body[body.index("if [[ -z ${PROJECT_ID:-}") : body.index("PYTHONPATH=src exec")]
+    block = body[body.index("env_file=gcp.env") : body.index("PYTHONPATH=src exec")]
     assert not re.search(r"\b(source|eval)\b", block.replace("`gcp.env`", ""))
     assert "echo" not in block and "printf" not in block
     (tmp_path / "gcp.env").write_text(
@@ -1336,3 +1336,12 @@ def test_the_wrapper_reads_gcp_env_as_data_when_the_project_is_not_set(tmp_path)
     env["PROJECT_ID"] = "already-set"
     result = subprocess.run(["bash", "-c", "set -euo pipefail\n" + block + 'printf "%s\\n" "${REGION:-unset}"'], cwd=tmp_path, env=env, capture_output=True, text=True)
     assert result.stdout == "unset\n"
+
+
+def test_the_wrapper_falls_back_to_the_main_checkout_in_a_worktree():
+    body = WRAPPER.read_text(encoding="utf-8")
+    block = body[body.index("env_file=gcp.env") : body.index("PYTHONPATH=src exec")]
+    assert "git rev-parse --path-format=absolute --git-common-dir" in block
+    assert 'env_file="$(dirname "$common")/gcp.env"' in block
+    assert 'done <"$env_file"' in block
+    assert not re.search(r"\b(source|eval)\b", block) and "echo" not in block and "printf" not in block

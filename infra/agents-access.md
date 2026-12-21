@@ -4,7 +4,7 @@ Worker sessions deploy `dev` with the two deploy scripts, read logs and debug, a
 
 How it works. A separate Google account, used for nothing else (the agents' Google account, `AGENT_GOOGLE_ACCOUNT` in `gcp.env`), is logged in only to its own gcloud configuration, `~/.config/gcloud-agents`. It has no role on the project, only the right to impersonate `AGENT_SA`. The worker preset sets `CLOUDSDK_CONFIG` to that directory; the coordinator preset does not, so the coordinator has no GCP access. No key file exists and the owner's login is never in reach of a session. Nothing here touches `prod`: `AGENT_SA` is not in `config/prod.env` and gets no role in any other project.
 
-**Before you start.** Create the agents' Google account (with 2-step verification) and add its address to `gcp.env` as `AGENT_GOOGLE_ACCOUNT`; `gcp.example.env` has the line. Run the steps from the checkout at `main`, in the terminal that holds your own login ([the owner's set-up](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)).
+**Before you start.** Create the agents' Google account (with 2-step verification) and add its address to `gcp.env` as `AGENT_GOOGLE_ACCOUNT`; `gcp.example.env` has the line. In a worktree, the scripts and `linkcast-ctl.sh` read `gcp.env` from the root of the main checkout when the worktree has none. Run the steps from the checkout at `main`, in the terminal that holds your own login ([the owner's set-up](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)).
 
 ## First setup
 
@@ -105,10 +105,9 @@ rm -rf "$HOME/.config/gcloud-agents"
 for role in roles/run.developer roles/workflows.editor roles/cloudbuild.builds.editor roles/logging.logWriter roles/logging.viewer roles/datastore.user roles/bigquery.jobUser; do
   gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role="$role" --condition=None
 done
-gcloud iam service-accounts delete "${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --project "$PROJECT_ID"
 ```
 
-The grants on the buckets, repositories, dataset and runtime accounts name a deleted account afterwards and grant nothing. For a clean policy, remove them too (the dataset in the console, as in step 5, with Remove access):
+Remove the grants on the buckets, repositories, dataset and runtime accounts before the account is deleted, or they name a deleted account and grant nothing (the dataset in the console, as in step 5, with Remove access):
 
 ```bash
 gcloud storage buckets remove-iam-policy-binding "gs://${PIPELINE_BUCKET}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectAdmin --all
@@ -120,6 +119,7 @@ done
 for sa in "$FEED_SA" "$STEP_SA" "$WORKFLOW_SA" "$ENTRY_SA"; do
   gcloud iam service-accounts remove-iam-policy-binding "${sa}@${PROJECT_ID}.iam.gserviceaccount.com" --project "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/iam.serviceAccountUser
 done
+gcloud iam service-accounts delete "${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --project "$PROJECT_ID"
 ```
 
 Disabling Cloud Build again and deleting the bucket `run-sources-…` are optional. The rules of the sessions return with a revert PR.

@@ -275,15 +275,11 @@ On 2026-11-28 the push ended with a connection refused error, while `curl` to th
 4. Remove what the fallback added:
 
    ```bash
-   gcloud services disable cloudbuild.googleapis.com
    gcloud storage rm --recursive "gs://${PROJECT_ID:?}_cloudbuild"
-   gcloud services list --enabled --format='value(config.name)' | sort | diff ~/apis-before.txt -
    gcloud storage ls | grep _cloudbuild
    ```
 
-   The last command lists every API enabled since point 1 of this fallback. Any API listed there with `>` was enabled together with Cloud Build: disable it the same way. The `grep` at the end should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too.
-
-   If gcloud refuses to disable an API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
+   The Cloud Build API stays enabled ([agents-access.md](agents-access.md), step 3). The `grep` at the end should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too.
 
 ## Step 10: Deploy the service
 

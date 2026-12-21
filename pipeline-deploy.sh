@@ -339,6 +339,14 @@ read_setup() {
   # Reads gcp.env as data: NAME=value lines of known names, never sourced or executed.
   STEP="variables"
   local file="gcp.env" line value number=0
+  # In a worktree the file is in the root of the main checkout: read it there.
+  if [[ ! -f $file ]]; then
+    local common
+    common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
+    if [[ -n $common && -f "$(dirname "$common")/gcp.env" ]]; then
+      file="$(dirname "$common")/gcp.env"
+    fi
+  fi
   [[ -f $file ]] || die "gcp.env not found in the checkout root (copy gcp.example.env to it)"
   while IFS= read -r line || [[ -n $line ]]; do
     number=$((number + 1))

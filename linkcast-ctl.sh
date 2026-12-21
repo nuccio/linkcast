@@ -19,12 +19,20 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-if [[ -z ${PROJECT_ID:-} && -f gcp.env ]]; then
+# In a worktree the file is in the root of the main checkout: read it there.
+env_file=gcp.env
+if [[ ! -f $env_file ]]; then
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
+  if [[ -n $common && -f "$(dirname "$common")/gcp.env" ]]; then
+    env_file="$(dirname "$common")/gcp.env"
+  fi
+fi
+if [[ -z ${PROJECT_ID:-} && -f $env_file ]]; then
   while IFS= read -r line || [[ -n $line ]]; do
     if [[ $line =~ ^(PROJECT_ID|REGION|PIPELINE_BUCKET|BUCKET_NAME)=\"?([A-Za-z0-9._-]+)\"?$ ]]; then
       export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
     fi
-  done <gcp.env
+  done <"$env_file"
 fi
 
 PYTHONPATH=src exec uv run --group ctl python -m linkcast.ctl "$@"

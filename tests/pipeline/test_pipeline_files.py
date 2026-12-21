@@ -697,3 +697,12 @@ def test_agents_mode_refuses_the_digest_reader_and_prod():
     assert "gcloud" not in body
     assert '[[ $1 == "dev" ]] || die "agents\' mode deploys dev only"' in function("step_terminal")
     assert function("step_terminal").index("agents' mode deploys dev only") < function("step_terminal").index("parse_parts")
+
+
+def test_gcp_env_falls_back_to_the_main_checkout_in_a_worktree():
+    body = function("read_setup")
+    assert 'local file="gcp.env"' in body
+    assert "git rev-parse --path-format=absolute --git-common-dir" in body
+    assert 'file="$(dirname "$common")/gcp.env"' in body
+    assert body.index("if [[ ! -f $file ]]; then") < body.index("git rev-parse")
+    assert 'die "gcp.env not found in the checkout root (copy gcp.example.env to it)"' in body
