@@ -8,11 +8,26 @@ takes back the body and the status. The token is checked before, by ``main.py``.
 Nothing here logs a URL, a brief or the token.
 """
 
+import base64
 import logging
+from pathlib import Path
 
 LATEST = "2025-06-18"
-VERSIONS = (LATEST, "2025-03-26", "2024-11-05")
+# 2025-11-25 is accepted so that a client asking for it gets the icon in the shape it knows. It is not
+# the fallback: that version also asks that a bad tool argument is a tool error, not a protocol error.
+VERSIONS = ("2025-11-25", LATEST, "2025-03-26", "2024-11-05")
 INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32600, -32601, -32602
+
+# The cover at 128 px (a copy of assets/cover-art/linkcast-cover-128.png: the entry is deployed from this
+# folder only), read once. Clients that render icons must support PNG; the data URI keeps it behind the token.
+ICON_FILE = Path(__file__).with_name("icon.png")
+ICONS = [
+    {
+        "src": "data:image/png;base64," + base64.b64encode(ICON_FILE.read_bytes()).decode("ascii"),
+        "mimeType": "image/png",
+        "sizes": ["128x128"],
+    }
+]
 
 TOOL = {
     "name": "send_links",
@@ -118,7 +133,7 @@ def handle(body, max_items: int, check, send) -> tuple[dict | str, int]:
             {
                 "protocolVersion": asked if asked in VERSIONS else LATEST,
                 "capabilities": {"tools": {}},
-                "serverInfo": {"name": "linkcast", "version": "1"},
+                "serverInfo": {"name": "linkcast", "version": "1", "icons": ICONS},
             },
         ), 200
     if method == "ping":

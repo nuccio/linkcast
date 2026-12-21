@@ -1,14 +1,17 @@
 """The MCP route of the entry (#200): ``POST /mcp``, the tool ``send_links``, duplicates, logs."""
 
+import base64
 import hashlib
 import importlib
 import json
 import logging
 from datetime import datetime, timezone
+from pathlib import Path
 
 import pytest
 
 from linkcast.pipeline.entry import main as entry_main
+from linkcast.pipeline.entry.mcp import ICON_FILE, ICONS
 
 WORKFLOW = "projects/p/locations/l/workflows/linkcast-episode-dev"
 NOON = datetime(2026, 11, 29, 11, 0, tzinfo=timezone.utc)
@@ -16,6 +19,7 @@ TOMORROW = datetime(2026, 11, 30, 11, 0, tzinfo=timezone.utc)
 SECRET = "test-secret-value"
 BEARER = f"Bearer {SECRET}"
 MAX_ITEMS = 5
+COVER_128 = Path(__file__).parents[2] / "assets" / "cover-art" / "linkcast-cover-128.png"
 
 
 @pytest.fixture
@@ -98,7 +102,7 @@ def test_without_the_token_mcp_is_401_before_anything(world, authorization):
     assert world.counter_calls == 0
 
 
-@pytest.mark.parametrize("asked", ["2025-06-18", "2025-03-26", "2024-11-05"])
+@pytest.mark.parametrize("asked", ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"])
 def test_initialize_echoes_a_supported_version(world, asked):
     body = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": asked}}
     answer, status = rpc(body)
@@ -109,9 +113,23 @@ def test_initialize_echoes_a_supported_version(world, asked):
         "result": {
             "protocolVersion": asked,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "linkcast", "version": "1"},
+            "serverInfo": {"name": "linkcast", "version": "1", "icons": ICONS},
         },
     }
+
+
+def test_initialize_carries_the_cover_as_a_data_uri(world):
+    body = {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-11-25"}}
+    (icon,) = rpc(body)[0]["result"]["serverInfo"]["icons"]
+    assert set(icon) == {"src", "mimeType", "sizes"}
+    assert icon["mimeType"] == "image/png" and icon["sizes"] == ["128x128"]
+    prefix = "data:image/png;base64,"
+    assert icon["src"].startswith(prefix)
+    assert base64.b64decode(icon["src"][len(prefix):], validate=True) == COVER_128.read_bytes()
+
+
+def test_shipped_icon_is_the_cover_at_128_pixels():
+    assert ICON_FILE.read_bytes() == COVER_128.read_bytes()
 
 
 @pytest.mark.parametrize("params", [{"protocolVersion": "2030-01-01"}, {}, None, "x"])
