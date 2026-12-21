@@ -22,6 +22,17 @@ Every responsibility has one owner.
 | Bounding parallel work: instances and concurrency | the deploy settings of each step service, from `config/` |
 | Building the feed and serving the MP3 files | `linkcast-feed-<env>` (the feed service, read-only) |
 
+## Who sends links
+
+| Sender | Route | Note |
+|---|---|---|
+| `scripts/send-link.sh`, `scripts/send-digest.sh`, by hand on the Mac | `POST /links` | [infra/digest-sender.md](../infra/digest-sender.md) |
+| The daily digest task of the Claude app: it publishes the Notion page, then calls `send_links` | `POST /mcp` | through the maintainer's personal custom connector, [infra/digest-connector.md](../infra/digest-connector.md) |
+| Any Claude conversation with the connector | `POST /mcp` | same connector, same tool |
+| The digest reader | none: it starts the workflow itself | the fallback of #151 during the trial |
+
+Both routes use the same API token and the same daily limit. The prompt of the digest task is not in the repository.
+
 ## Parts
 
 | Part | What it is |

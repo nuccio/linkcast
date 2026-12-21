@@ -4,11 +4,23 @@
 <rect width="1100" height="760" fill="#fff"/>
 <rect x="20" y="30" width="200" height="56" rx="6" fill="#e8f0fe" stroke="#1a73e8"/>
 <text x="120.0" y="50" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">linkcast-entry-&lt;env&gt;</text>
-<text x="120.0" y="66" font-size="10" fill="#5f6368" text-anchor="middle">POST /links (url, brief)</text>
-<text x="120.0" y="79" font-size="10" fill="#5f6368" text-anchor="middle">API token, daily limit</text>
+<text x="120.0" y="66" font-size="10" fill="#5f6368" text-anchor="middle">POST /links, POST /mcp</text>
+<text x="120.0" y="79" font-size="10" fill="#5f6368" text-anchor="middle">same API token, daily limit</text>
+<rect x="300" y="30" width="230" height="56" rx="6" fill="#fff" stroke="#80868b"/>
+<text x="415" y="50" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Claude app</text>
+<text x="415" y="66" font-size="10" fill="#5f6368" text-anchor="middle">daily digest task, any conversation</text>
+<text x="415" y="79" font-size="10" fill="#5f6368" text-anchor="middle">personal custom connector, send_links</text>
+<line x1="300" y1="45" x2="222" y2="45" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="261" y="40" font-size="10" fill="#5f6368" text-anchor="middle">POST /mcp</text>
+<rect x="580" y="30" width="230" height="56" rx="6" fill="#fff" stroke="#80868b"/>
+<text x="695" y="50" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Maintainer's Mac</text>
+<text x="695" y="66" font-size="10" fill="#5f6368" text-anchor="middle">scripts/send-link.sh,</text>
+<text x="695" y="79" font-size="10" fill="#5f6368" text-anchor="middle">scripts/send-digest.sh</text>
+<polyline points="695,30 695,16 120,16 120,28" fill="none" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="400" y="12" font-size="10" fill="#5f6368" text-anchor="middle">POST /links</text>
 <rect x="20" y="110" width="200" height="56" rx="6" fill="#e8f0fe" stroke="#1a73e8"/>
 <text x="120.0" y="130" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">linkcast-digest-reader-&lt;env&gt;</text>
-<text x="120.0" y="146" font-size="10" fill="#5f6368" text-anchor="middle">daily, from Cloud Scheduler</text>
+<text x="120.0" y="146" font-size="10" fill="#5f6368" text-anchor="middle">daily, Cloud Scheduler (fallback)</text>
 <text x="120.0" y="159" font-size="10" fill="#5f6368" text-anchor="middle">reads the Notion digest page</text>
 <rect x="20" y="200" width="200" height="40" rx="6" fill="#fef7e0" stroke="#f9ab00"/>
 <text x="120.0" y="220" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Workflow linkcast-episode-&lt;env&gt;</text>
