@@ -1,12 +1,23 @@
 #!/usr/bin/env bash
 # Deploys one environment of the pipeline (dev or prod): builds the one step image
 # (shared by the five steps) with Cloud Build, deploys the five step services, the
-# workflow and the entry function, runs the checks and cleans up. Run only by the maintainer, in a
-# terminal; see "Pipeline" in infra/pipeline.md.
+# workflow and the entry function, runs the checks and cleans up. Run by the
+# maintainer, in a terminal, for dev or prod; a worker session runs it for dev
+# only, in agents' mode (set when AGENT_ROLE is set); see "Pipeline" in
+# infra/pipeline.md and "GCP access of the sessions" in
+# docs/maintainer-agent-workflow.md.
 # Usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [digest-reader] [step:<name>]...
 # With no part it deploys everything but the digest reader; with parts, only
 # those. The digest reader (#151) is deployed only when named, and only to dev
 # until its prod values are agreed; see infra/digest-reader.md.
+#
+# Agents' mode: dev only, never the digest reader; it refuses unless gcloud
+# impersonates AGENT_SA; it asks for no typed confirmation; it needs a clean
+# checkout at origin/main (after a fetch, no switch and no pull); it never
+# enables, disables or lists APIs; builds run as AGENT_SA with their source and
+# logs under dev/build/ of the pipeline bucket, and the entry function's source
+# deploy builds as AGENT_SA; it sets no invoker policy (no --allow-unauthenticated
+# and no --no-allow-unauthenticated), so it updates only services that exist.
 #
 # The script never logs in or out. It prints step names, statuses, exit codes,
 # API names, the image tag (the commit) and the revision names, and nothing else.
@@ -27,9 +38,8 @@ WORK=""
 LOGDIR=""
 SRC=""
 CHANGING=0
-BUILD_ENABLED_BY_RUN=0
-APIS_BEFORE=""
 CLEANUP_FAILED=0
+AGENTS=0
 PROJECT_ID=""
 REGION=""
 PIPELINE_BUCKET=""
@@ -51,6 +61,7 @@ TTS_VOICE=""
 FEED_TOKEN_SECRET=""
 API_SECRET_NAME=""
 NOTION_TOKEN_SECRET=""
+AGENT_SA=""
 FEED_SA=""
 STEP_SA=""
 WORKFLOW_SA=""
@@ -93,57 +104,32 @@ progress() {
 progress_done() { say "done in $((SECONDS - PROGRESS_START))s"; }
 
 cleanup() {
-  # Runs once, from the trap, after the first change to the project.
+  # Runs once, from the trap, after the first change to the project. In agents'
+  # mode the builds use no bucket of their own: only the local source goes.
   STEP="cleanup"
-  local after
-  PROGRESS_N=$((PROGRESS_TOTAL - 1))
-  progress "Cleaning up: disabling the API, deleting the Cloud Build buckets (sources, regional sources, logs) and the run-sources bucket, checking the APIs (usually under 1 minute)..."
-  if (( BUILD_ENABLED_BY_RUN )); then
-    if ! gcloud services disable cloudbuild.googleapis.com \
-      --project "$PROJECT_ID" >/dev/null 2>&1; then
-      say "cleanup: could not disable cloudbuild.googleapis.com"
-      CLEANUP_FAILED=1
+  if (( ! AGENTS )); then
+    PROGRESS_N=$((PROGRESS_TOTAL - 1))
+    progress "Cleaning up: deleting the Cloud Build buckets (sources, regional sources, logs) (usually under 1 minute)..."
+    # The buckets are deleted on every run that reached the build step. The
+    # Cloud Build API stays enabled, and so does the run-sources bucket of the
+    # functions deployed from source.
+    if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_ID}_cloudbuild" >/dev/null 2>&1; then
+      gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID}_cloudbuild" >/dev/null 2>&1 \
+        || { say "cleanup: could not delete the Cloud Build bucket"; CLEANUP_FAILED=1; }
     fi
-  else
-    say "cleanup: the Cloud Build API was already enabled before this run; left enabled"
-  fi
-  # The bucket is deleted on every run that reached the build step.
-  if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_ID}_cloudbuild" >/dev/null 2>&1; then
-    gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID}_cloudbuild" >/dev/null 2>&1 \
-      || { say "cleanup: could not delete the Cloud Build bucket"; CLEANUP_FAILED=1; }
-  fi
-  if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1; then
-    gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1 \
-      || { say "cleanup: could not delete the regional Cloud Build bucket"; CLEANUP_FAILED=1; }
-  fi
-  # The regional logs bucket is named with the project number; it exists after a build.
-  if [[ $PROJECT_NUMBER =~ ^[0-9]+$ ]]; then
-    if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" >/dev/null 2>&1; then
-      gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" >/dev/null 2>&1 \
-        || { say "cleanup: could not delete the Cloud Build logs bucket"; CLEANUP_FAILED=1; }
+    if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1; then
+      gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID}_${REGION}_cloudbuild" >/dev/null 2>&1 \
+        || { say "cleanup: could not delete the regional Cloud Build bucket"; CLEANUP_FAILED=1; }
     fi
-  fi
-  # The deploy of a function from source uploads its source here; the deployed function does not need it.
-  if (( DEPLOY_ENTRY || DEPLOY_DIGEST )); then
-    if gcloud storage ls --project "$PROJECT_ID" "gs://run-sources-${PROJECT_ID}-${REGION}" >/dev/null 2>&1; then
-      gcloud storage rm --recursive --project "$PROJECT_ID" "gs://run-sources-${PROJECT_ID}-${REGION}" >/dev/null 2>&1 \
-        || { say "cleanup: could not delete the run-sources bucket"; CLEANUP_FAILED=1; }
+    # The regional logs bucket is named with the project number; it exists after a build.
+    if [[ $PROJECT_NUMBER =~ ^[0-9]+$ ]]; then
+      if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" >/dev/null 2>&1; then
+        gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" >/dev/null 2>&1 \
+          || { say "cleanup: could not delete the Cloud Build logs bucket"; CLEANUP_FAILED=1; }
+      fi
     fi
+    progress_done
   fi
-  if after=$(gcloud services list --enabled --project "$PROJECT_ID" \
-    --format='value(config.name)' 2>/dev/null | sort); then
-    local diffs
-    diffs=$(comm -3 <(printf '%s\n' "$APIS_BEFORE") <(printf '%s\n' "$after") | tr -d '\t' || true)
-    if [[ -n $diffs ]]; then
-      say "cleanup: enabled APIs differ from before the run (disable by hand if unwanted):"
-      printf '%s\n' "$diffs"
-      CLEANUP_FAILED=1
-    fi
-  else
-    say "cleanup: could not list the enabled APIs"
-    CLEANUP_FAILED=1
-  fi
-  progress_done
   if [[ -n $SRC && -d $SRC ]]; then
     rm -rf "${SRC:?}"
   fi
@@ -179,17 +165,24 @@ on_exit() {
 
 step_terminal() {
   STEP="terminal"
-  if [[ -n ${CLAUDECODE:-} || -n ${AGENT_ROLE:-} || -n ${AGENT_GH_LOGIN:-} ]]; then
+  if [[ -n ${AGENT_ROLE:-} ]]; then
+    AGENTS=1
+  elif [[ -n ${CLAUDECODE:-} || -n ${AGENT_GH_LOGIN:-} ]]; then
     die "refusing to run inside a Claude Code shell or a session preset"
   fi
-  if ! { : </dev/tty; } 2>/dev/null || [[ ! -t 0 || ! -t 1 ]]; then
-    die "refusing to run without a terminal"
+  if (( ! AGENTS )); then
+    if ! { : </dev/tty; } 2>/dev/null || [[ ! -t 0 || ! -t 1 ]]; then
+      die "refusing to run without a terminal"
+    fi
   fi
   local tool
   for tool in git gcloud; do
     type -P "$tool" >/dev/null 2>&1 || die "missing tool: $tool"
   done
   [[ ${1:-} == "dev" || ${1:-} == "prod" ]] || die "$USAGE"
+  if (( AGENTS )); then
+    [[ $1 == "dev" ]] || die "agents' mode deploys dev only"
+  fi
   parse_parts "$@"
 }
 
@@ -208,6 +201,7 @@ parse_parts() {
       workflow) DEPLOY_WORKFLOW=1 ;;
       entry) DEPLOY_ENTRY=1 ;;
       digest-reader)
+        (( ! AGENTS )) || die "agents' mode never deploys the digest reader"
         [[ $env == "dev" ]] || die "the digest reader is deployed to dev only until the prod values are agreed (#151)"
         DEPLOY_DIGEST=1
         ;;
@@ -224,21 +218,25 @@ parse_parts() {
     count=$((count + 1))
   done
   # Counter: the checks, the services (build and deploy each), the workflow, the
-  # entry function, the digest reader and its job and, when Cloud Build is used,
-  # listing, enabling and cleanup.
+  # entry function, the digest reader and its job and, when Cloud Build is used
+  # by the maintainer, enabling and cleanup. Agents' mode touches no API and
+  # reads no project number.
   PROGRESS_TOTAL=$((1 + 2 * count + DEPLOY_WORKFLOW + DEPLOY_ENTRY + 2 * DEPLOY_DIGEST))
-  if (( count > 0 || DEPLOY_ENTRY || DEPLOY_DIGEST )); then
-    NEED_BUILD_API=1
-    PROGRESS_TOTAL=$((PROGRESS_TOTAL + 3))
-  fi
-  if (( count > 0 )); then
-    PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1)) # reading the project number
+  if (( ! AGENTS )); then
+    if (( count > 0 || DEPLOY_ENTRY || DEPLOY_DIGEST )); then
+      NEED_BUILD_API=1
+      PROGRESS_TOTAL=$((PROGRESS_TOTAL + 2))
+    fi
+    if (( count > 0 )); then
+      PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1)) # reading the project number
+    fi
   fi
 }
 
 step_confirm() {
   # Asked in the copy that actually runs, after the pull and the re-exec; the
-  # marker of the pull never skips it.
+  # marker of the pull never skips it. Agents' mode asks nothing: the session's
+  # own decision is the confirmation.
   STEP="confirm"
   say "This run will: read gcp.env and config/$1.env as data, then deploy to the $1 environment:"
   if [[ -n $SEL_STEPS ]]; then
@@ -259,14 +257,15 @@ step_confirm() {
       say "  - the digest reader function and its daily scheduler job"
   fi
   say "It then runs the checks."
+  if (( AGENTS )); then
+    say "It runs as the agents' account, and it never logs in or out of gcloud."
+    return 0
+  fi
   if (( NEED_BUILD_API )); then
-    say "It then disables Cloud Build and deletes its buckets."
+    say "It then deletes the Cloud Build buckets."
   fi
   if [[ -n $SEL_STEPS ]]; then
     say "It also deletes the Cloud Build logs bucket of the project."
-  fi
-  if (( DEPLOY_ENTRY || DEPLOY_DIGEST )); then
-    say "It also deletes the run-sources bucket of the functions deployed from source."
   fi
   say "It never logs in or out of gcloud."
   local answer=""
@@ -283,6 +282,13 @@ step_checkout() {
   local dirty
   dirty=$(git status --porcelain) || die "could not read the state of the working tree"
   [[ -z $dirty ]] || die "the working tree is not clean (untracked files included)"
+  if (( AGENTS )); then
+    # No switch and no pull (they fail in a worktree): only reviewed code runs
+    # with the runtime accounts.
+    git fetch origin || die "could not fetch origin"
+    [[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]] || die "HEAD is not origin/main"
+    return 0
+  fi
   if [[ -n ${PIPELINE_DEPLOY_PULLED_AT:-} ]]; then
     [[ $(git rev-parse HEAD) == "$PIPELINE_DEPLOY_PULLED_AT" ]] || die "HEAD moved after the pull"
     [[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]] || die "HEAD is not origin/main"
@@ -333,6 +339,14 @@ read_setup() {
   # Reads gcp.env as data: NAME=value lines of known names, never sourced or executed.
   STEP="variables"
   local file="gcp.env" line value number=0
+  # In a worktree the file is in the root of the main checkout: read it there.
+  if [[ ! -f $file ]]; then
+    local common
+    common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
+    if [[ -n $common && -f "$(dirname "$common")/gcp.env" ]]; then
+      file="$(dirname "$common")/gcp.env"
+    fi
+  fi
   [[ -f $file ]] || die "gcp.env not found in the checkout root (copy gcp.example.env to it)"
   while IFS= read -r line || [[ -n $line ]]; do
     number=$((number + 1))
@@ -348,6 +362,8 @@ read_setup() {
       DIGEST_PARENT_PAGE_ID) value=${value//-/}; [[ $value =~ ^[0-9a-f]{32}$ ]] || die "DIGEST_PARENT_PAGE_ID in $file has an invalid form"; DIGEST_PARENT_PAGE_ID=$value ;;
       # Passed with the @ delimiter of --set-env-vars, so it may not hold one.
       DIGEST_TITLE_PREFIX) [[ -n $value && $value != *@* ]] || die "DIGEST_TITLE_PREFIX in $file is empty or holds @"; DIGEST_TITLE_PREFIX=$value ;;
+      # Used by the runbook of the agents' access, not by this script.
+      AGENT_GOOGLE_ACCOUNT) ;;
       *) die "line $number of $file sets $P_NAME, which is not a variable of gcp.example.env" ;;
     esac
   done <"$file"
@@ -388,7 +404,7 @@ read_config() {
         [[ $value =~ $secret_pattern ]] || die "$name in $file has an invalid form (lower-case letters, digits and hyphens)"
         printf -v "$name" '%s' "$value"
         ;;
-      FEED_SA | STEP_SA | WORKFLOW_SA | ENTRY_SA | DIGEST_SA)
+      FEED_SA | STEP_SA | WORKFLOW_SA | ENTRY_SA | DIGEST_SA | AGENT_SA)
         [[ $value =~ $account_pattern ]] || die "$name in $file has an invalid form (lower-case letters, digits and hyphens)"
         printf -v "$name" '%s' "$value"
         ;;
@@ -402,15 +418,26 @@ read_config() {
   done
   [[ $DAILY_EPISODE_LIMIT =~ ^[1-9][0-9]*$ ]] || die "DAILY_EPISODE_LIMIT in $file is not a positive integer"
   [[ $DIGEST_MAX_ITEMS =~ ^[1-9][0-9]*$ ]] || die "DIGEST_MAX_ITEMS in $file is not a positive integer"
+  # Only dev has AGENT_SA, the account of the worker sessions.
+  if (( AGENTS )); then
+    [[ -n $AGENT_SA ]] || die "AGENT_SA is missing in $file"
+  fi
 }
 
 step_account() {
   STEP="account"
-  local active adc
-  active=$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
-  [[ -n $active ]] || die "no active gcloud account: log in by hand first"
-  adc="$HOME/.config/gcloud/application_default_credentials.json"
-  [[ ! -e $adc ]] || die "application default credentials exist in the default configuration ~/.config/gcloud, where sessions find them; remove them first"
+  local active adc impersonated
+  if (( AGENTS )); then
+    # The agents' account is the only identity this mode uses.
+    impersonated=$(gcloud config get auth/impersonate_service_account 2>/dev/null || true)
+    [[ $impersonated == "${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" ]] \
+      || die "gcloud does not impersonate the agents' account"
+  else
+    active=$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
+    [[ -n $active ]] || die "no active gcloud account: log in by hand first"
+    adc="$HOME/.config/gcloud/application_default_credentials.json"
+    [[ ! -e $adc ]] || die "application default credentials exist in the default configuration ~/.config/gcloud, where sessions find them; remove them first"
+  fi
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/pipeline-deploy.XXXXXX")
   LOGDIR="$WORK/logs"
   SRC="$WORK/src"
@@ -419,21 +446,26 @@ step_account() {
 
 step_build() {
   STEP="build"
+  # Agents' mode never touches the APIs: Cloud Build stays enabled (setup step 3
+  # of infra/agents-access.md). Builds run as the agents' account, with their
+  # source and logs under dev/build/ of the pipeline bucket.
+  local build_args=()
+  if (( AGENTS )); then
+    CHANGING=1
+    build_args=(
+      --service-account "projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"
+      --gcs-source-staging-dir "gs://${PIPELINE_BUCKET}/dev/build/source"
+      --gcs-log-dir "gs://${PIPELINE_BUCKET}/dev/build/logs"
+    )
+  fi
   if (( NEED_BUILD_API )); then
-    progress "Listing the enabled APIs (a few seconds)..."
-    APIS_BEFORE=$(gcloud services list --enabled --project "$PROJECT_ID" \
-      --format='value(config.name)' 2>/dev/null | sort)
-    progress_done
-    if ! grep -qx 'cloudbuild.googleapis.com' <<<"$APIS_BEFORE"; then
-      BUILD_ENABLED_BY_RUN=1
-    fi
     CHANGING=1
     progress "Enabling the Cloud Build API (usually under 1 minute)..."
     gcloud services enable cloudbuild.googleapis.com --project "$PROJECT_ID" >/dev/null 2>&1 \
       || die "could not enable the Cloud Build API"
     progress_done
   fi
-  if [[ -n $SEL_STEPS ]]; then
+  if [[ -n $SEL_STEPS ]] && (( ! AGENTS )); then
     progress "Reading the project number (a few seconds)..."
     local number
     number=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)' 2>/dev/null) \
@@ -452,7 +484,7 @@ step_build() {
     while true; do
       if gcloud builds submit "$SRC" --config "$SRC/src/linkcast/pipeline/cloudbuild.yaml" \
         --substitutions="_IMAGE=${IMAGE_REPO}/linkcast-pipeline:${COMMIT}" \
-        --region "$REGION" --project "$PROJECT_ID" >"$LOGDIR/build.log" 2>&1; then
+        --region "$REGION" --project "$PROJECT_ID" ${build_args[@]+"${build_args[@]}"} >"$LOGDIR/build.log" 2>&1; then
         break
       fi
       if grep -q 'PERMISSION_DENIED' "$LOGDIR/build.log" && (( attempts < 3 )); then
@@ -499,6 +531,15 @@ check_live_maxima() {
 step_deploy() {
   STEP="deploy"
   local step url concurrency
+  # The invoker policy is the maintainer's: agents' mode sets none, so it
+  # updates only services that exist.
+  local invoker_args=() entry_invoker_args=("--allow-unauthenticated") entry_build_args=()
+  if (( AGENTS )); then
+    entry_invoker_args=()
+    entry_build_args=(--build-service-account "projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com")
+  else
+    invoker_args=("--no-allow-unauthenticated")
+  fi
   for step in $SEL_STEPS; do
     progress "Deploying the service linkcast-step-${step}-${ENVIRONMENT} and reading it back (usually 1-2 minutes)..."
     say "log: $LOGDIR/deploy-${step}.log"
@@ -506,7 +547,7 @@ step_deploy() {
       --image="${IMAGE_REPO}/linkcast-pipeline:${COMMIT}" \
       --region="$REGION" --project "$PROJECT_ID" \
       --service-account="${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-      --no-allow-unauthenticated \
+      ${invoker_args[@]+"${invoker_args[@]}"} \
       --set-env-vars="^@^STEP=${step}@ENVIRONMENT=${ENVIRONMENT}@MOCK_STEPS=${MOCK_STEPS}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@TTS_VOICE=${TTS_VOICE}@REWRITE_MODEL=${REWRITE_MODEL}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}" \
       --timeout=600 \
       --min-instances=0 --max-instances="$STEP_MAX_INSTANCES" --max="$STEP_MAX_INSTANCES" --concurrency="$STEP_CONCURRENCY" \
@@ -556,7 +597,7 @@ step_deploy() {
       --source "$SRC/src/linkcast/pipeline/entry" --function entry --base-image python313 \
       --region="$REGION" --project "$PROJECT_ID" \
       --service-account="${ENTRY_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-      --allow-unauthenticated \
+      ${entry_invoker_args[@]+"${entry_invoker_args[@]}"} ${entry_build_args[@]+"${entry_build_args[@]}"} \
       --set-secrets="API_SECRET=${API_SECRET_NAME}:latest" \
       --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT},ENVIRONMENT=${ENVIRONMENT},DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT},DIGEST_MAX_ITEMS=${DIGEST_MAX_ITEMS}" \
       --min-instances=0 --max-instances=1 --max=1 --concurrency=1 \

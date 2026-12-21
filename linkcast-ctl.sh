@@ -7,6 +7,10 @@
 #        ./linkcast-ctl.sh settings show --env dev|prod
 #        ./linkcast-ctl.sh settings set rewrite_model <model id> --env dev|prod [--dry-run]
 #
+# Worker sessions (AGENT_ROLE set) may use --env dev only; the tool refuses prod.
+# When PROJECT_ID is not set, the names it needs are read from gcp.env as data (no
+# source, no printing), so a session never opens that file itself.
+#
 # Needs PROJECT_ID and REGION (load `gcp.env`, see infra/setup.md); reset also needs
 # PIPELINE_BUCKET, BUCKET_NAME and Application Default Credentials;
 # start, stop and status call gcloud; digest show and settings show|set need only
@@ -14,4 +18,21 @@
 set -euo pipefail
 
 cd "$(dirname "$0")"
+
+# In a worktree the file is in the root of the main checkout: read it there.
+env_file=gcp.env
+if [[ ! -f $env_file ]]; then
+  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
+  if [[ -n $common && -f "$(dirname "$common")/gcp.env" ]]; then
+    env_file="$(dirname "$common")/gcp.env"
+  fi
+fi
+if [[ -z ${PROJECT_ID:-} && -f $env_file ]]; then
+  while IFS= read -r line || [[ -n $line ]]; do
+    if [[ $line =~ ^(PROJECT_ID|REGION|PIPELINE_BUCKET|BUCKET_NAME)=\"?([A-Za-z0-9._-]+)\"?$ ]]; then
+      export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
+    fi
+  done <"$env_file"
+fi
+
 PYTHONPATH=src exec uv run --group ctl python -m linkcast.ctl "$@"

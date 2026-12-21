@@ -30,6 +30,9 @@ closed (#211). It reads
 ``PROJECT_ID``, ``REGION``, ``PIPELINE_BUCKET`` and ``BUCKET_NAME`` from the
 environment and uses Application Default Credentials. Runbook: ``infra/ctl.md``.
 
+A worker session (``AGENT_ROLE`` set, #233) may use ``--env dev`` only: the tool
+refuses ``--env prod``, whatever the command, before it reads anything else.
+
 The Google client libraries are imported only when the real clients are built,
 so the tests run with fakes and without the ``ctl`` dependency group. It never
 prints the fields of a document, so never the text of an article.
@@ -738,12 +741,16 @@ def main(
     now=lambda: datetime.now(timezone.utc),
 ) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
+    variables = os.environ if environ is None else environ
+    if variables.get("AGENT_ROLE") and args.env == "prod":
+        print("linkcast-ctl: worker sessions never use --env prod", file=sys.stderr)
+        return 2
     if args.command in ("digest", "settings", "watch"):
         names = DIGEST_VARIABLES
     else:
         names = SERVICE_VARIABLES if args.command in SERVICE_COMMANDS else VARIABLES
     try:
-        config = load_config(os.environ if environ is None else environ, names)
+        config = load_config(variables, names)
     except ConfigError as error:
         print(f"linkcast-ctl: {error}", file=sys.stderr)
         return 2

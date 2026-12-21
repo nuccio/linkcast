@@ -1,9 +1,9 @@
 """Checks on the deploy script ``gcp-deploy.sh``.
 
-The script is run by the maintainer by hand, between a login and a revocation
-typed by hand. These checks read its text and run only ``bash -n`` on it
-(parse without executing): a session never runs the script, not even with stub
-commands.
+The script is run by the maintainer by hand, and by a worker session for ``dev``
+in agents' mode (#233). These checks read its text and run only ``bash -n`` on it
+(parse without executing): a session never runs the script in a test, not even
+with stub commands.
 """
 
 import json
@@ -135,8 +135,11 @@ def test_script_never_logs_in_or_out():
     text = script_text()
     assert "gcloud auth login" not in text
     assert "application-default" not in text
-    assert "gcloud config set" not in text
-    assert "gcloud config" not in text
+    # The one gcloud config call reads the impersonation of agents' mode.
+    assert "gcloud config set" not in text and "gcloud config unset" not in text
+    assert re.findall(r"gcloud config \w+ \S+", text) == [
+        "gcloud config get auth/impersonate_service_account"
+    ]
     for line in code_lines():
         if "gcloud auth revoke" in line:
             assert re.match(r"\s*(echo|printf|say)\b", line), line
@@ -148,17 +151,18 @@ def test_active_account_is_checked_before_the_first_change():
     assert "gcloud auth list" in code()
 
 
-def test_trap_cleanup_disables_cloud_build_and_deletes_its_bucket():
+def test_trap_cleanup_deletes_the_cloud_build_buckets_and_keeps_the_api():
     text = code()
     assert re.search(r"trap on_exit EXIT", text)
     for signal in ("INT", "TERM", "HUP"):
         assert re.search(rf"trap '[^']*' {signal}\b", text)
-    assert "gcloud services disable cloudbuild.googleapis.com" in text
     assert "gcloud storage rm --recursive" in text
     assert "_cloudbuild" in text
     assert "_${REGION}_cloudbuild" in text
-    assert "gcloud services list --enabled" in text
-    assert "comm " in text
+    # The Cloud Build API stays enabled (#233): nothing disables or lists APIs.
+    assert "gcloud services disable" not in text
+    assert "gcloud services list" not in text
+    assert "BUILD_ENABLED_BY_RUN" not in text and "APIS_BEFORE" not in text
     # The cleanup runs once the script has started changing the project.
     assert re.search(r"if \(\( CHANGING \)\); then\s+cleanup", text)
     assert text.index("CHANGING=1") < text.index("gcloud services enable")
@@ -238,10 +242,13 @@ def test_script_has_no_real_identifier(monkeypatch):
 def test_settings_have_the_deny_entries_and_no_allow():
     settings = json.loads(SETTINGS.read_text(encoding="utf-8"))
     deny = settings["permissions"]["deny"]
-    for shell in ("", "bash ", "sh ", "zsh "):
-        assert f"Bash({shell}./gcp-deploy.sh*)" in deny
-    for shell in ("bash ", "sh ", "zsh "):
-        assert f"Bash({shell}gcp-deploy.sh*)" in deny
+    # Worker sessions run the script in agents' mode (#233): no entry names it.
+    assert not [entry for entry in deny if "gcp-deploy.sh" in entry]
+    # What a script runs is not matched; what a session types by hand is.
+    for entry in ("Bash(gcloud * deploy*)", "Bash(gcloud * create*)", "Bash(gcloud * delete*)"):
+        assert entry in deny
+    assert "Read(~/.config/gcloud-agents/**)" in deny
+    assert "Bash(*linkcast-ctl.sh reset*)" in settings["permissions"]["ask"]
     for name in ("setup.sh", "gcp.env"):
         assert f"Read(**/{name})" in deny
         assert f"Edit(**/{name})" in deny
@@ -257,24 +264,25 @@ def function_body(name: str) -> str:
     return text[start : start + match.end()]
 
 
-def test_cleanup_deletes_both_buckets_on_every_run_that_reached_the_build():
+def test_cleanup_deletes_both_buckets_on_every_owner_run_that_reached_the_build():
     body = function_body("cleanup")
-    disable = body.index("gcloud services disable cloudbuild.googleapis.com")
-    first_if = body.index("if (( BUILD_ENABLED_BY_RUN ))")
-    after_disable = body.index("gcloud storage ls")
-    # Only the disable depends on this run having enabled the API.
-    assert first_if < disable < after_disable
-    rest = body[after_disable:]
-    assert "BUILD_ENABLED_BY_RUN" not in rest
+    owner = body.index("if (( ! AGENTS )); then")
+    assert owner < body.index("gcloud storage ls")
+    rest = body[body.index("gcloud storage ls") :]
     assert 'gs://${PROJECT_ID}_cloudbuild"' in rest
     assert 'gs://${PROJECT_ID}_${REGION}_cloudbuild"' in rest
     assert rest.count("gcloud storage rm --recursive") == 2
+    # Agents' mode uses no bucket of its own: only the local source goes.
+    assert body.index("rm -rf") > body.index("progress_done")
 
 
 def test_confirmation_is_asked_in_the_copy_that_runs_and_never_skipped():
     confirm = function_body("step_confirm")
     assert "GCP_DEPLOY_PULLED_AT" not in confirm
     assert "/dev/tty" in confirm and '"deploy"' in confirm
+    # Only agents' mode returns before the question.
+    assert confirm.index("return 0") < confirm.index("/dev/tty")
+    assert confirm.index("if (( AGENTS )); then") < confirm.index("return 0")
     assert "GCP_DEPLOY_PULLED_AT" not in function_body("step_terminal")
     # Nothing that changes the project runs before the confirmation.
     text = code()
@@ -373,3 +381,83 @@ def test_deploy_names_the_service_account_secret_and_folder_of_the_environment()
     assert not re.search(r"gcloud run (deploy|services \w+) linkcast\b", text)
     for old in ("test/", "linkcast-run", "--secret=feed-token "):
         assert old not in script_text()
+
+
+# ------------------------------------------------ agents' mode (#233)
+
+
+def test_agents_mode_is_chosen_by_the_role_and_asks_nothing_on_a_terminal():
+    terminal = function_body("step_terminal")
+    assert re.search(r"if \[\[ -n \$\{AGENT_ROLE:-\} \]\]; then\s+AGENTS=1", terminal)
+    # Without a role, a Claude Code shell or a preset login is still refused.
+    assert "CLAUDECODE" in terminal and "AGENT_GH_LOGIN" in terminal
+    assert terminal.index("AGENTS=1") < terminal.index("/dev/tty")
+    assert "if (( ! AGENTS )); then" in terminal
+    assert '[[ $1 == "dev" ]] || die "agents\' mode deploys dev only"' in terminal
+
+
+def test_agents_mode_needs_the_impersonation_before_anything_changes():
+    account = function_body("step_account")
+    assert "gcloud config get auth/impersonate_service_account" in account
+    assert '"${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in account
+    assert "gcloud does not impersonate the agents' account" in account
+    # The owner's checks stay in the other branch.
+    assert account.index("if (( AGENTS )); then") < account.index("status:ACTIVE")
+    assert "application_default_credentials.json" in account
+    main = code()[code().index("main() {") :]
+    assert main.index("read_config") < main.index("step_account") < main.index("step_build")
+    assert "AGENT_SA" in function_body("read_config")
+    assert "AGENT_SA" not in (REPO_ROOT / "config" / "prod.env").read_text(encoding="utf-8")
+
+
+def test_agents_mode_runs_only_reviewed_code_without_switching_or_pulling():
+    checkout = function_body("step_checkout")
+    agents = checkout[checkout.index("if (( AGENTS )); then") :].split("\n  fi\n", 1)[0]
+    assert "git fetch origin" in agents
+    assert '[[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]]' in agents
+    assert "return 0" in agents
+    assert "git switch" not in agents and "git pull" not in agents and "exec bash" not in agents
+    # The clean tree is checked before the branch of agents' mode.
+    assert checkout.index("git status --porcelain") < checkout.index("if (( AGENTS )); then")
+
+
+def test_agents_mode_builds_as_the_agents_account_with_no_api_call():
+    build = function_body("step_build")
+    assert build.count("gcloud services enable") == 1
+    assert build.index("else") < build.index("gcloud services enable")
+    assert '--service-account "projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in build
+    assert '--gcs-source-staging-dir "gs://${PIPELINE_BUCKET}/dev/build/source"' in build
+    assert '--gcs-log-dir "gs://${PIPELINE_BUCKET}/dev/build/logs"' in build
+    assert '${build_args[@]+"${build_args[@]}"}' in build
+
+
+def test_agents_mode_never_reads_the_feed_token_and_says_so():
+    checks = function_body("step_checks")
+    secrets = checks.index("gcloud secrets versions access")
+    assert checks.index("if (( AGENTS )); then") < secrets
+    assert checks.index("else") < secrets
+    assert "checks with the feed token skipped" in checks
+    # Every line that uses the token sits inside a guard (four spaces or more).
+    for line in checks.splitlines():
+        if "$FEED_TOKEN" in line and "gcloud secrets" not in line:
+            assert line.startswith("    "), line
+    # The checks with a wrong or missing token run in both modes.
+    for name in ("wrong token, feed", "wrong token, mp3", "no token, feed", "empty token, feed", "no token, mp3", "cover with a wrong token"):
+        line = next(line for line in checks.splitlines() if f'"{name}"' in line)
+        assert line.startswith("  check_status"), line
+
+
+def test_agents_mode_deploys_the_feed_service_with_no_invoker_flag():
+    deploy = function_body("step_deploy")
+    assert "allow-unauthenticated" not in deploy
+    assert "AGENTS" not in deploy
+
+
+def test_gcp_env_falls_back_to_the_main_checkout_in_a_worktree():
+    body = function_body("read_setup")
+    assert 'local file="gcp.env"' in body
+    assert "git rev-parse --path-format=absolute --git-common-dir" in body
+    assert 'file="$(dirname "$common")/gcp.env"' in body
+    # The fallback is tried only when the checkout root has no file, and the old message stays.
+    assert body.index("if [[ ! -f $file ]]; then") < body.index("git rev-parse")
+    assert 'die "gcp.env not found in the checkout root (copy gcp.example.env to it)"' in body

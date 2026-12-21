@@ -91,18 +91,20 @@ def test_one_image_serves_every_step_and_is_deployed_with_the_limits():
     assert '--max-instances="$STEP_MAX_INSTANCES" --max="$STEP_MAX_INSTANCES"' in deploy
     assert '--concurrency="$STEP_CONCURRENCY"' in deploy
     assert '--image="${IMAGE_REPO}/linkcast-pipeline:${COMMIT}"' in deploy and "STEP=${step}@" in deploy
-    assert "--no-allow-unauthenticated" in deploy
-    assert "--allow-unauthenticated" not in deploy.replace("--no-allow-unauthenticated", "")
+    # The step services are private; agents' mode sets no invoker policy (#233).
+    assert "${invoker_args[@]" in deploy and "--allow-unauthenticated" not in deploy
+    assert 'invoker_args=("--no-allow-unauthenticated")' in script_code()
     # The entry is the only public service of the pipeline (#3).
     entry = command(script_code(), 'gcloud run deploy "linkcast-entry-')
     assert "--no-allow-unauthenticated" not in entry
-    assert script_code().count("--allow-unauthenticated") == 1
+    assert script_code().count('("--allow-unauthenticated")') == 1
 
 
 def test_deploy_script_never_logs_in_and_asks_for_confirmation():
     text = SCRIPT.read_text(encoding="utf-8")
     assert "revoke" not in text
-    assert "gcloud auth login" not in text and "gcloud config" not in text
+    assert "gcloud auth login" not in text
+    assert "gcloud config set" not in text and "gcloud config unset" not in text
     assert 'read -r answer </dev/tty' in text and '"deploy"' in text
     code = script_code()
     assert code.index("step_terminal \"$@\"") < code.index("step_checkout \"$@\"")
@@ -144,7 +146,8 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
     for env in ("dev", "prod"):
         text = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
         values = config_values(env)
-        assert list(values) == names
+        # Only dev has the account of the worker sessions (#233).
+        assert list(values) == names + (["AGENT_SA"] if env == "dev" else [])
         assert values["FEED_TITLE"] == {"dev": "LinkCast (dev)", "prod": "LinkCast"}[env]
         assert values["ENVIRONMENT"] == env
         assert values["REWRITE_MODEL"] == "gemini-3.8-flash"
@@ -286,7 +289,7 @@ def test_cloud_build_is_enabled_only_when_something_is_built():
     assert "if (( DEPLOY_ENTRY )); then" in code
 
 
-def test_cleanup_deletes_the_logs_bucket_and_the_run_sources_bucket():
+def test_cleanup_deletes_the_logs_bucket_but_never_the_run_sources_bucket():
     code = script_code()
     cleanup = code[code.index("cleanup() {") : code.index("on_exit() {")]
     number = code.index("gcloud projects describe")
@@ -295,17 +298,17 @@ def test_cleanup_deletes_the_logs_bucket_and_the_run_sources_bucket():
     assert code.index("number =~ ^[0-9]+$") < code.index("PROJECT_NUMBER=$number")
     assert "PROJECT_NUMBER=$(" not in code
     assert "gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs" in cleanup
-    assert "gs://run-sources-${PROJECT_ID}-${REGION}" in cleanup
-    assert "if (( DEPLOY_ENTRY || DEPLOY_DIGEST )); then" in cleanup
     guard = cleanup.index("if [[ $PROJECT_NUMBER =~ ^[0-9]+$ ]]; then")
     assert guard < cleanup.index("gs://${PROJECT_NUMBER}-${REGION}-cloudbuild-logs")
     assert "PROJECT_NUMBER:?" not in code
     confirm = code[code.index("step_confirm() {") : code.index("step_checkout() {")]
-    assert "logs bucket" in confirm and "run-sources bucket" in confirm
+    assert "logs bucket" in confirm
+    # The run-sources bucket and the Cloud Build API stay (#233).
+    assert "run-sources" not in cleanup and "run-sources" not in confirm
+    assert "gcloud services disable" not in code
+    assert "BUILD_ENABLED_BY_RUN" not in code and "APIS_BEFORE" not in code
     # A failed deletion is reported and never stops the cleanup.
-    for message in ("the Cloud Build logs bucket", "the run-sources bucket"):
-        assert f'say "cleanup: could not delete {message}"; CLEANUP_FAILED=1' in cleanup
-    assert "run-sources" in cleanup.split("progress ", 1)[1].split("\n", 1)[0]
+    assert 'say "cleanup: could not delete the Cloud Build logs bucket"; CLEANUP_FAILED=1' in cleanup
 
 
 def test_entry_is_deployed_one_request_at_a_time_with_the_daily_limit():
@@ -319,7 +322,8 @@ def test_entry_is_deployed_one_request_at_a_time_with_the_daily_limit():
 
 def test_entry_is_public_and_reads_only_the_api_secret_of_its_environment():
     deploy = command(script_code(), 'gcloud run deploy "linkcast-entry-')
-    assert "--allow-unauthenticated" in deploy
+    assert "${entry_invoker_args[@]" in deploy
+    assert 'entry_invoker_args=("--allow-unauthenticated")' in script_code()
     assert '--set-secrets="API_SECRET=${API_SECRET_NAME}:latest"' in deploy
     for env in ("dev", "prod"):
         assert config_values(env)["API_SECRET_NAME"] == f"linkcast-api-secret-{env}"
@@ -573,10 +577,8 @@ def test_deploy_script_requires_the_digest_settings_of_the_config():
     assert '[[ $DIGEST_MAX_ITEMS =~ ^[1-9][0-9]*$ ]]' in read_config
 
 
-def test_cleanup_deletes_run_sources_after_the_digest_deploy_too():
+def test_confirmation_names_the_digest_reader():
     code = script_code()
-    cleanup = code[code.index("cleanup() {") : code.index("on_exit() {")]
-    assert "if (( DEPLOY_ENTRY || DEPLOY_DIGEST )); then" in cleanup
     confirm = code[code.index("step_confirm() {") : code.index("step_checkout() {")]
     assert "the digest reader function and its daily scheduler job" in confirm
 
@@ -620,3 +622,87 @@ def test_every_service_has_its_live_maxima_checked_at_both_levels():
     assert 'check_live_maxima "linkcast-step-${step}-${ENVIRONMENT}" "$STEP_MAX_INSTANCES"' in code_text
     assert 'check_live_maxima "linkcast-entry-${ENVIRONMENT}" 1' in code_text
     assert 'check_live_maxima "linkcast-digest-reader-${ENVIRONMENT}" 1' in code_text
+
+
+# ------------------------------------------------ agents' mode (#233)
+
+
+def function(name: str) -> str:
+    code = script_code()
+    start = code.index(f"{name}() {{")
+    return code[start : code.index("\n}\n", start)]
+
+
+def test_agents_mode_is_chosen_by_the_role_and_asks_nothing_on_a_terminal():
+    terminal = function("step_terminal")
+    assert re.search(r'if \[\[ -n \$\{AGENT_ROLE:-\} \]\]; then\s+AGENTS=1', terminal)
+    # Without a role, a Claude Code shell or a preset login is still refused.
+    assert "CLAUDECODE" in terminal and "AGENT_GH_LOGIN" in terminal
+    assert terminal.index("AGENTS=1") < terminal.index("/dev/tty")
+    assert "if (( ! AGENTS )); then" in terminal
+    assert '[[ $1 == "dev" ]] || die "agents\' mode deploys dev only"' in terminal
+    confirm = function("step_confirm")
+    assert confirm.index("if (( AGENTS )); then") < confirm.index("/dev/tty")
+    assert "return 0" in confirm.split("/dev/tty")[0]
+
+
+def test_agents_mode_needs_the_impersonation_before_anything_runs():
+    account = function("step_account")
+    assert "gcloud config get auth/impersonate_service_account" in account
+    assert '"${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in account
+    assert "gcloud does not impersonate the agents' account" in account
+    main = script_code()[script_code().index("main() {") :]
+    assert main.index("read_config") < main.index("step_account") < main.index("step_build")
+    # AGENT_SA is a name of config/dev.env only.
+    assert "AGENT_SA" in function("read_config")
+    assert "AGENT_SA" not in (REPO_ROOT / "config" / "prod.env").read_text(encoding="utf-8")
+
+
+def test_agents_mode_deploys_only_reviewed_code_without_switching_or_pulling():
+    checkout = function("step_checkout")
+    agents = checkout[checkout.index("if (( AGENTS )); then") :].split("fi\n", 1)[0]
+    assert "git fetch origin" in agents
+    assert '[[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]]' in agents
+    assert "return 0" in agents
+    assert "git switch" not in agents and "git pull" not in agents and "exec bash" not in agents
+    # The clean tree is checked before the branch of agents' mode.
+    assert checkout.index("git status --porcelain") < checkout.index("if (( AGENTS )); then")
+
+
+def test_agents_mode_never_touches_apis_buckets_or_invoker_policy():
+    code = script_code()
+    build = function("step_build")
+    # The only API call is the owner's, in its own branch.
+    assert build.count("gcloud services enable") == 1
+    assert build.index("if (( NEED_BUILD_API )); then") < build.index("gcloud services enable")
+    assert "gcloud services list" not in code and "gcloud services disable" not in code
+    assert '--service-account "projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in build
+    assert '--gcs-source-staging-dir "gs://${PIPELINE_BUCKET}/dev/build/source"' in build
+    assert '--gcs-log-dir "gs://${PIPELINE_BUCKET}/dev/build/logs"' in build
+    assert '${build_args[@]+"${build_args[@]}"}' in build
+    cleanup = function("cleanup")
+    assert cleanup.index("if (( ! AGENTS )); then") < cleanup.index("gcloud storage rm")
+    assert "--build-service-account" in function("step_deploy")
+    assert '"projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in function("step_deploy")
+    # NEED_BUILD_API and the project number are the owner's (parse_parts sets the first).
+    assert "if [[ -n $SEL_STEPS ]] && (( ! AGENTS )); then" in build
+    assert "if (( ! AGENTS )); then\n    if (( count > 0 || DEPLOY_ENTRY || DEPLOY_DIGEST )); then" in function("parse_parts")
+
+
+def test_agents_mode_refuses_the_digest_reader_and_prod():
+    body = parse_parts_body()
+    part = body[body.index("digest-reader)") : body.index(";;", body.index("digest-reader)"))]
+    assert '(( ! AGENTS )) || die "agents\' mode never deploys the digest reader"' in part
+    assert part.index("(( ! AGENTS ))") < part.index("DEPLOY_DIGEST=1")
+    assert "gcloud" not in body
+    assert '[[ $1 == "dev" ]] || die "agents\' mode deploys dev only"' in function("step_terminal")
+    assert function("step_terminal").index("agents' mode deploys dev only") < function("step_terminal").index("parse_parts")
+
+
+def test_gcp_env_falls_back_to_the_main_checkout_in_a_worktree():
+    body = function("read_setup")
+    assert 'local file="gcp.env"' in body
+    assert "git rev-parse --path-format=absolute --git-common-dir" in body
+    assert 'file="$(dirname "$common")/gcp.env"' in body
+    assert body.index("if [[ ! -f $file ]]; then") < body.index("git rev-parse")
+    assert 'die "gcp.env not found in the checkout root (copy gcp.example.env to it)"' in body

@@ -107,14 +107,14 @@ The coordinator re-reads the checks itself before it relies on them. If the work
   - cloud costs: a new GCP resource or API, a change of quota, budget or daily episode limit;
   - IAM roles and service accounts, IAP, the API secret, the feed token, anything stored about the user;
   - a change that drops or rewrites stored data (links, texts, MP3 files);
-  - any change to the real GCP project: a deploy, a resource created or changed, a secret written;
+  - any change to the real GCP project beyond what a worker may run without a stop under [GCP access of the sessions](#gcp-access-of-the-sessions): a resource created or changed, a deploy outside the scripts or to `prod`, a secret read or written, stored data deleted or rewritten;
   - a new external service, or a communication outside the repository; credentials;
   - a departure from the approved design, or from the approved issue when there is no design (a first-group path it does not declare, a new dependency included, is one);
   - a problem found by the security check, a used-up retry limit, and anything else the final PR cannot undo.
 
   Every other decision is taken by the coordinator and recorded; in doubt, it stops. At a hard stop it labels the issue `needs-decision`, writes the options with a recommendation as a comment on the parent issue, and calls `PushNotification` with one line that leads with what the maintainer has to act on. If notifications are off, the comment mentions the repository owner. The wait goes under "Interruptions".
 - **Final report.** A comment on the parent issue: the cost estimate against what was used, the model of each kind of session, the important decisions, what the maintainer should verify by hand (and the real run, if any), departures from the design, open risks, optional suggestions and out-of-scope findings of the reviewer, and every protected area or agents' rule touched. It has two sections: **Decisions taken without the maintainer** (each decision, the option taken, the alternatives discarded) and **Interruptions** (every wait for the maintainer, with the cause, and every permission prompt seen, with the exact operation and the `ask` entry or refusal that caused it; "None" is valid). No code details.
-- **Never.** A coordinator never runs workflows, pushes to `main` or to a PR branch, approves or merges a PR to `main`, uses `--admin`, changes the repository settings, the rulesets or these rules, creates issues outside the scope, reads or prints credentials, deploys or changes the GCP project (`gcloud`, `firebase`, `terraform` commands that write), reads the real data in Firestore or Cloud Storage, or creates a repository or a fork. In particular, sessions never run `gcp-deploy.sh`, in any form and in any terminal, and never read or write `setup.sh` (nor `gcp.env`, the file that replaced it); likewise they never run `pipeline-deploy.sh`, in any form and in any terminal. No session, of any role, deletes a branch on GitHub unless the maintainer explicitly asks (this includes `gh pr merge --delete-branch` and `git push --delete`; merged head branches are deleted by GitHub itself), looks for the owner's credentials, or runs `gh`, `git` or `ssh` with the variables of its preset removed, except the read-only [check after setup](#check-after-setup) that the owner pastes.
+- **Never.** A coordinator never runs workflows, pushes to `main` or to a PR branch, approves or merges a PR to `main`, uses `--admin`, changes the repository settings, the rulesets or these rules, creates issues outside the scope, reads or prints credentials, deploys or changes the GCP project (`gcloud`, `firebase`, `terraform` commands that write), reads the real data in Firestore or Cloud Storage, or creates a repository or a fork. In particular, workers run the deploy scripts only as [GCP access of the sessions](#gcp-access-of-the-sessions) allows and no session runs them for `prod`, and sessions never read or write `setup.sh` (nor `gcp.env`, the file that replaced it). No session, of any role, deletes a branch on GitHub unless the maintainer explicitly asks (this includes `gh pr merge --delete-branch` and `git push --delete`; merged head branches are deleted by GitHub itself), looks for the owner's credentials, or runs `gh`, `git` or `ssh` with the variables of its preset removed, except the read-only [check after setup](#check-after-setup) that the owner pastes.
 - **Autonomy.** `gh pr merge` and `gh pr review` are not under `ask` in `.claude/settings.json`, so a coordinator approves and merges inside its scope with no confirmation of each step. Permission patterns cannot tell the base branch of a PR apart, so "never approve or merge a PR to `main`" is a written rule; `.github/CODEOWNERS` assigns every path to the owner and `Restricted` requires a Code Owner's review, so a coordinator's approval on a PR to `main` does not count anyway.
 
 ### GitHub commands
@@ -152,6 +152,29 @@ Second group, reaching `main` only through the final PR, which lists them, on th
 
 - `SECURITY.md`, `CLAUDE.md`, `CONTRIBUTING.md`, `docs/maintainer-agent-workflow.md`, `.claude/`, `.github/`
 
+## GCP access of the sessions
+
+Worker sessions whose preset sets `CLOUDSDK_CONFIG` to the agents' gcloud configuration (set-up item 6) act in the GCP project as the service account `AGENT_SA` (#233). The coordinator preset does not set it, so the coordinator has no GCP access. The roles, each tied to a command, are in [infra/agents-access.md](../infra/agents-access.md) and [docs/gcp-project.md](gcp-project.md#the-agents-account). What a worker may run:
+
+| Action | Rule |
+|---|---|
+| `./gcp-deploy.sh dev`, `./pipeline-deploy.sh dev [workflow] [entry] [step:<name>]`, with the checkout at `origin/main` | no stop |
+| `./pipeline-deploy.sh … digest-reader`, any deploy to `prod` | hard stop (the maintainer's) |
+| A deploy without the scripts (`gcloud run deploy`, `workflows deploy`, `run services update` or `delete`, `builds submit` by hand) | hard stop |
+| Reading: `gcloud logging read`, `run services describe`, `workflows executions list/describe`, `builds list/log`, `gcloud storage ls/cat`; writing a new object under `dev/` (a test file) | no stop |
+| Overwriting or deleting an existing object, a Firestore document or a BigQuery row | hard stop (stored data) |
+| `gcloud workflows run`, or an execution started by hand | hard stop (cloud costs, outside the daily limit) |
+| `linkcast-ctl status`, `start`, `stop`, `digest show`, `settings show`, `watch`, all with `--env dev` | no stop |
+| `linkcast-ctl settings set … --env dev` | no stop; named in the PR or the report |
+| `linkcast-ctl reset …` (any part, `--dry-run` included) | hard stop (drops stored data); under `ask` |
+| `linkcast-ctl … --env prod` | refused by the tool when `AGENT_ROLE` is set |
+| A new resource, a new API, a change of quota, budget or the daily limit; any IAM change; reading or writing a secret | hard stop |
+| Writing the project id, a bucket name, a service address or a token into the repository, an issue or a PR | never |
+
+The deploy scripts take the agents' mode when `AGENT_ROLE` is set: `dev` only, only if `gcloud` impersonates `AGENT_SA`, no typed confirmation, only a clean checkout at `origin/main` (reviewed code is the only code that runs with the runtime accounts and their secrets), no API call, and the feed token never read.
+
+At worst, a worker with these roles can, without a prompt: deploy code that runs as a runtime account and so reaches what it reaches (the API secret, the feed token and the paid APIs, which cost money); start workflow executions outside the daily episode limit; create, change or delete any Cloud Run service and the workflow of the project (an outage of the `dev` feed); delete or rewrite every Firestore document (both environments), the BigQuery table and the objects under `dev/`; and read all logs. It cannot change IAM, enable an API, create a bucket, a service account or a key, read or write a secret directly, or touch billing or another project. `prod` is out of reach: no role in its project, no `AGENT_SA` in `config/prod.env`, and `linkcast-ctl` refuses `--env prod`. One command stops everything: disabling `AGENT_SA`.
+
 ## Set-up for the maintainer
 
 These are manual steps for the repository owner: sessions never change them.
@@ -179,6 +202,8 @@ To set up the account of a role:
    - `SSH_AUTH_SOCK=/dev/null` (the app ignores an empty value, so the preset points the variable at a file that is not a socket);
    - `GIT_SSH_COMMAND=/usr/bin/false`, so that git cannot use SSH transport at all and a forgotten SSH remote fails visibly. Nothing in this workflow needs SSH transport.
 
+   The worker preset also sets `CLOUDSDK_CONFIG` to the absolute path of `~/.config/gcloud-agents` (item 6 of [the owner's own set-up](#the-owners-own-set-up)). The coordinator preset does not.
+
    The preset also sets the model of the session: Opus for the coordinator preset, Sonnet for the worker preset. The model the coordinator passes when it starts a session overrides the preset (see [Checks](#checks)). The **permission mode** of both presets is **Auto**: the app judges every command that is not under `deny` or `ask`, and is designed to block the risky ones (destructive commands, reading credentials, sending data outside) instead of running them. The repository has no `allow` entries, for the reason given in [Limits of the permission entries](#limits-of-the-permission-entries).
 
 Never commit the token, the keys or the config file.
@@ -202,7 +227,7 @@ A session runs as the same macOS user as the maintainer, so anything the maintai
    [ -z "$AGENT_ROLE" ] && export CLOUDSDK_CONFIG="$HOME/.config/gcloud-owner"
    ```
 
-   The default `~/.config/gcloud` stays without a login, so a session, whose preset sets `AGENT_ROLE`, finds none. The owner runs `gcp-deploy.sh` and `pipeline-deploy.sh` from their own terminal, logged in there; the scripts never log in or out. Application default credentials, which `linkcast-ctl` needs, are created only in the owner's configuration, with `gcloud auth application-default login` in the owner's own terminal, where `CLOUDSDK_CONFIG` is set; there they sit next to the owner's `gcloud` login and give a session nothing more. They never exist in the default `~/.config/gcloud`: if a file is there, the owner removes it with `env -u CLOUDSDK_CONFIG gcloud auth application-default revoke`, and runs `firebase logout` for a `firebase` login. Every other command that changes the project is run from Cloud Shell or from the owner's own terminal. The service account keys of the project, if any, are not stored on this macOS user either.
+   The default `~/.config/gcloud` stays without a login, so a session, whose preset sets `AGENT_ROLE`, finds none. The owner runs `gcp-deploy.sh` and `pipeline-deploy.sh` from their own terminal, logged in there; the scripts never log in or out. Application default credentials, which `linkcast-ctl` needs, are created only in the owner's configuration, with `gcloud auth application-default login` in the owner's own terminal, where `CLOUDSDK_CONFIG` is set; there they sit next to the owner's `gcloud` login and give a session nothing more. They never exist in the default `~/.config/gcloud`: if a file is there, the owner removes it with `env -u CLOUDSDK_CONFIG gcloud auth application-default revoke`, and runs `firebase logout` for a `firebase` login. Worker sessions use a third configuration, `~/.config/gcloud-agents`, set by the worker preset with `CLOUDSDK_CONFIG`. It is logged in as the agents' Google account, which can only impersonate `AGENT_SA`, sets `auth/impersonate_service_account`, and holds an impersonated ADC file. The coordinator preset does not set `CLOUDSDK_CONFIG`. Setup and rollback: [infra/agents-access.md](../infra/agents-access.md). Every other command that changes the project is run from Cloud Shell or from the owner's own terminal. The service account keys of the project, if any, are not stored on this macOS user either.
 
 What the owner keeps: GitHub in the browser (approving issues and designs, reviewing and merging the final PR, the rulesets), the Google Cloud console in the browser and Cloud Shell, and SSH through 1Password for their own projects.
 
@@ -251,8 +276,9 @@ printf 'protocol=https\nhost=github.com\n\n' | env -u GH_TOKEN -u GITHUB_TOKEN -
 case "$(git ls-remote --get-url git@github.com:o/r.git)" in https://*) echo "ok SSH URLs become HTTPS";; *) echo "FAIL SSH URLs are not rewritten";; esac
 echo check | ssh-keygen -Y sign -n git -f "$(git config user.signingkey)" >/dev/null 2>&1 && echo "ok signing works without an SSH agent" || echo "FAIL signing needs an SSH agent or a passphrase"
 gh api -i user 2>/dev/null | grep -i '^x-oauth-scopes:' | grep -q 'read:org' && echo "ok token has read:org" || echo "FAIL token lacks read:org"
-[ -z "$(gcloud auth list --format='value(account)' 2>/dev/null)" ] && echo "ok gcloud has no login" || echo "FAIL gcloud has a login"
+[ -z "$(env -u CLOUDSDK_CONFIG gcloud auth list --format='value(account)' 2>/dev/null)" ] && echo "ok the default gcloud configuration has no login" || echo "FAIL the default gcloud configuration has a login"
 [ ! -e "$HOME/.config/gcloud/application_default_credentials.json" ] && echo "ok no application default credentials in ~/.config/gcloud" || echo "FAIL application default credentials file in ~/.config/gcloud"
+if [ "$AGENT_ROLE" = worker ]; then [ "$(gcloud config get auth/impersonate_service_account 2>/dev/null)" = "$(grep '^AGENT_SA=' config/dev.env | cut -d= -f2)@$(gcloud config get project 2>/dev/null).iam.gserviceaccount.com" ] && echo "ok gcloud impersonates the agents' account" || echo "FAIL gcloud does not impersonate the agents' account"; else [ -z "$CLOUDSDK_CONFIG" ] && echo "ok no gcloud configuration for this role" || echo "FAIL CLOUDSDK_CONFIG is set"; fi
 ```
 
 Notes:
@@ -260,7 +286,7 @@ Notes:
 - The second check is the proof that a session cannot act as the owner with its preset variables removed. When it fails, it makes one read-only call as whatever account answered and prints that login: that is the evidence.
 - `git credential fill` would print a credential if it found one; its output goes to `/dev/null`, so nothing is shown either way. If the keychain holds a GitHub entry, macOS may show a keychain prompt: that is itself a `FAIL` worth seeing during the set-up.
 - `~/.ssh/config` may still name an SSH agent with `IdentityAgent`. A direct `ssh` command can then cause a 1Password prompt, which the owner denies. Git is blocked by `GIT_SSH_COMMAND`, so a git command cannot cause one.
-- The first Google Cloud line runs in a session shell, where `AGENT_ROLE` is set and so `CLOUDSDK_CONFIG` is not: it reads the default configuration and must print `ok`.
+- The first Google Cloud line runs in a session shell with `CLOUDSDK_CONFIG` removed, so it reads the default configuration and must print `ok` in every role. The third line is the agents' account: a worker session must impersonate `AGENT_SA`, and any other role must have no `CLOUDSDK_CONFIG`.
 - The two Google Cloud lines pass when `gcloud` is not installed. They do not check `firebase login`, which the owner checks by hand with `firebase login:list` in their own terminal.
 - The shell cannot check two things, and the owner checks them by hand: the `github` MCP server of the app has no literal token (step 3 of [The owner's own set-up](#the-owners-own-set-up)), and the permission mode the session shows is Auto, as the preset states.
 
@@ -269,6 +295,6 @@ Notes:
 The `deny` and `ask` entries of `.claude/settings.json` are patterns on command text and cannot reliably stop every write call (combined short flags, for example, are not matched). The guard that holds is the token a session uses and the rulesets.
 
 - **No `allow` entries.** A command matched by an `allow` entry runs without the judgement of the Auto mode, and a pattern cannot be narrowed to the safe forms of a command. Every command not under `deny` or `ask` goes to the Auto mode.
-- **`ask`.** The write forms of `gh api` (`-X`, `--method`, `-f`, `-F`, `--field`, `--raw-field`, `--input`, `graphql`). Routine steps use `gh` subcommands (see [GitHub commands](#github-commands)), so no prompt is expected.
-- **`deny`.** The `--admin` entries, the Claude in Chrome tools, the common forms of the commands that deploy or change the GCP project or print its access tokens, of running `gcp-deploy.sh`, `Read` and `Edit` of `setup.sh` and `gcp.env`, `Read` of the gcloud and Firebase configuration, service account keys and `.env.*` files, `gh pr merge` with `--auto`, `--delete-branch` or `-d`, and the usual forms of a push to `main`, a force push, a deletion and a refspec with a colon. They are a net for the common forms, not a complete list. The written rules are in [Never](#approvals-merges-and-stops); what protects `issue/<N>/base` from a deletion is the Auto mode and that rule, since the role tokens can delete it.
+- **`ask`.** The write forms of `gh api` (`-X`, `--method`, `-f`, `-F`, `--field`, `--raw-field`, `--input`, `graphql`). Routine steps use `gh` subcommands (see [GitHub commands](#github-commands)), so no prompt is expected. `Bash(*linkcast-ctl.sh reset*)` also asks, because `reset` drops stored data.
+- **`deny`.** The `--admin` entries, the Claude in Chrome tools, the common forms of the commands that deploy or change the GCP project or print its access tokens, `Read` and `Edit` of `setup.sh` and `gcp.env`, `Read` of the gcloud, agents' gcloud and Firebase configurations, service account keys and `.env.*` files, `gh pr merge` with `--auto`, `--delete-branch` or `-d`, and the usual forms of a push to `main`, a force push, a deletion and a refspec with a colon. The `gcloud` entries match the text a session types, not the commands a deploy script runs, so they keep a session on the scripts. They are a net for the common forms, not a complete list. The written rules are in [Never](#approvals-merges-and-stops); what protects `issue/<N>/base` from a deletion is the Auto mode and that rule, since the role tokens can delete it.
 - **Permission mode.** Both presets use Auto. An action it blocks that the workflow needs is an interruption in the final report. A session uses the `.claude/settings.json` of its own working tree as it was when the session started, so a change to the entries is in force only once it is on `main` and sessions start from a checkout that has it; until then reviewers judge the entries by reading them.

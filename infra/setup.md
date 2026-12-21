@@ -54,7 +54,7 @@ Every deployed resource of an environment ends in `-dev` or `-prod`, and its fil
 - One service account for the feed service of each environment, `FEED_SA` in `config/<env>.env`. It gets no `roles/datastore.user` until a feed reads Firestore (#13).
 - The feed token is one secret for each environment, named by `FEED_TOKEN_SECRET` in `config/<env>.env`, with its own value.
 - Cloud Run: minimum 0 and maximum 1 instance, 512 MiB, 1 vCPU, CPU only during requests.
-- Cloud Build is a fallback of step 9 for the first setup, used when Docker cannot push the image, and the build of every run of `gcp-deploy.sh` ("Updating the service"). Only the resources and IAM roles named here are created, with one temporary exception: the Cloud Build API and its bucket, enabled and removed again within step 9 or within each run of the script. No service account key is ever created.
+- Cloud Build is a fallback of step 9 for the first setup, used when Docker cannot push the image, and the build of every run of `gcp-deploy.sh` ("Updating the service"). Only the resources and IAM roles named here and in [agents-access.md](agents-access.md) are created, with one temporary exception: the bucket of Cloud Build, removed again within step 9 or within each run of the script by the maintainer. The Cloud Build API stays enabled once [agents-access.md](agents-access.md) has been run (its step 3). No service account key is ever created.
 
 ## Before you start
 
@@ -275,15 +275,11 @@ On 2026-11-28 the push ended with a connection refused error, while `curl` to th
 4. Remove what the fallback added:
 
    ```bash
-   gcloud services disable cloudbuild.googleapis.com
    gcloud storage rm --recursive "gs://${PROJECT_ID:?}_cloudbuild"
-   gcloud services list --enabled --format='value(config.name)' | sort | diff ~/apis-before.txt -
    gcloud storage ls | grep _cloudbuild
    ```
 
-   The last command lists every API enabled since point 1 of this fallback. Any API listed there with `>` was enabled together with Cloud Build: disable it the same way. The `grep` at the end should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too.
-
-   If gcloud refuses to disable an API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
+   The Cloud Build API stays enabled ([agents-access.md](agents-access.md), step 3). The `grep` at the end should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too.
 
 ## Step 10: Deploy the service
 
@@ -413,7 +409,7 @@ For a maintainer who has a local `setup.sh` from before #179. No session reads o
 
 ## Updating the service
 
-After a merge to `main`, `gcp-deploy.sh` rebuilds the image with Cloud Build, redeploys the service and runs the checks of step 11, in one command. You run it yourself, in Terminal.app on the Mac, from the checkout. No session ever runs it. Your `gcloud` login is the one of your own terminal, kept in a separate configuration directory (set-up item 6 of [the workflow document](../docs/maintainer-agent-workflow.md)).
+After a merge to `main`, `gcp-deploy.sh` rebuilds the image with Cloud Build, redeploys the service and runs the checks of step 11, in one command. You run it yourself, in Terminal.app on the Mac, from the checkout. Worker sessions run it for `dev` only, in agents' mode, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; the rest of this section describes your own run. Your `gcloud` login is the one of your own terminal, kept in a separate configuration directory (set-up item 6 of [the workflow document](../docs/maintainer-agent-workflow.md)).
 
 Run it from your own terminal, logged in with `gcloud` there. The script never logs in or out:
 
@@ -430,23 +426,21 @@ What it needs:
 - A clean checkout: the script brings it to the latest `main` and refuses to run with local changes.
 - An active gcloud account in your own terminal, and no application default credentials in the default configuration `~/.config/gcloud`. Those in your own configuration, named by `CLOUDSDK_CONFIG`, are fine.
 
-What it does and prints: the steps run in this order: `terminal` (refuses to run in a session or without a terminal), `checkout` (clean tree, then the pull of `main`), `config`, `confirm`, `variables`, `account`, `build`, `deploy`, `checks`, `result` and `cleanup`. The `confirm` step comes after the pull: it prints what the run will do and asks you to type `deploy`; anything else ends the run with nothing changed. The script does not print a line for each step: it prints `check ok` or `check FAILED` for each check of step 11, and on a failure `FAILED at step: <name>`. The image is tagged with the commit. The service is deployed with a maximum of one instance, and the checks of step 11 must pass. At the end it prints the revision name and the image tag. The feed token, the service address and the project id are never printed. The cleanup disables the Cloud Build API again only if this run enabled it (it leaves it as it was otherwise), deletes its bucket and compares the enabled APIs with the list taken before the build.
+What it does and prints: the steps run in this order: `terminal` (refuses to run in a session or without a terminal), `checkout` (clean tree, then the pull of `main`), `config`, `confirm`, `variables`, `account`, `build`, `deploy`, `checks`, `result` and `cleanup`. The `confirm` step comes after the pull: it prints what the run will do and asks you to type `deploy`; anything else ends the run with nothing changed. The script does not print a line for each step: it prints `check ok` or `check FAILED` for each check of step 11, and on a failure `FAILED at step: <name>`. The image is tagged with the commit. The service is deployed with a maximum of one instance, and the checks of step 11 must pass. At the end it prints the revision name and the image tag. The feed token, the service address and the project id are never printed. The cleanup deletes the Cloud Build bucket; the Cloud Build API stays enabled. In agents' mode the script asks for no `deploy`, deploys only a clean checkout at `origin/main` and only to `dev`, refuses unless `gcloud` impersonates `AGENT_SA`, builds as `AGENT_SA` with its source and logs under `dev/build/` of the pipeline bucket, never enables or lists APIs, and never reads the feed token: it runs the checks that need no token and says it skipped the others.
 
 If it fails:
 
 - It names the step that failed. After the `account` step, on every failure it keeps a log folder outside the repository and prints its path (the last lines). Read the log, then delete the folder: it can contain the project id and the service address.
-- If the `cleanup` step failed, finish it by hand on the Mac, in the same terminal, because the commands need the login. The commands of step 9 do not fit here as written (they rely on the project set in the shell and on the API list of that step), so use these. Load the variables, then disable Cloud Build and delete its bucket. The disable is needed only if the script enabled the API (it was not enabled before the run). Of the two `gcloud storage rm` commands one prints an error, because only one of the two bucket name forms exists; that is fine:
+- If the `cleanup` step failed, finish it by hand on the Mac, in the same terminal, because the commands need the login. The commands of step 9 do not fit here as written (they rely on the project set in the shell and on the API list of that step), so use these. Load the variables, then delete the Cloud Build bucket. Of the two `gcloud storage rm` commands one prints an error, because only one of the two bucket name forms exists; that is fine:
 
   ```bash
   set -a; source gcp.env; source config/dev.env; set +a
-  gcloud services disable cloudbuild.googleapis.com --project "$PROJECT_ID"
   gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID:?}_cloudbuild"
   gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID:?}_${REGION:?}_cloudbuild"
   gcloud storage ls --project "$PROJECT_ID" | grep _cloudbuild
-  gcloud services list --enabled --project "$PROJECT_ID" --format='value(config.name)' | sort
   ```
 
-  The `grep` should print nothing. The script printed the names of the APIs that differ from before the run: compare the last list with them, and disable any API that was enabled together with Cloud Build the same way as the first command.
+  The `grep` should print nothing.
 - A `PERMISSION_DENIED` that persists after the retries is not fixed by granting roles: stop and open an issue.
 
 ## The feed URL

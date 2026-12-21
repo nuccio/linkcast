@@ -222,16 +222,24 @@ def test_security_md_has_the_threat_model():
     assert "not blocking" in text
 
 
-DEPLOY_RULE = (
-    "sessions never run `gcp-deploy.sh`, in any form and in any terminal, "
-    "and never read or write `setup.sh`"
-)
+# Since #233 a worker runs the deploy scripts for dev only, in agents' mode.
+DEPLOY_RULES = {
+    "maintainer-agent-workflow.md": (
+        "workers run the deploy scripts only as [GCP access of the sessions](#gcp-access-of-the-sessions) allows "
+        "and no session runs them for `prod`, and sessions never read or write `setup.sh`"
+    ),
+    "CLAUDE.md": (
+        "A worker session runs them only for `dev`, in agents' mode, from `origin/main`, never with the part "
+        "`digest-reader`. Rule: sessions never read or write `setup.sh`"
+    ),
+}
 
 
-def test_sessions_never_run_the_deploy_script_in_both_files():
+def test_sessions_run_the_deploy_scripts_for_dev_only_in_both_files():
     for path in (WORKFLOW_DOC, CLAUDE_MD):
         text = path.read_text(encoding="utf-8")
-        assert DEPLOY_RULE in text, f"{path.name} does not state the deploy rule"
+        assert DEPLOY_RULES[path.name] in text, f"{path.name} does not state the deploy rule"
+        assert "never run `gcp-deploy.sh`" not in text and "never run `pipeline-deploy.sh`" not in text
         # The rule covers gcp.env, which replaced setup.sh (#179), and keeps covering setup.sh.
         assert "`gcp.env`" in text, f"{path.name} does not name gcp.env"
 
@@ -273,9 +281,9 @@ def test_deploy_script_paths_are_protected_paths():
 
 def test_security_md_row_names_the_separate_login():
     text = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
-    assert "No lasting Google Cloud login" in text
-    assert "`CLOUDSDK_CONFIG`" in text
-    assert "`gcp-deploy.sh` and `pipeline-deploy.sh`" in text
+    assert "No lasting Google Cloud login of the owner in reach of a session" in text
+    assert "`~/.config/gcloud-agents`" in text and "`~/.config/gcloud-owner`" in text
+    assert "can only impersonate `AGENT_SA`" in text
 
 
 def test_workflow_doc_has_the_lite_path():
@@ -401,3 +409,23 @@ def test_agents_rules_do_not_name_pipeline_services():
     for name, text in texts.items():
         for service in services:
             assert service not in text, f"{name} names {service}"
+
+
+def test_workflow_doc_has_the_gcp_access_section_after_the_protected_paths():
+    text = WORKFLOW_DOC.read_text(encoding="utf-8")
+    names = headings(text)
+    assert names.index("GCP access of the sessions") == names.index("Protected paths") + 1
+    section = text.split("## GCP access of the sessions", 1)[1].split("\n## ", 1)[0]
+    for required in (
+        "[infra/agents-access.md](../infra/agents-access.md)",
+        "`linkcast-ctl reset …` (any part, `--dry-run` included) | hard stop (drops stored data); under `ask`",
+        "only a clean checkout at `origin/main`",
+        "`prod` is out of reach",
+        "disabling `AGENT_SA`",
+    ):
+        assert required in section, required
+    # The permission entries follow the section.
+    settings = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
+    assert "Read(~/.config/gcloud-agents/**)" in settings["permissions"]["deny"]
+    assert "Bash(*linkcast-ctl.sh reset*)" in settings["permissions"]["ask"]
+    assert not [entry for entry in settings["permissions"]["deny"] if "gcp-deploy.sh" in entry]

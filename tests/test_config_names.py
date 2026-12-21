@@ -32,6 +32,8 @@ NAMES = {
     "ENTRY_SA": "linkcast-entry-{env}",
     "DIGEST_SA": "linkcast-digest-{env}",
 }
+# The account of the worker sessions (#233): only in config/dev.env.
+AGENT_NAME = "AGENT_SA"
 GCP_VARIABLES = [
     "PROJECT_ID",
     "REGION",
@@ -39,6 +41,7 @@ GCP_VARIABLES = [
     "PIPELINE_BUCKET",
     "DIGEST_PARENT_PAGE_ID",
     "DIGEST_TITLE_PREFIX",
+    "AGENT_GOOGLE_ACCOUNT",
 ]
 VALID_GCP_ENV = (
     'PROJECT_ID=my-project-1\nREGION=europe-west1\nBUCKET_NAME=my-feed-bucket\n'
@@ -74,7 +77,10 @@ def config(env: str) -> dict[str, str]:
 
 
 def test_both_config_files_define_every_name_with_the_same_set_of_variables():
-    assert set(config("dev")) == set(config("prod"))
+    # Only dev has the account of the worker sessions: sessions get no access to prod.
+    assert set(config("dev")) - {AGENT_NAME} == set(config("prod"))
+    assert config("dev")[AGENT_NAME] == "linkcast-agent-dev"
+    assert AGENT_NAME not in config("prod")
     for env in ENVIRONMENTS:
         values = config(env)
         for name, pattern in NAMES.items():
@@ -91,11 +97,11 @@ def test_names_have_no_environment_suffix_and_no_project_id():
             assert re.fullmatch(r"[a-z][a-z0-9-]+[a-z0-9]", config(env)[name])
 
 
-def test_gcp_example_has_exactly_the_six_variables_with_placeholders():
+def test_gcp_example_has_exactly_the_seven_variables_with_placeholders():
     body = read(EXAMPLE)
     assert list(env_values(EXAMPLE)) == GCP_VARIABLES
     values = env_values(EXAMPLE)
-    for name in ("PROJECT_ID", "BUCKET_NAME", "PIPELINE_BUCKET", "DIGEST_PARENT_PAGE_ID", "DIGEST_TITLE_PREFIX"):
+    for name in ("PROJECT_ID", "BUCKET_NAME", "PIPELINE_BUCKET", "DIGEST_PARENT_PAGE_ID", "DIGEST_TITLE_PREFIX", "AGENT_GOOGLE_ACCOUNT"):
         assert values[name] == f"<{name}>"
     assert values["REGION"] == "europe-west1"
     assert not re.search(r"^\s*export\b", body, flags=re.MULTILINE)
@@ -237,8 +243,10 @@ def test_the_migration_note_says_the_order_and_what_goes():
     assert "not be clean" in note
     for needle in ("`export`", "`SA`", "`IMAGE`", "`NOTION_TOKEN_VALUE`", "rm setup.sh"):
         assert needle in note, needle
+    # The migration note lists the variables of the old setup.sh.
     for name in GCP_VARIABLES:
-        assert f"`{name}`" in note
+        if name != "AGENT_GOOGLE_ACCOUNT":
+            assert f"`{name}`" in note
 
 
 def test_the_loading_line_is_the_same_everywhere():
@@ -270,7 +278,7 @@ def assigned_in(body: str) -> set[str]:
     return names
 
 
-@pytest.mark.parametrize("name", ["setup", "pipeline", "digest-reader", "digest-sender", "digest-connector", "ctl"])
+@pytest.mark.parametrize("name", ["setup", "pipeline", "digest-reader", "digest-sender", "digest-connector", "ctl", "agents-access"])
 def test_every_variable_a_runbook_uses_is_defined(name):
     body = read(REPO_ROOT / "infra" / f"{name}.md")
     blocks = re.findall(r"```bash\n(.*?)```", body, flags=re.DOTALL)
@@ -295,7 +303,7 @@ def test_every_name_variable_a_script_uses_is_defined():
         assert used <= set(config("dev")), (script.name, used - set(config("dev")))
     # The names the scripts read are all in the config files, and the other way round.
     pipeline = set(re.findall(NAME_VARIABLE, read(PIPELINE_DEPLOY)))
-    assert pipeline == set(NAMES)
+    assert pipeline == set(NAMES) | {AGENT_NAME}
 
 
 def test_the_new_names_are_never_passed_to_a_service_as_an_environment_variable():
@@ -315,11 +323,12 @@ def test_scripts_use_the_variables_and_the_config_holds_the_old_names():
     assert '--oidc-service-account-email="${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
     assert '--set-secrets="API_SECRET=${API_SECRET_NAME}:latest"' in pipeline
     assert '--set-secrets="NOTION_TOKEN=${NOTION_TOKEN_SECRET}:latest"' in pipeline
+    assert '"projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
     gcp = read(GCP_DEPLOY)
     assert '--service-account="${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in gcp
     assert '--set-secrets="FEED_TOKEN=${FEED_TOKEN_SECRET}:latest"' in gcp
     assert '--secret="$FEED_TOKEN_SECRET"' in gcp
-    assert "IMAGE=" not in gcp and "SA=" not in gcp.replace("FEED_SA=", "")
+    assert "IMAGE=" not in gcp and "SA=" not in gcp.replace("FEED_SA=", "").replace("AGENT_SA=", "")
     assert 'IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast"' in gcp
     for env in ENVIRONMENTS:
         values = config(env)
