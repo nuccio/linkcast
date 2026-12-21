@@ -7,7 +7,8 @@
 # sessions" in docs/maintainer-agent-workflow.md.
 # Usage: ./gcp-deploy.sh dev|prod
 #
-# Agents' mode: dev only; it refuses unless gcloud impersonates AGENT_SA; it asks
+# Agents' mode: dev only; it refuses unless gcloud impersonates AGENT_SA and holds only the agents' Google
+# account; it asks
 # for no typed confirmation; it needs a clean checkout at origin/main (after a
 # fetch, no switch and no pull); it never enables, disables or lists APIs; the
 # build runs as AGENT_SA with its source and logs under dev/build/ of the
@@ -40,6 +41,7 @@ REGION=""
 BUCKET_NAME=""
 PIPELINE_BUCKET=""
 AGENT_SA=""
+AGENT_GOOGLE_ACCOUNT=""
 FEED_SA=""
 FEED_TOKEN_SECRET=""
 P_NAME=""
@@ -276,7 +278,9 @@ read_setup() {
       REGION) [[ $value =~ ^[a-z]+-[a-z]+[0-9]+$ ]] || die "REGION in $file has an invalid form"; REGION=$value ;;
       BUCKET_NAME) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "BUCKET_NAME in $file has an invalid form"; BUCKET_NAME=$value ;;
       PIPELINE_BUCKET) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "PIPELINE_BUCKET in $file has an invalid form"; PIPELINE_BUCKET=$value ;;
-      DIGEST_PARENT_PAGE_ID | DIGEST_TITLE_PREFIX | AGENT_GOOGLE_ACCOUNT) ;;
+      DIGEST_PARENT_PAGE_ID | DIGEST_TITLE_PREFIX) ;;
+      # Agents' mode compares it with the active gcloud account; it is never printed.
+      AGENT_GOOGLE_ACCOUNT) AGENT_GOOGLE_ACCOUNT=$value ;;
       *) die "line $number of $file sets $P_NAME, which is not a variable of gcp.example.env" ;;
     esac
   done <"$file"
@@ -297,6 +301,11 @@ step_account() {
     impersonated=$(gcloud config get auth/impersonate_service_account 2>/dev/null || true)
     [[ $impersonated == "${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" ]] \
       || die "gcloud does not impersonate the agents' account"
+    # The login of the agents' configuration must be the agents' Google account, and only that.
+    [[ -n $AGENT_GOOGLE_ACCOUNT ]] || die "AGENT_GOOGLE_ACCOUNT is empty in gcp.env"
+    # Every credentialed account of the configuration, not only the active one: exactly one, the agents' account.
+    active=$(gcloud auth list --format='value(account)' 2>/dev/null || true)
+    [[ $active == "$AGENT_GOOGLE_ACCOUNT" ]] || die "the gcloud configuration does not hold the agents' Google account alone"
   else
     active=$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
     [[ -n $active ]] || die "no active gcloud account: log in by hand first"

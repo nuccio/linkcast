@@ -12,7 +12,7 @@
 # until its prod values are agreed; see infra/digest-reader.md.
 #
 # Agents' mode: dev only, never the digest reader; it refuses unless gcloud
-# impersonates AGENT_SA; it asks for no typed confirmation; it needs a clean
+# impersonates AGENT_SA and holds only the agents' Google account; it asks for no typed confirmation; it needs a clean
 # checkout at origin/main (after a fetch, no switch and no pull); it never
 # enables, disables or lists APIs; builds run as AGENT_SA with their source and
 # logs under dev/build/ of the pipeline bucket, and the entry function's source
@@ -62,6 +62,7 @@ FEED_TOKEN_SECRET=""
 API_SECRET_NAME=""
 NOTION_TOKEN_SECRET=""
 AGENT_SA=""
+AGENT_GOOGLE_ACCOUNT=""
 FEED_SA=""
 STEP_SA=""
 WORKFLOW_SA=""
@@ -362,8 +363,8 @@ read_setup() {
       DIGEST_PARENT_PAGE_ID) value=${value//-/}; [[ $value =~ ^[0-9a-f]{32}$ ]] || die "DIGEST_PARENT_PAGE_ID in $file has an invalid form"; DIGEST_PARENT_PAGE_ID=$value ;;
       # Passed with the @ delimiter of --set-env-vars, so it may not hold one.
       DIGEST_TITLE_PREFIX) [[ -n $value && $value != *@* ]] || die "DIGEST_TITLE_PREFIX in $file is empty or holds @"; DIGEST_TITLE_PREFIX=$value ;;
-      # Used by the runbook of the agents' access, not by this script.
-      AGENT_GOOGLE_ACCOUNT) ;;
+      # The runbook of the agents' access uses it; agents' mode compares it with the active gcloud account and never prints it.
+      AGENT_GOOGLE_ACCOUNT) AGENT_GOOGLE_ACCOUNT=$value ;;
       *) die "line $number of $file sets $P_NAME, which is not a variable of gcp.example.env" ;;
     esac
   done <"$file"
@@ -432,6 +433,11 @@ step_account() {
     impersonated=$(gcloud config get auth/impersonate_service_account 2>/dev/null || true)
     [[ $impersonated == "${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" ]] \
       || die "gcloud does not impersonate the agents' account"
+    # The login of the agents' configuration must be the agents' Google account, and only that.
+    [[ -n $AGENT_GOOGLE_ACCOUNT ]] || die "AGENT_GOOGLE_ACCOUNT is empty in gcp.env"
+    # Every credentialed account of the configuration, not only the active one: exactly one, the agents' account.
+    active=$(gcloud auth list --format='value(account)' 2>/dev/null || true)
+    [[ $active == "$AGENT_GOOGLE_ACCOUNT" ]] || die "the gcloud configuration does not hold the agents' Google account alone"
   else
     active=$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
     [[ -n $active ]] || die "no active gcloud account: log in by hand first"
