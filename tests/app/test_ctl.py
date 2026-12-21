@@ -1278,3 +1278,61 @@ def test_watch_is_in_the_runbook_the_readme_and_the_layout():
     for path in (RUNBOOK, REPO_ROOT / "README.md", REPO_ROOT / "CLAUDE.md"):
         assert "watch" in path.read_text(encoding="utf-8"), path
     assert "linkcast-ctl.sh watch --env dev" in RUNBOOK.read_text(encoding="utf-8")
+
+
+# --- worker sessions (#233) --------------------------------------------------------
+
+COMMANDS_FOR_PROD = [
+    ("reset", "all"),
+    ("reset", "limits"),
+    ("start",),
+    ("stop",),
+    ("status",),
+    ("digest", "show"),
+    ("settings", "show"),
+    ("watch",),
+]
+
+
+@pytest.mark.parametrize("command", COMMANDS_FOR_PROD, ids=lambda c: " ".join(c))
+def test_a_worker_session_cannot_use_prod(world, command, capsys):
+    before = world.snapshot()
+    environ = {**ENVIRON, "AGENT_ROLE": "worker"}
+    assert world.main(*command, "--env", "prod", environ=environ) == 2
+    assert "never use --env prod" in capsys.readouterr().err
+    assert world.gcloud_calls == [] and world.prompts == []
+    assert world.snapshot() == before
+
+
+def test_a_worker_session_may_use_dev(world, capsys):
+    environ = {**ENVIRON, "AGENT_ROLE": "worker"}
+    assert world.main("status", "--env", "dev", environ=environ) == 0
+    assert "linkcast-entry-dev" in capsys.readouterr().out
+
+
+def test_prod_is_still_allowed_with_no_role(world):
+    assert world.main("status", "--env", "prod", environ={**ENVIRON, "AGENT_ROLE": ""}) == 0
+    assert world.main("status", "--env", "prod") == 0
+
+
+def test_the_wrapper_reads_gcp_env_as_data_when_the_project_is_not_set(tmp_path):
+    body = WRAPPER.read_text(encoding="utf-8")
+    block = body[body.index("if [[ -z ${PROJECT_ID:-}") : body.index("PYTHONPATH=src exec")]
+    assert not re.search(r"\b(source|eval)\b", block.replace("`gcp.env`", ""))
+    assert "echo" not in block and "printf" not in block
+    (tmp_path / "gcp.env").write_text(
+        'PROJECT_ID="proj-x"\nREGION=europe-west1\nPIPELINE_BUCKET=pipe-b\n'
+        'BUCKET_NAME="feed-b"\nDIGEST_TITLE_PREFIX="Digest of the day"\nEVIL=$(touch pwned)\n'
+        "export REGION=other\n",
+        encoding="utf-8",
+    )
+    program = block + 'printf "%s %s %s %s [%s]\\n" "$PROJECT_ID" "$REGION" "$PIPELINE_BUCKET" "$BUCKET_NAME" "${EVIL:-}"\n'
+    env = {"PATH": os.environ["PATH"]}
+    result = subprocess.run(["bash", "-c", "set -euo pipefail\n" + program], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "proj-x europe-west1 pipe-b feed-b []\n"
+    assert not (tmp_path / "pwned").exists()
+    # A value already in the environment is left alone: the file is read only when PROJECT_ID is unset.
+    env["PROJECT_ID"] = "already-set"
+    result = subprocess.run(["bash", "-c", "set -euo pipefail\n" + block + 'printf "%s\\n" "${REGION:-unset}"'], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert result.stdout == "unset\n"

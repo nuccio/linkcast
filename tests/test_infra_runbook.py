@@ -25,12 +25,12 @@ PLACEHOLDERS = {
 
 GCP_VARIABLES = {
     "PROJECT_ID", "REGION", "BUCKET_NAME", "PIPELINE_BUCKET",
-    "DIGEST_PARENT_PAGE_ID", "DIGEST_TITLE_PREFIX",
+    "DIGEST_PARENT_PAGE_ID", "DIGEST_TITLE_PREFIX", "AGENT_GOOGLE_ACCOUNT",
 }
 # The names of the secrets and of the service accounts, in config/<env>.env.
 NAME_VARIABLES = {
     "FEED_TOKEN_SECRET", "API_SECRET_NAME", "NOTION_TOKEN_SECRET",
-    "FEED_SA", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "DIGEST_SA",
+    "FEED_SA", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "DIGEST_SA", "AGENT_SA",
 }
 VARIABLES = GCP_VARIABLES | NAME_VARIABLES
 READ_VALUES = {"FEED_TOKEN", "SERVICE_URL", "HOME"}
@@ -50,6 +50,7 @@ BUCKET_FORMS = {
     "${PROJECT_ID}_cloudbuild",
     "${PROJECT_ID:?}_cloudbuild",
     "${PROJECT_ID:?}_${REGION:?}_cloudbuild",
+    "run-sources-${PROJECT_ID}-${REGION}",
 }
 
 
