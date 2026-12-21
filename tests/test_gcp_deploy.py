@@ -461,3 +461,18 @@ def test_gcp_env_falls_back_to_the_main_checkout_in_a_worktree():
     # The fallback is tried only when the checkout root has no file, and the old message stays.
     assert body.index("if [[ ! -f $file ]]; then") < body.index("git rev-parse")
     assert 'die "gcp.env not found in the checkout root (copy gcp.example.env to it)"' in body
+
+
+def test_agents_mode_refuses_when_the_active_account_is_not_the_agents_google_account():
+    account = function_body("step_account")
+    agents = account[account.index("if (( AGENTS )); then") : account.index("else")]
+    assert '[[ -n $AGENT_GOOGLE_ACCOUNT ]] || die "AGENT_GOOGLE_ACCOUNT is empty in gcp.env"' in agents
+    assert "gcloud auth list --filter=status:ACTIVE" in agents
+    assert '[[ $active == "$AGENT_GOOGLE_ACCOUNT" ]]' in agents
+    # The messages never print an address.
+    for line in agents.splitlines():
+        if "die " in line:
+            message = line.split("die ", 1)[1]
+            assert "$" not in message, line
+    # gcp.env is read as data into that variable.
+    assert "AGENT_GOOGLE_ACCOUNT) AGENT_GOOGLE_ACCOUNT=$value ;;" in function_body("read_setup")

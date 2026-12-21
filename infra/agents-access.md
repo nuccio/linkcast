@@ -13,19 +13,24 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
    ```bash
    cd linkcast
    set -a; source gcp.env; source config/dev.env; set +a
+   : "${AGENT_GOOGLE_ACCOUNT:?set AGENT_GOOGLE_ACCOUNT in gcp.env}"
    ```
+
+   The last line stops here if the variable is empty: the grant in step 6 would silently do nothing and the login in step 7 would use the wrong browser account.
 
 2. Create the service account and give it the project roles, and the right to act as the runtime accounts and as itself (the builds run as `AGENT_SA`):
 
    ```bash
    gcloud iam service-accounts create "$AGENT_SA" --project "$PROJECT_ID" --display-name="LinkCast agent sessions (dev)"
-   for role in roles/run.developer roles/workflows.editor roles/cloudbuild.builds.editor roles/logging.logWriter roles/logging.viewer roles/datastore.user roles/bigquery.jobUser; do
+   for role in roles/run.developer roles/workflows.editor roles/cloudbuild.builds.editor roles/logging.logWriter roles/logging.viewer roles/datastore.user roles/bigquery.jobUser roles/storage.bucketViewer; do
      gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role="$role" --condition=None
    done
    for sa in "$FEED_SA" "$STEP_SA" "$WORKFLOW_SA" "$ENTRY_SA" "$AGENT_SA"; do
      gcloud iam service-accounts add-iam-policy-binding "${sa}@${PROJECT_ID}.iam.gserviceaccount.com" --project "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/iam.serviceAccountUser
    done
    ```
+
+   `roles/storage.bucketViewer` reads bucket metadata, no objects. The real run needed it: `gcloud run deploy --source` lists the project's buckets and Cloud Build reads the metadata of the pipeline bucket. It exposes the names and settings of every bucket of the project, `prod` included, but not their objects.
 
 3. Keep the Cloud Build API enabled (the deploy scripts no longer disable it) and let `AGENT_SA` push images:
 
@@ -81,11 +86,23 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
    CLOUDSDK_CONFIG="$HOME/.config/gcloud-agents" gcloud auth application-default login --impersonate-service-account="${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"
    ```
 
+   Check that the configuration holds the agents' account and only that (it prints `ok` or `mismatch`, never an address):
+
+   ```bash
+   [[ "$(CLOUDSDK_CONFIG="$HOME/.config/gcloud-agents" gcloud auth list --format='value(account)')" == "$AGENT_GOOGLE_ACCOUNT" ]] && echo ok || echo mismatch
+   ```
+
+   On `mismatch`, another account is logged in: run `CLOUDSDK_CONFIG="$HOME/.config/gcloud-agents" gcloud auth revoke --all`, then log in again as above in a private window.
+
    The file of application default credentials in that directory is of the impersonated type: it holds no key and no login of the owner. `linkcast-ctl` uses it.
 
 8. In the app, add `CLOUDSDK_CONFIG` with the absolute path of `~/.config/gcloud-agents` to the worker preset. Do not add it to the coordinator preset.
 
-9. In a new worker session and a new coordinator session, paste the check after setup of [the workflow document](../docs/maintainer-agent-workflow.md#check-after-setup); every line prints `ok`. Then the real run: a worker session runs `./pipeline-deploy.sh dev` and `./gcp-deploy.sh dev` and reads their logs. It confirms what this runbook leaves open: that the deploy with `--set-secrets` needs no secret role for the deployer, that the build flags work (staging and logs under `dev/build/` of the pipeline bucket, `--build-service-account` for the entry function), and that a disabled `AGENT_SA` stops at once.
+9. In a new worker session and a new coordinator session, paste the check after setup of [the workflow document](../docs/maintainer-agent-workflow.md#check-after-setup); every line prints `ok`. Then the real run: a worker session runs `./pipeline-deploy.sh dev` and `./gcp-deploy.sh dev` and reads their logs. It confirms what this runbook leaves open: that the deploy with `--set-secrets` needs no secret role for the deployer, that the build flags work (see "Where the builds write" below), and that a disabled `AGENT_SA` stops at once.
+
+## Where the builds write
+
+From the sixth real run. The two image builds (pipeline and feed) stage their source and logs under `gs://${PIPELINE_BUCKET}/dev/build/`. The source build of the entry function stages its zip in the bucket `run-sources-…`, writes its logs only to Cloud Logging, and runs as `AGENT_SA` through `--build-service-account`.
 
 ## Stopping and rollback
 
@@ -102,7 +119,7 @@ Remove everything: drop `CLOUDSDK_CONFIG` from the worker preset; then, with the
 CLOUDSDK_CONFIG="$HOME/.config/gcloud-agents" gcloud auth application-default revoke
 CLOUDSDK_CONFIG="$HOME/.config/gcloud-agents" gcloud auth revoke --all
 rm -rf "$HOME/.config/gcloud-agents"
-for role in roles/run.developer roles/workflows.editor roles/cloudbuild.builds.editor roles/logging.logWriter roles/logging.viewer roles/datastore.user roles/bigquery.jobUser; do
+for role in roles/run.developer roles/workflows.editor roles/cloudbuild.builds.editor roles/logging.logWriter roles/logging.viewer roles/datastore.user roles/bigquery.jobUser roles/storage.bucketViewer; do
   gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role="$role" --condition=None
 done
 ```

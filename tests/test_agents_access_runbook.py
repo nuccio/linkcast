@@ -46,7 +46,8 @@ def test_the_first_setup_gives_only_the_roles_of_the_design():
     body = text()
     project_roles = (
         "roles/run.developer roles/workflows.editor roles/cloudbuild.builds.editor "
-        "roles/logging.logWriter roles/logging.viewer roles/datastore.user roles/bigquery.jobUser"
+        "roles/logging.logWriter roles/logging.viewer roles/datastore.user roles/bigquery.jobUser "
+        "roles/storage.bucketViewer"
     )
     assert body.count(project_roles) == 2  # the grants and the rollback
     for role in (
@@ -104,3 +105,40 @@ def test_the_runbook_is_in_the_layout_and_in_the_loading_line_check():
     assert "`infra/agents-access.md`" in claude and "tests/test_agents_access_runbook.py" in claude
     assert "set -a; source gcp.env; source config/dev.env; set +a" in text()
     assert "AGENT_SA=linkcast-agent-dev" in (REPO_ROOT / "config" / "dev.env").read_text(encoding="utf-8").splitlines()
+
+
+def test_bucket_viewer_is_granted_and_rolled_back_and_its_reach_is_said():
+    body = text()
+    assert body.count("roles/storage.bucketViewer") >= 3  # the grant, the explanation and the rollback
+    rollback = body.split("## Stopping and rollback", 1)[1]
+    assert "roles/storage.bucketViewer" in rollback
+    explanation = body.split("`roles/storage.bucketViewer` reads bucket metadata", 1)[1].split("\n\n", 1)[0]
+    assert "no objects" in explanation and "prod" in explanation
+    project = (REPO_ROOT / "docs" / "gcp-project.md").read_text(encoding="utf-8")
+    assert "`roles/storage.bucketViewer` on the project" in project
+
+
+def test_the_first_step_stops_on_an_empty_agents_google_account():
+    first = text().split("## First setup", 1)[1].split("2. Create", 1)[0]
+    load = first.index("source gcp.env")
+    assert ': "${AGENT_GOOGLE_ACCOUNT:?set AGENT_GOOGLE_ACCOUNT in gcp.env}"' in first
+    assert first.index(': "${AGENT_GOOGLE_ACCOUNT:?') > load
+
+
+def test_the_login_is_checked_to_hold_only_the_agents_account_without_printing_it():
+    body = text()
+    login = body.index('gcloud auth login "$AGENT_GOOGLE_ACCOUNT"')
+    check = body.index("gcloud auth list --format='value(account)'")
+    assert check > login
+    line = body[check - 120 : check + 200].splitlines()
+    line = next(item for item in line if "gcloud auth list" in item)
+    assert 'CLOUDSDK_CONFIG="$HOME/.config/gcloud-agents"' in line
+    assert '== "$AGENT_GOOGLE_ACCOUNT"' in line and "echo ok" in line and "echo mismatch" in line
+    assert "gcloud auth revoke --all" in body[check:].split("The file of application default", 1)[0]
+
+
+def test_where_the_builds_write_is_stated():
+    section = text().split("## Where the builds write", 1)[1].split("## Stopping and rollback", 1)[0]
+    assert "gs://${PIPELINE_BUCKET}/dev/build/" in section
+    assert "run-sources-" in section and "Cloud Logging" in section
+    assert "--build-service-account" in section and "AGENT_SA" in section
