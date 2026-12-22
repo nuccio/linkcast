@@ -100,7 +100,7 @@ Expected: both services exist, and the script reports that each refuses a reques
 ## What to expect
 
 - A link processed before #15 shows its URL instead of the title, and no duration. This is not an error. A link that failed at a step that no longer exists is deleted by hand.
-- The list stays on the page named in its address, also after a deletion or a reload. The newest links are on page 1: a new link does not show on the other pages.
+- The list stays on the page named in its address, also after a deletion or a reload. A link in progress is at the top of every page; once it has finished, it is on page 1 with the newest ones.
 - The retry of a link extracted before #177 fails while its old extraction file exists: delete the link and add it again.
 - A retry uses the results of the steps that finished. After a fix to an earlier step, delete the link and add it again.
 - While `linkcast-ctl stop` keeps the entry closed, adding and retrying give the temporary error.
