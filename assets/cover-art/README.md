@@ -11,4 +11,4 @@ The cover of the LinkCast feed: two chain links, the second of which sends out t
 
 All the PNGs are square, RGB without transparency, and have no rounded corners: the apps round them.
 
-Colours: background `#14171C`, first link `#F3EFE6`, second link and waves `#FF6B35`.
+Colours: background `#14171C`, first link and waves `#FF6B35`, second link `#F3EFE6`.
