@@ -205,6 +205,8 @@ save_metadata:
     - convert:
         assign:
           - fields: {}
+          # Only the keys of this answer, so those of the earlier steps stay.
+          - mask: []
     - each:
         for:
           value: key
@@ -213,13 +215,14 @@ save_metadata:
             - put:
                 assign:
                   - fields[key]: {stringValue: '${string(metadata[key])}'}
+                  - mask: '${list.concat(mask, "metadata." + key)}'
     - save:
         switch:
           - condition: '${len(fields) > 0}'
             steps:
               - patch_metadata:
                   call: patch_link
-                  args: {project: '${project}', link_id: '${link_id}', mask: [metadata], fields: {metadata: {mapValue: {fields: '${fields}'}}}}
+                  args: {project: '${project}', link_id: '${link_id}', mask: '${mask}', fields: {metadata: {mapValue: {fields: '${fields}'}}}}
 
 # The end of every run: the final status, the outcome file and the finish row.
 finish:

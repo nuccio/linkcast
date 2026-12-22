@@ -433,3 +433,25 @@ def test_a_nested_page_gives_each_figure_once_and_the_same_plain_text():
     b = extraction.extract_with_report(article_with(flat), URL)
     assert [x.text for x in a[4] if x.kind in ("caption", "table")] == ["Region | Rise\nNorth | 4%", "Only once"]
     assert a[2] == b[2]
+
+
+# -------------------------------------------- the metadata of the list (#15)
+
+
+def run_context(url=URL):
+    return StepContext(LINK_ID, "dev", FakeBucket(), "dev/request/x.txt", url, "")
+
+
+def test_the_answer_carries_the_title_and_the_source():
+    ctx = run_context()
+    extraction.run(ctx, FakeHttp({URL: page("article_rich.html")}))
+    assert ctx.metadata == {"title": "Ten Squared Ideas", "source": "Example Journal"}
+
+
+def test_the_title_is_one_line_cut_and_a_missing_one_is_left_out(monkeypatch):
+    for title, expected in (("a\n b " + "x" * 600, ("a b " + "x" * 600)[:500]), ("", None)):
+        monkeypatch.setattr(extraction, "extract_with_report", lambda http, url, t=title: (t, "", "text", [], []))
+        ctx = run_context("https://www.example.org/a")
+        extraction.run(ctx, None)
+        assert ctx.metadata.get("title") == expected
+        assert ctx.metadata["source"] == "example.org"

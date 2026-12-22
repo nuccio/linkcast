@@ -12,17 +12,17 @@ title and the notes from them. Each value is cut by bytes so that the metadata
 stays well below the 8 KiB limit of Cloud Storage; a URL that is too long is
 left out, never cut. The step also publishes the transcript of the episode
 (#182), ``<environment>/<link id>.vtt``: the text the MP3 was made from, as
-WebVTT with estimated times (#188).
+WebVTT with estimated times (#188). Its answer carries the duration in whole
+seconds (#15).
 """
 
 import os
-from urllib.parse import urlsplit
 
 from google.api_core import exceptions as google_exceptions
 
 from linkcast.pipeline.captions import mp3_seconds, webvtt
 from linkcast.pipeline.spoken import body_speech, brief, opening_speech
-from linkcast.pipeline.step import StepError, api_error
+from linkcast.pipeline.step import StepError, api_error, source_name
 from linkcast.pipeline.step import create_app as _create_app
 
 STEP = "feed"
@@ -52,13 +52,7 @@ def episode_title(ctx) -> str:
 def episode_source(ctx) -> str:
     """The site name found by the extraction, else the host of the URL without ``www.``."""
     site = ctx.read_text(f"{ctx.environment}/extraction/{ctx.link_id}.site.txt", "pipeline output")
-    name = " ".join((site or "").split())
-    if not name:
-        try:
-            name = (urlsplit(ctx.url).hostname or "").removeprefix("www.")
-        except ValueError:
-            name = ""
-    return cut_bytes(name, MAX_SOURCE_BYTES)
+    return cut_bytes(source_name(site, ctx.url), MAX_SOURCE_BYTES)
 
 
 def episode_abstract(ctx) -> str:
@@ -126,6 +120,10 @@ def run(ctx, feed_bucket) -> bytes:
         blob.upload_from_string(data, content_type="audio/mpeg")
     except google_exceptions.GoogleAPICallError as exc:
         raise api_error(exc, "feed bucket") from None
+    # For the list of the web page (#15); left out when it cannot be read.
+    duration = round(mp3_seconds(data))
+    if duration:
+        ctx.metadata["duration"] = duration
     return name.encode("utf-8")
 
 

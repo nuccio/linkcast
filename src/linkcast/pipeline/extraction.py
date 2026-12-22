@@ -11,6 +11,7 @@ before the output so that a retry never leaves an output without it (#159).
 The blocks are stored the same way in ``<environment>/extraction/<link id>.blocks.json``
 (``{"version": 1, "blocks": [{"kind", "text"}]}``, in article order, with the data
 tables and the captions in place), for the rewrite step (#177).
+The answer of the step carries the title and the source as metadata (#15).
 """
 
 import json
@@ -26,7 +27,7 @@ import trafilatura.utils
 from google.api_core import exceptions as google_exceptions
 
 from linkcast.pipeline import clean
-from linkcast.pipeline.step import StepError, api_error
+from linkcast.pipeline.step import StepError, api_error, source_name
 from linkcast.pipeline.step import create_app as _create_app
 
 STEP = "extraction"
@@ -35,6 +36,7 @@ MAX_PAGE_BYTES = 5 * 1024 * 1024
 MIN_WORDS = 150
 MAX_CHARS = 60000
 MAX_SITE_CHARS = 200
+MAX_TITLE_CHARS = 500
 logger = logging.getLogger(__name__)
 JSON_LD = re.compile(
     r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", re.IGNORECASE | re.DOTALL
@@ -232,6 +234,9 @@ def run(ctx, http) -> bytes:
     _put(ctx, "site.txt", site, "text/plain; charset=utf-8")
     structured = {"version": 1, "blocks": [{"kind": b.kind, "text": b.text} for b in blocks]}
     _put(ctx, "blocks.json", json.dumps(structured, ensure_ascii=False), "application/json; charset=utf-8")
+    # For the list of the web page (#15): the title and the source of the feed.
+    found = {"title": " ".join(title.split())[:MAX_TITLE_CHARS], "source": source_name(site, ctx.url)}
+    ctx.metadata.update({key: value for key, value in found.items() if value})
     return f"{ctx.url} {ctx.brief}\n{title}\n{text}".encode("utf-8")
 
 

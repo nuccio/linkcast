@@ -395,3 +395,20 @@ def test_the_transcript_is_exactly_what_the_speech_steps_speak():
     body, opening = (call["input"].text for call in client.calls)
     assert "\n".join(text for _, text in found) == f"{opening}\n{body}"
     assert found[1][0].startswith("00:00:00.273 --> ")  # the opening is 29 frames, the title 11 of its 28 characters
+
+
+# -------------------------------------------- the metadata of the list (#15)
+
+
+def test_the_answer_carries_the_duration_in_whole_seconds():
+    frame = b"\xff\xf3\x44\xc4" + b"\0" * 92  # one MPEG 2 Layer III frame of 0.024 s
+    ctx = context()
+    ctx.bucket.objects[ctx.input_name] = frame * 100
+    feed.run(ctx, FeedBucket())
+    assert ctx.metadata == {"duration": 2}
+
+
+def test_a_duration_that_cannot_be_read_is_left_out():
+    ctx = context()
+    feed.run(ctx, FeedBucket())
+    assert ctx.metadata == {}
