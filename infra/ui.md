@@ -53,10 +53,13 @@ Expected: both services exist, and the script reports that each refuses a reques
    gcloud run services add-iam-policy-binding linkcast-ui-api-dev --region="$REGION" --project "$PROJECT_ID" --member="serviceAccount:${UI_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/run.invoker
    ```
 
-2. Turn on IAP **in the console**: a project without an organization needs it the first time, because `gcloud` cannot create the OAuth client.
-   1. Cloud Run, `linkcast-ui-dev`, Security: "Require authentication", then "Identity-Aware Proxy (IAP)". Save.
-   2. "Edit policy", then "Configure in IAP", then "Configure consent screen": audience External, your address as contact.
-   3. "Auto generate credentials", then Save. There is no client id or secret to copy.
+2. Turn on IAP **in the console**: `gcloud` cannot create the OAuth client of a project without an organization. One page at a time:
+
+   1. **Cloud Run, service `linkcast-ui-dev`, tab "Security".** The names of the two services look alike: IAP goes on the frontend only. On `linkcast-ui-api-dev` it would refuse the calls of the frontend. Keep "Require authentication" and "Identity and Access Management (IAM)" selected, and select "Identity Aware Proxy (IAP)".
+   2. **"Edit policy", on the same tab.** The panel holds only who may enter. Add your account as principal, leave the access levels empty, "Save". This is the same grant as the `roles/iap.httpsResourceAccessor` command after this list: one of the two is enough.
+   3. **Back on the tab "Security".** The panel does not turn IAP on. Save the page with "View diff & redeploy" (or "Redeploy") and wait until "Configuring IAP" completes.
+   4. **Google Auth Platform, "Branding".** If it is not configured, "Get started": audience External, your address as support and contact. Leave "Application home page" empty: filling it makes the console ask for an authorized domain. The status "Testing" is fine and needs no verification.
+   5. **IAP page, tab "Applications": only if the sign-in does not work or no OAuth client exists.** The console may create the client by itself when IAP is turned on. Otherwise, in the row `linkcast-ui-dev`: "More options", "Settings", "Custom OAuth", "Auto Generate Credentials", "Save". There is no client id or secret to copy. The labels come from [Google's page](https://docs.cloud.google.com/iap/docs/custom-oauth-configuration) and may differ.
 
 3. Let IAP call the page (safe to repeat) and admit only your account. The active `gcloud` account must be the one that opens the page:
 
@@ -74,7 +77,19 @@ Expected: both services exist, and the script reports that each refuses a reques
    gcloud run services describe linkcast-ui-dev --region="$REGION" --project "$PROJECT_ID" --format='value(status.url)'
    ```
 
-5. Open the address with your account. In a private window, check that another Google account is refused.
+5. Check that IAP is off on the backend. Expected: no output.
+
+   ```bash
+   gcloud run services describe linkcast-ui-api-dev --region="$REGION" --project "$PROJECT_ID" | grep -i "iap enabled"
+   ```
+
+   If it was turned on there by mistake: Cloud Run, `linkcast-ui-api-dev`, tab "Security", clear "Identity Aware Proxy (IAP)" and save as in step 2. Then remove the access given there, with this command or from the IAP page of the console, row `linkcast-ui-api-dev`:
+
+   ```bash
+   gcloud iap web remove-iam-policy-binding --project "$PROJECT_ID" --region="$REGION" --resource-type=cloud-run --service=linkcast-ui-api-dev --member="user:$(gcloud config get account)" --role=roles/iap.httpsResourceAccessor
+   ```
+
+6. Open the address with your account. In a private window, check that another Google account is refused.
 
 ## Real run
 
@@ -84,7 +99,8 @@ Expected: both services exist, and the script reports that each refuses a reques
 
 ## What to expect
 
-- A link stored before #15 has no title and no duration: the page shows its URL. A link that failed at a step that no longer exists is deleted by hand.
+- A link processed before #15 shows its URL instead of the title, and no duration. This is not an error. A link that failed at a step that no longer exists is deleted by hand.
+- The list stays on the page named in its address, also after a deletion or a reload. A link in progress is at the top of every page; once it has finished, it is on page 1 with the newest ones.
 - The retry of a link extracted before #177 fails while its old extraction file exists: delete the link and add it again.
 - A retry uses the results of the steps that finished. After a fix to an earlier step, delete the link and add it again.
 - While `linkcast-ctl stop` keeps the entry closed, adding and retrying give the temporary error.

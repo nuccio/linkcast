@@ -46,3 +46,10 @@ def test_the_storage_grants_are_limited_to_the_folder_of_dev():
     assert len(grants) == 2
     for line in grants:
         assert "--condition=" in line and "/objects/dev/" in line
+
+
+def test_iap_is_given_on_the_frontend_and_only_removed_on_the_backend():
+    commands = [line for line in blocks().splitlines() if "gcloud iap web" in line]
+    assert any("add-iam-policy-binding" in c and "--service=linkcast-ui-dev " in c for c in commands)
+    backend = [c for c in commands if "--service=linkcast-ui-api-dev" in c]
+    assert len(backend) == 1 and "remove-iam-policy-binding" in backend[0]
