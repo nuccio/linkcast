@@ -3,7 +3,9 @@
 import json
 import logging
 import re
+from html.parser import HTMLParser
 from pathlib import Path
+from urllib.parse import quote
 
 import httpx
 import pytest
@@ -177,6 +179,51 @@ def test_each_result_of_an_action_leads_back_to_the_page_with_a_message(path, an
     assert texts[f"msg.{code}"].format(limit=50) in app.get(response.headers["Location"]).get_data(as_text=True)
 
 
+def field(html: str) -> str | None:
+    """The value of the address field, as a browser reads it."""
+    found = []
+
+    class Fields(HTMLParser):
+        def handle_starttag(self, tag, attrs):
+            if tag == "input" and dict(attrs).get("name") == "url":
+                found.append(dict(attrs))
+
+    Fields().feed(html)
+    assert len(found) == 1
+    assert set(found[0]) <= {"id", "name", "type", "placeholder", "required", "value"}
+    return found[0].get("value")
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "https://example.com/a",
+        "http://example.com",
+        "https://example.com/a?x=1&y=a%20b+c&url=https://b.example/&msg=added#part",
+        "https://example.com/caff\u00e8?q=\"><script>x</script>'&amp;",
+    ],
+)
+def test_the_address_of_the_bookmark_fills_the_field_and_adds_nothing(address):
+    backend = Backend()
+    html = client(backend).get("/?url=" + quote(address, safe="")).get_data(as_text=True)
+    assert field(html) == address
+    assert "<script>x" not in html and 'role="status"' not in html
+    assert [(request.method, request.url.path) for request in backend.requests] == [("GET", "/links")]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["", "javascript:alert(1)", "file:///a", "example.com", "https://", "https:///a", "https://example.com/a b"],
+)
+def test_a_value_that_is_not_a_web_address_leaves_the_field_empty(value):
+    assert not field(page(path="/?url=" + quote(value, safe="")))
+    assert not field(page())
+
+
+def test_the_field_is_filled_in_without_the_list():
+    assert field(page(down=True, path="/?url=https%3A%2F%2Fexample.com%2Fa")) == "https://example.com/a"
+
+
 def test_an_unknown_message_code_shows_nothing():
     assert 'role="status"' not in page(path="/?msg=nope")
 
@@ -233,6 +280,7 @@ def test_no_log_line_holds_an_address_or_a_title(caplog):
     caplog.set_level(logging.DEBUG, logger="linkcast.ui")
     app = client(Backend([link(title="secret title")]))
     app.get("/")
+    app.get("/?url=https%3A%2F%2Fsecret.example%2Fa")
     app.post("/links", data={"url": "https://secret.example"}, headers=SAME_ORIGIN)
     client(Backend(down=True)).get("/")
     assert "request method=POST route=/links status=303" in caplog.text
