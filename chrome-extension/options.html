@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>LinkCast settings</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <h1>LinkCast settings</h1>
+  <form id="settings">
+    <label for="entry-url">Address of the entry</label>
+    <input id="entry-url" type="text" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://">
+    <label for="token">API token</label>
+    <input id="token" type="password" autocomplete="off">
+    <div>
+      <button type="submit">Save</button>
+      <button id="remove" type="button">Remove token</button>
+    </div>
+  </form>
+  <p id="status" role="status"></p>
+  <script type="module" src="options.js"></script>
+</body>
+</html>
