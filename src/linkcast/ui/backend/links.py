@@ -11,7 +11,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 
 from linkcast.pipeline.step import LINK_ID
 
-PER_PAGE = 20
+PER_PAGE = 10
 # A live run updates its document at least every ten minutes or so (one attempt
 # of a step lasts at most 540 seconds): with no update for this long, it died.
 STOPPED_AFTER = timedelta(hours=1)
@@ -63,25 +63,44 @@ class Links:
         self._feed = feed_bucket
         self._environment = environment
 
-    def page(self, number: int) -> tuple[int, int, list[dict]]:
-        """Page ``number`` of the list, newest first: the page shown, the pages, the rows.
+    def page(self, number: int) -> tuple[int, int, list[dict], list[dict]]:
+        """Page ``number`` of the list: the page shown, the pages, in progress, the rows.
+
+        Both lists are newest first. The links in progress are all returned, and
+        are not in the pages. A page past the end is the last one.
 
         Ids start with date and time and Firestore returns them in ascending
-        order with its automatic index, so the page is counted from the end. A
-        page past the end is the last one.
+        order with its automatic index, so the page is counted from the end.
         """
+        now = datetime.now(timezone.utc)
+        running = self._running(now)
         query = self._links.where(filter=FieldFilter("environment", "==", self._environment))
-        total = int(query.count().get()[0][0].value)
+        total = int(query.count().get()[0][0].value) - len(running)
         pages = max(1, -(-total // PER_PAGE))
         number = min(max(number, 1), pages)
         end = total - (number - 1) * PER_PAGE
         start = max(end - PER_PAGE, 0)
+        in_progress = [row(i, running[i], now) for i in sorted(running, reverse=True)]
         if end <= start:
-            return number, pages, []
-        now = datetime.now(timezone.utc)
-        found = query.offset(start).limit(end - start).stream()
-        rows = [row(s.id, s.to_dict(), now) for s in found]
-        return number, pages, rows[::-1]
+            return number, pages, in_progress, []
+        # ``start`` counts from the oldest document, the running ones included:
+        # with as many documents more, the window always holds the whole page.
+        window = list(query.offset(start).limit(end - start + len(running)).stream())
+        # The running links older than the window moved it that much forward.
+        skipped = sum(i < window[0].id for i in running) if window else 0
+        listed = [s for s in window if s.id not in running][skipped : skipped + end - start]
+        rows = [row(s.id, s.to_dict(), now) for s in listed]
+        return number, pages, in_progress, rows[::-1]
+
+    def _running(self, now: datetime) -> dict[str, dict]:
+        """The links of the environment in progress, by id."""
+        # One field alone needs no composite index: the environment is checked here.
+        query = self._links.where(filter=FieldFilter("status", "in", ["pending", "running"]))
+        found = ((s.id, s.to_dict()) for s in query.stream())
+        return {
+            i: data for i, data in found
+            if data.get("environment") == self._environment and state(data, now)[0] == "in_progress"
+        }
 
     def get(self, link_id: str):
         """The snapshot of a link of this environment, or None."""
