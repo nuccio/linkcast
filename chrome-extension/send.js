@@ -1,5 +1,5 @@
 // Sends the address of a tab to POST /links of the entry, as scripts/send-link.sh
-// does with no brief. Nothing is retried and nothing is written to the console.
+// does with no brief. Nothing is retried and nothing is logged.
 
 const ANSWERS = {
   202: { kind: "sent", text: "Sent to LinkCast" },

@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "LinkCast",
+  "version": "1.0.0",
+  "description": "Send the page you are reading to LinkCast.",
+  "icons": { "128": "icons/icon-128.png" },
+  "action": {
+    "default_title": "Send to LinkCast",
+    "default_popup": "popup.html",
+    "default_icon": { "128": "icons/icon-128.png" }
+  },
+  "options_page": "options.html",
+  "background": { "service_worker": "background.js", "type": "module" },
+  "permissions": ["activeTab", "storage"],
+  "optional_host_permissions": ["https://*/*"],
+  "minimum_chrome_version": "116"
+}
