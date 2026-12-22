@@ -95,6 +95,10 @@ class Store:
         return self
 
     def where(self, filter):
+        if filter.field_path == "status":
+            assert filter.op_string == "in"
+            found = [Snapshot(self, k) for k, v in self.documents.items() if v["status"] in filter.value]
+            return type("Q", (), {"stream": lambda _: found})()
         assert (filter.field_path, filter.op_string) == ("environment", "==")
         return Query(self, filter.value)
 
@@ -168,24 +172,54 @@ def test_the_list_shows_every_status_newest_first():
     body = World(documents).client.get("/links").get_json()
     assert (body["page"], body["pages"], body["daily_limit"]) == (1, 1, 50)
     rows = body["links"]
-    assert [r["id"] for r in rows] == [link_id(n) for n in (4, 3, 2, 1, 0)]
+    assert [(r["id"], r["status"]) for r in body["in_progress"]] == [(link_id(3), "in_progress")]
+    assert [r["id"] for r in rows] == [link_id(n) for n in (4, 2, 1, 0)]
     assert [(r["status"], r["stopped"]) for r in rows] == [
-        ("failed", True), ("in_progress", False), ("rejected", False), ("failed", False), ("processed", False),
+        ("failed", True), ("rejected", False), ("failed", False), ("processed", False),
     ]
     first = rows[-1]
     assert (first["title"], first["source"], first["duration"]) == ("A title", "Site", 342)
-    assert (rows[3]["title"], rows[3]["duration"], rows[3]["reason"]) == (None, None, "too short: 96 words")
+    assert (rows[2]["title"], rows[2]["duration"], rows[2]["reason"]) == (None, None, "too short: 96 words")
     assert rows[0]["reason"] is None
     assert first["added"].endswith("Z") and len(first["added"]) == 20
 
 
-def test_the_pages_hold_20_links_and_a_page_past_the_end_is_the_last():
-    world = World({link_id(n): document() for n in range(45)})
+def test_the_pages_hold_10_links_and_a_page_past_the_end_is_the_last():
+    world = World({link_id(n): document() for n in range(25)})
     pages = {n: world.client.get(f"/links?page={n}").get_json() for n in (1, 2, 3, 9)}
-    assert [r["id"] for r in pages[1]["links"]] == [link_id(n) for n in range(44, 24, -1)]
-    assert [r["id"] for r in pages[2]["links"]] == [link_id(n) for n in range(24, 4, -1)]
+    assert [r["id"] for r in pages[1]["links"]] == [link_id(n) for n in range(24, 14, -1)]
+    assert [r["id"] for r in pages[2]["links"]] == [link_id(n) for n in range(14, 4, -1)]
     assert [r["id"] for r in pages[3]["links"]] == [link_id(n) for n in range(4, -1, -1)]
     assert (pages[9]["page"], pages[9]["pages"]) == (3, 3)
+    assert pages[1]["in_progress"] == []
+
+
+@pytest.mark.parametrize(
+    "running", [(), (44,), (0,), (0, 9, 10, 19, 20, 44), tuple(range(30, 42)), tuple(range(45))]
+)
+def test_no_link_is_missing_or_repeated_between_pages(running):
+    documents = {link_id(n): document("running" if n in running else "processed") for n in range(45)}
+    world = World(documents)
+    first = world.client.get("/links").get_json()
+    pages = [world.client.get(f"/links?page={n}").get_json() for n in range(1, first["pages"] + 1)]
+    listed = [n for n in range(44, -1, -1) if n not in running]
+    assert [r["id"] for p in pages for r in p["links"]] == [link_id(n) for n in listed]
+    assert [len(p["links"]) for p in pages[:-1]] == [10] * (len(pages) - 1)
+    assert len(pages) == max(1, -(-len(listed) // 10))
+    for p in pages:
+        assert [r["id"] for r in p["in_progress"]] == [link_id(n) for n in sorted(running, reverse=True)]
+
+
+def test_a_retried_old_link_is_in_progress_a_stopped_run_and_the_other_environment_are_not():
+    documents = {
+        link_id(0): document("pending", created=at(days=30)),
+        link_id(1): document("running", updated=at(minutes=61)),
+        link_id(2): document("running", env="prod"),
+    }
+    body = World(documents).client.get("/links?page=2").get_json()
+    assert (body["page"], body["pages"]) == (1, 1)
+    assert [r["id"] for r in body["in_progress"]] == [link_id(0)]
+    assert [(r["id"], r["status"], r["stopped"]) for r in body["links"]] == [(link_id(1), "failed", True)]
 
 
 def test_an_empty_list_is_page_1_of_1():
