@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Do not open a public issue. Use **Security → Report a vulnerability** on GitHub, which reaches the maintainer privately. This includes any way to add links without the API secret, to read the feed or the files of the feed (the MP3 files and the cover) without the token, or to get past the daily episode limit.
+Do not open a public issue. Use **Security → Report a vulnerability** on GitHub, which reaches the maintainer privately. This includes any way to add links without the API secret, to read the feed or the files of the feed (the MP3 files and the cover) without the token, to open the web page or call its backend without being the maintainer, or to get past the daily episode limit.
 
 ## Supported versions
 
@@ -13,9 +13,14 @@ Fixes go to `main`. Older commits are not patched.
 LinkCast runs on a personal GCP project. The feed service already serves a private bucket behind the feed token. It holds:
 
 - the links and briefs sent by the digest, the texts of the articles, extracted and processed, and the MP3 files, in Firestore and Cloud Storage;
-- a dedicated API secret that only allows adding links, and the token in the feed URL that gives access to the feed and the files of the feed.
+- the title and the source of each article, in Firestore with its link (#15);
+- a dedicated API secret that only allows adding links and retrying failed ones, and the token in the feed URL that gives access to the feed and the files of the feed.
 
-Anyone with the API secret can add links, and so spend money up to the daily episode limit. Anyone with the feed token can listen to the feed. Both are revocable and never committed. The paid APIs are limited by the daily episode limit enforced by the server; the GCP budget only sends alerts.
+Anyone with the API secret can add and retry links, and so spend money up to the daily episode limit. Anyone with the feed token can listen to the feed. Both are revocable and never committed. The paid APIs are limited by the daily episode limit enforced by the server; the GCP budget only sends alerts.
+
+## The web page
+
+The page (#15) lists, adds, retries, plays and deletes links. Identity-Aware Proxy on the frontend admits one Google account; the service accepts only IAP's own agent, so with IAP off it is closed, not public. The backend is private: only the account of the frontend may call it. It reads the API secret. Add, retry and delete are accepted only from the page itself (`Sec-Fetch-Site: same-origin`). Neither service logs a URL, a title or a text.
 
 ## The feed token
 

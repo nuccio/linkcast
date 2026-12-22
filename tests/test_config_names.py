@@ -716,7 +716,7 @@ def test_the_account_column_and_the_docs_use_the_variables_not_the_names():
     # Service names (linkcast-entry-<env>, ...) stay; only the accounts are variables.
     table = read(REPO_ROOT / "docs" / "core-workflow.md")
     rows = re.findall(r"^\| `([^`]+)` \| `roles/", table, flags=re.MULTILINE)
-    assert set(rows) == {"ENTRY_SA", "DIGEST_SA", "WORKFLOW_SA", "STEP_SA", "FEED_SA", "allUsers"}
+    assert set(rows) == {"ENTRY_SA", "DIGEST_SA", "WORKFLOW_SA", "STEP_SA", "FEED_SA", "UI_SA", "UI_API_SA", "allUsers"}
     gcp = read(REPO_ROOT / "docs" / "gcp-project.md")
     assert not re.search(r"(?:[Ss]ervice accounts?|IAM roles of) [^\n]{0,12}`linkcast-", gcp)
     assert "`FEED_SA`" in gcp and "`ENTRY_SA`" in gcp
