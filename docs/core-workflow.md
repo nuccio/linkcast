@@ -33,6 +33,7 @@ Every responsibility has one owner.
 | `scripts/send-link.sh`, `scripts/send-digest.sh`, by hand on the Mac | `POST /links` | [infra/digest-sender.md](../infra/digest-sender.md) |
 | The daily digest task of the Claude app: it publishes the Notion page, then calls `send_links` | `POST /mcp` | through the maintainer's personal custom connector, [infra/digest-connector.md](../infra/digest-connector.md) |
 | Any Claude conversation with the connector | `POST /mcp` | the same connector |
+| The Chrome extension, one click on the page being read | `POST /links` | with no brief, [infra/chrome-extension.md](../infra/chrome-extension.md) |
 | The web page, through its backend: add and retry | `POST /links`, `POST /retry` | [Web page](#web-page) |
 | The digest reader | none: it starts the workflow itself | the fallback of #151 during the trial |
 
