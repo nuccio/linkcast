@@ -98,8 +98,8 @@ def create_app(config: Config | None = None, links: Links | None = None, audio=N
 
     @app.get("/links")
     def list_links():
-        number, pages, rows = links.page(request.args.get("page", 1, type=int))
-        return jsonify(page=number, pages=pages, daily_limit=config.daily_limit, links=rows)
+        number, pages, running, rows = links.page(request.args.get("page", 1, type=int))
+        return jsonify(page=number, pages=pages, daily_limit=config.daily_limit, in_progress=running, links=rows)
 
     @app.post("/links")
     def add():

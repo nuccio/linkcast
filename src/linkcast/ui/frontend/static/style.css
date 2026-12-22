@@ -24,7 +24,9 @@ button, .button {
 .message { margin-top: .75rem; }
 .failure { color: var(--pink); }
 .empty { margin-top: 1.5rem; color: var(--muted); }
+.running h2 { margin: 1.5rem 0 0; font-size: 1.1rem; }
 ul { list-style: none; margin: 1.5rem 0; padding: 0; border-top: 1px solid var(--line); }
+.running ul { margin-top: .5rem; }
 li { border-bottom: 1px solid var(--line); padding: .85rem 0; }
 .row { display: flex; align-items: center; gap: .85rem; }
 .text { flex: 1; min-width: 0; overflow-wrap: anywhere; }

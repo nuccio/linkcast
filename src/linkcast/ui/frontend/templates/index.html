@@ -1,36 +1,4 @@
-<!doctype html>
-<html lang="{{ t.lang }}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="referrer" content="no-referrer">
-  <title>{{ t.title }} {{ environment }}</title>
-  <link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-  <script src="{{ url_for('static', filename='page.js') }}" defer></script>
-</head>
-<body>
-{% set page = listing.page if listing else 1 %}
-<main>
-  <header>
-    <img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="36" height="36">
-    <h1>{{ t.title }}</h1>
-    <span class="environment">{{ environment }}</span>
-  </header>
-
-  <form class="add" method="post" action="{{ url_for('add') }}">
-    <input type="hidden" name="page" value="{{ page }}">
-    <label for="url">{{ t.url_label }}</label>
-    <input id="url" name="url" type="url" placeholder="https://" required>
-    <button class="primary">{{ t.add }}</button>
-  </form>
-  {% if message %}<p class="message{% if failure %} failure{% endif %}" role="status">{{ message }}</p>{% endif %}
-  {% if not listing %}<p class="message failure" role="alert">{{ t.no_list }}</p>{% endif %}
-
-  {% if listing %}
-  {% if not rows %}<p class="empty">{{ t.empty }}</p>{% endif %}
-  <ul>
-    {% for row in rows %}
+{%- macro item(row, page) %}
     <li class="{{ row.status }}">
       <div class="row">
         {% if row.status == "processed" %}
@@ -86,8 +54,55 @@
       </div>
       {% endif %}
     </li>
+{%- endmacro %}
+<!doctype html>
+<html lang="{{ t.lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>{{ t.title }} {{ environment }}</title>
+  <link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='page.js') }}" defer></script>
+</head>
+<body>
+{% set page = listing.page if listing else 1 %}
+<main>
+  <header>
+    <img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="36" height="36">
+    <h1>{{ t.title }}</h1>
+    <span class="environment">{{ environment }}</span>
+  </header>
+
+  <form class="add" method="post" action="{{ url_for('add') }}">
+    <input type="hidden" name="page" value="{{ page }}">
+    <label for="url">{{ t.url_label }}</label>
+    <input id="url" name="url" type="url" placeholder="https://" required>
+    <button class="primary">{{ t.add }}</button>
+  </form>
+  {% if message %}<p class="message{% if failure %} failure{% endif %}" role="status">{{ message }}</p>{% endif %}
+  {% if not listing %}<p class="message failure" role="alert">{{ t.no_list }}</p>{% endif %}
+
+  {% if listing %}
+  {% if running %}
+  <section class="running">
+    <h2>{{ t['section.in_progress'] }}</h2>
+    <ul>
+      {% for row in running %}
+      {{ item(row, page) }}
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+  {% if not rows and not running %}<p class="empty">{{ t.empty }}</p>{% endif %}
+  {% if rows %}
+  <ul>
+    {% for row in rows %}
+    {{ item(row, page) }}
     {% endfor %}
   </ul>
+  {% endif %}
   <nav>
     {% if listing.page > 1 %}<a class="button" href="{{ url_for('index', page=listing.page - 1) }}">{{ t.newer }}</a>
     {% else %}<span class="button disabled">{{ t.newer }}</span>{% endif %}
