@@ -1,10 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="760" viewBox="0 0 1100 760" font-family="Roboto, Arial, Helvetica, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="840" viewBox="-60 0 1160 840" font-family="Roboto, Arial, Helvetica, sans-serif">
 <title>Core workflow of LinkCast: from a link to an episode in the feed</title>
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="#1a73e8"/></marker></defs>
-<rect width="1100" height="760" fill="#fff"/>
+<rect x="-60" width="1160" height="840" fill="#fff"/>
 <rect x="20" y="30" width="200" height="56" rx="6" fill="#e8f0fe" stroke="#1a73e8"/>
 <text x="120.0" y="50" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">linkcast-entry-&lt;env&gt;</text>
-<text x="120.0" y="66" font-size="10" fill="#5f6368" text-anchor="middle">POST /links, POST /mcp</text>
+<text x="120.0" y="66" font-size="10" fill="#5f6368" text-anchor="middle">POST /links, /retry, /mcp</text>
 <text x="120.0" y="79" font-size="10" fill="#5f6368" text-anchor="middle">same API token, daily limit</text>
 <rect x="300" y="30" width="230" height="56" rx="6" fill="#fff" stroke="#80868b"/>
 <text x="415" y="50" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Claude app</text>
@@ -16,7 +16,12 @@
 <text x="695" y="50" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Maintainer's Mac</text>
 <text x="695" y="66" font-size="10" fill="#5f6368" text-anchor="middle">scripts/send-link.sh,</text>
 <text x="695" y="79" font-size="10" fill="#5f6368" text-anchor="middle">scripts/send-digest.sh</text>
-<polyline points="695,30 695,16 120,16 120,28" fill="none" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="695" y1="30" x2="695" y2="16" stroke="#1a73e8" stroke-width="1.5"/>
+<polyline points="960,30 960,16 120,16 120,28" fill="none" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
+<rect x="860" y="30" width="200" height="56" rx="6" fill="#fff" stroke="#80868b"/>
+<text x="960" y="50" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Chrome extension</text>
+<text x="960" y="66" font-size="10" fill="#5f6368" text-anchor="middle">the address of the current tab,</text>
+<text x="960" y="79" font-size="10" fill="#5f6368" text-anchor="middle">sent with one click</text>
 <text x="400" y="12" font-size="10" fill="#5f6368" text-anchor="middle">POST /links</text>
 <rect x="20" y="110" width="200" height="56" rx="6" fill="#e8f0fe" stroke="#1a73e8"/>
 <text x="120.0" y="130" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">linkcast-digest-reader-&lt;env&gt;</text>
@@ -48,27 +53,27 @@
 <line x1="220" y1="220" x2="250" y2="225" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
 <rect x="250" y="300" width="810" height="190" rx="8" fill="#f1f3f4" stroke="#dadce0"/>
 <text x="266" y="320" font-size="10" fill="#5f6368" text-anchor="start">Pipeline bucket, &lt;env&gt;/ (files per link id)</text>
-<rect x="262" y="340" width="140" height="50" rx="6" fill="#fff" stroke="#80868b"/>
+<rect x="262" y="340" width="140" height="58" rx="6" fill="#fff" stroke="#80868b"/>
 <text x="332.0" y="360" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">request/, outcome/</text>
 <text x="332.0" y="376" font-size="10" fill="#5f6368" text-anchor="middle">written by the workflow</text>
-<rect x="412" y="340" width="140" height="50" rx="6" fill="#fff" stroke="#80868b"/>
+<rect x="412" y="340" width="140" height="58" rx="6" fill="#fff" stroke="#80868b"/>
 <text x="482.0" y="360" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">extraction/</text>
 <text x="482.0" y="376" font-size="10" fill="#5f6368" text-anchor="middle">.txt, .blocks.json</text>
 <text x="482.0" y="389" font-size="10" fill="#5f6368" text-anchor="middle">.site.txt</text>
-<rect x="562" y="340" width="140" height="50" rx="6" fill="#fff" stroke="#80868b"/>
+<rect x="562" y="340" width="140" height="58" rx="6" fill="#fff" stroke="#80868b"/>
 <text x="632.0" y="360" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">rewrite/</text>
 <text x="632.0" y="376" font-size="10" fill="#5f6368" text-anchor="middle">.txt, .sections.json</text>
-<rect x="712" y="340" width="90" height="50" rx="6" fill="#fff" stroke="#80868b"/>
+<rect x="712" y="340" width="90" height="58" rx="6" fill="#fff" stroke="#80868b"/>
 <text x="757.0" y="360" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">audio/</text>
 <text x="757.0" y="376" font-size="10" fill="#5f6368" text-anchor="middle">.mp3</text>
-<rect x="812" y="340" width="90" height="50" rx="6" fill="#fff" stroke="#80868b"/>
+<rect x="812" y="340" width="90" height="58" rx="6" fill="#fff" stroke="#80868b"/>
 <text x="857.0" y="360" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">mp3/</text>
 <text x="857.0" y="376" font-size="10" fill="#5f6368" text-anchor="middle">.mp3</text>
-<rect x="912" y="340" width="90" height="50" rx="6" fill="#fff" stroke="#80868b"/>
+<rect x="912" y="340" width="90" height="58" rx="6" fill="#fff" stroke="#80868b"/>
 <text x="957.0" y="360" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">feed/</text>
 <text x="957.0" y="376" font-size="10" fill="#5f6368" text-anchor="middle">.txt</text>
 <text x="655" y="425" font-size="10" fill="#5f6368" text-anchor="middle">each step reads the files before it and writes only its own folder (the workflow writes request/ and outcome/)</text>
-<text x="655" y="440" font-size="10" fill="#5f6368" text-anchor="middle">rewrite reads extraction/.blocks.json and .site.txt; audio and mp3 read rewrite/.txt; feed reads the folders before it and the audio duration</text>
+<text x="655" y="440" font-size="10" fill="#5f6368" text-anchor="middle">rewrite reads the three files of extraction/; audio and mp3 read rewrite/.txt; feed reads the folders before it and the audio duration</text>
 <rect x="790" y="540" width="270" height="56" rx="6" fill="#fff" stroke="#80868b"/>
 <text x="925.0" y="560" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Feed bucket, &lt;env&gt;/</text>
 <text x="925.0" y="576" font-size="10" fill="#5f6368" text-anchor="middle">&lt;link id&gt;.mp3 and &lt;link id&gt;.vtt (transcript)</text>
@@ -82,20 +87,21 @@
 <line x1="925" y1="596" x2="925" y2="630" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
 <rect x="520" y="640" width="200" height="40" rx="6" fill="#fff" stroke="#80868b"/>
 <text x="620.0" y="660" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Podcast app</text>
-<line x1="790" y1="658" x2="720" y2="660" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="790" y1="660" x2="722" y2="660" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
 <rect x="20" y="300" width="200" height="56" rx="6" fill="#fce8e6" stroke="#d93025"/>
 <text x="120.0" y="320" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Firestore</text>
-<text x="120.0" y="336" font-size="10" fill="#5f6368" text-anchor="middle">links, daily_limits,</text>
+<text x="120.0" y="336" font-size="10" fill="#5f6368" text-anchor="middle">links, daily_limits, digest_links,</text>
 <text x="120.0" y="349" font-size="10" fill="#5f6368" text-anchor="middle">digest_imports, settings</text>
 <rect x="20" y="380" width="200" height="56" rx="6" fill="#fce8e6" stroke="#d93025"/>
 <text x="120.0" y="400" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">BigQuery linkcast.step_runs</text>
 <text x="120.0" y="416" font-size="10" fill="#5f6368" text-anchor="middle">one row per event of a run</text>
-<text x="120" y="460" font-size="10" fill="#5f6368" text-anchor="middle">links, step_runs: the workflow</text>
-<text x="120" y="474" font-size="10" fill="#5f6368" text-anchor="middle">daily_limits: the entry</text>
-<text x="120" y="488" font-size="10" fill="#5f6368" text-anchor="middle">digest_imports: the digest reader</text>
-<text x="120" y="502" font-size="10" fill="#5f6368" text-anchor="middle">settings: read by rewrite (rewrite_model)</text>
+<text x="120" y="456" font-size="10" fill="#5f6368" text-anchor="middle">links, step_runs: written by the workflow</text>
+<text x="120" y="470" font-size="10" fill="#5f6368" text-anchor="middle">links: deleted by linkcast-ui-api-&lt;env&gt;</text>
+<text x="120" y="484" font-size="10" fill="#5f6368" text-anchor="middle">daily_limits, digest_links: the entry</text>
+<text x="120" y="498" font-size="10" fill="#5f6368" text-anchor="middle">digest_imports: the digest reader</text>
+<text x="120" y="512" font-size="10" fill="#5f6368" text-anchor="middle">settings: read by rewrite (rewrite_model)</text>
 <line x1="120" y1="240" x2="120" y2="300" stroke="#d93025" stroke-width="1.5" marker-end="url(#a)"/>
-<polyline points="220,236 232,236 232,408 222,408" fill="none" stroke="#d93025" stroke-width="1.5" marker-end="url(#a)"/>
+<polyline points="220,236 238,236 238,408 222,408" fill="none" stroke="#d93025" stroke-width="1.5" marker-end="url(#a)"/>
 <rect x="400" y="110" width="180" height="56" rx="6" fill="#fff" stroke="#80868b"/>
 <text x="490" y="130" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Gemini on Vertex AI</text>
 <text x="490" y="146" font-size="10" fill="#5f6368" text-anchor="middle">rewrite step</text>
@@ -105,5 +111,31 @@
 <line x1="490" y1="200" x2="490" y2="168" stroke="#80868b" stroke-width="1.5" marker-end="url(#a)"/>
 <line x1="655" y1="200" x2="655" y2="168" stroke="#80868b" stroke-width="1.5" marker-end="url(#a)"/>
 <line x1="820" y1="200" x2="820" y2="168" stroke="#80868b" stroke-width="1.5" marker-end="url(#a)"/>
-<text x="20" y="720" font-size="10" fill="#5f6368" text-anchor="start">Current code. The step services are private Cloud Run services, one image for all; prod runs the steps as mocks until its values are agreed.</text>
+<rect x="20" y="550" width="330" height="69" rx="6" fill="#e8f0fe" stroke="#1a73e8"/>
+<text x="185" y="570" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">linkcast-ui-api-&lt;env&gt;</text>
+<text x="185" y="586" font-size="10" fill="#5f6368" text-anchor="middle">private, called by the frontend only</text>
+<text x="185" y="599" font-size="10" fill="#5f6368" text-anchor="middle">list, add, retry, delete, audio</text>
+<text x="185" y="612" font-size="10" fill="#5f6368" text-anchor="middle">decides what can be retried or deleted</text>
+<rect x="20" y="660" width="330" height="56" rx="6" fill="#e8f0fe" stroke="#1a73e8"/>
+<text x="185" y="680" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">linkcast-ui-&lt;env&gt;</text>
+<text x="185" y="696" font-size="10" fill="#5f6368" text-anchor="middle">the web page and its texts, the audio passed through</text>
+<text x="185" y="709" font-size="10" fill="#5f6368" text-anchor="middle">no access to the data</text>
+<rect x="20" y="757" width="150" height="43" rx="6" fill="#fff" stroke="#80868b"/>
+<text x="95" y="777" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">Browser</text>
+<text x="95" y="793" font-size="10" fill="#5f6368" text-anchor="middle">the maintainer's account</text>
+<rect x="200" y="757" width="150" height="43" rx="6" fill="#fff" stroke="#80868b"/>
+<text x="275" y="777" font-size="12" font-weight="bold" fill="#202124" text-anchor="middle">IAP</text>
+<text x="275" y="793" font-size="10" fill="#5f6368" text-anchor="middle">who may open the page</text>
+<polyline points="170,778 198,778" fill="none" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
+<polyline points="275,757 275,718" fill="none" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
+<polyline points="185,660 185,621" fill="none" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
+<polyline points="20,600 -36,600 -36,58 18,58" fill="none" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="-42" y="329" font-size="10" fill="#5f6368" text-anchor="middle" transform="rotate(-90 -42 329)">POST /links, POST /retry</text>
+<polyline points="20,570 -4,570 -4,328 18,328" fill="none" stroke="#d93025" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="-10" y="449" font-size="10" fill="#5f6368" text-anchor="middle" transform="rotate(-90 -10 449)">reads and deletes links</text>
+<polyline points="300,550 300,492" fill="none" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="308" y="524" font-size="10" fill="#5f6368" text-anchor="start">deletes the files of a link</text>
+<polyline points="350,568 788,568" fill="none" stroke="#1a73e8" stroke-width="1.5" marker-end="url(#a)"/>
+<text x="569" y="562" font-size="10" fill="#5f6368" text-anchor="middle">reads the MP3, deletes the MP3 and the transcript</text>
+<text x="20" y="826" font-size="10" fill="#5f6368" text-anchor="start">Current code. The step services are private Cloud Run services, one image for all; prod runs the steps as mocks until its values are agreed. The web page and the digest reader run in dev only.</text>
 </svg>
