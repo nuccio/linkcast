@@ -26,8 +26,10 @@ def link(**fields) -> dict:
 class Backend:
     """A fake backend: the list it holds, the answer to an action, the requests."""
 
-    def __init__(self, links=(), answer=(202, None), pages=(1, 1), down=False):
+    def __init__(self, links=(), answer=(202, None), pages=(1, 1), down=False, in_progress=()):
         self.links, self.answer, self.pages, self.down = list(links), answer, pages, down
+        # None: the answer of a backend not yet updated, without the field.
+        self.in_progress = None if in_progress is None else list(in_progress)
         self.requests, self.responses = [], []
 
     def __call__(self, request):
@@ -40,6 +42,8 @@ class Backend:
             return self.responses[-1]
         if request.method == "GET":
             body = {"page": self.pages[0], "pages": self.pages[1], "daily_limit": 50, "links": self.links}
+            if self.in_progress is not None:
+                body["in_progress"] = self.in_progress
             return httpx.Response(200, json=body)
         status, code = self.answer
         return httpx.Response(status, json={"error": code} if code else None)
@@ -80,6 +84,31 @@ def test_every_status_has_its_line_and_buttons():
     assert html.count(">Retry</button>") == 2
     assert html.count('class="trash"') == 4
     assert "dev" in html
+
+
+def test_the_links_in_progress_are_in_their_section_above_the_list():
+    running = link(status="in_progress", stage="audio", duration=None)
+    html = page(link(), in_progress=[running], pages=(2, 3), path="/?page=2")
+    section, rest = html.split("</section>")
+    section = section.split("<section")[1]
+    assert "<h2>In progress</h2>" in section and "Added 22 Dec 19:05, in progress: audio" in section
+    assert "<button" not in section
+    assert "in progress:" not in rest and "Processed 22 Dec" in rest
+
+
+def test_no_section_without_links_in_progress():
+    html = page(link())
+    assert "<section" not in html and "In progress" not in html
+
+
+def test_only_links_in_progress_do_not_read_as_an_empty_list():
+    html = page(in_progress=[link(status="in_progress")])
+    assert "<h2>In progress</h2>" in html and "No links yet." not in html and "1 of 1" in html
+
+
+def test_an_answer_without_the_links_in_progress_is_still_shown():
+    html = page(link(), in_progress=None)
+    assert "A title" in html and "<section" not in html
 
 
 def test_a_row_with_and_without_title_and_duration():

@@ -117,7 +117,7 @@ The accounts are the variables of `config/<env>.env` (short names, `<name>@<proj
 
 ## Web page
 
-`linkcast-ui-<env>` serves one page behind IAP; `linkcast-ui-api-<env>` is private and answers data and codes to it (`src/linkcast/ui/`, design #240, runbook [infra/ui.md](../infra/ui.md)). The list comes from Firestore alone, newest first, 20 per page, with no composite index. A link in progress with no update for one hour is shown as failed. Deletion removes the MP3 and the transcript, then the work files, then the document if it has not changed; the BigQuery history stays. The audio passes through the two services with its byte ranges. Neither service logs a URL, a title or a text.
+`linkcast-ui-<env>` serves one page behind IAP; `linkcast-ui-api-<env>` is private and answers data and codes to it (`src/linkcast/ui/`, design #240, runbook [infra/ui.md](../infra/ui.md)). The list comes from Firestore alone, newest first, 10 per page, with no composite index. Above every page are all the links in progress, which are not counted in the pages. A link in progress with no update for one hour is shown as failed. Deletion removes the MP3 and the transcript, then the work files, then the document if it has not changed; the BigQuery history stays. The audio passes through the two services with its byte ranges. Neither service logs a URL, a title or a text.
 
 ## Cost
 

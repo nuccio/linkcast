@@ -12,6 +12,7 @@
   "newer": "Newer",
   "older": "Older",
   "position": "{page} of {pages}",
+  "section.in_progress": "In progress",
   "empty": "No links yet.",
   "no_list": "The list is not available. Try again in a moment.",
   "date": "{day} {month} {hour}:{minute}",
