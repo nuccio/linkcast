@@ -31,6 +31,8 @@ NAMES = {
     "WORKFLOW_SA": "linkcast-workflow-{env}",
     "ENTRY_SA": "linkcast-entry-{env}",
     "DIGEST_SA": "linkcast-digest-{env}",
+    "UI_SA": "linkcast-ui-{env}",
+    "UI_API_SA": "linkcast-ui-api-{env}",
 }
 # The account of the worker sessions (#233): only in config/dev.env.
 AGENT_NAME = "AGENT_SA"
@@ -171,7 +173,7 @@ FULL_NAME_PATTERNS = {
     "API secret": r"\blinkcast-api-secret-",
     "Notion token secret": r"\blinkcast-notion-token-",
     "service account address": (
-        r"linkcast-(?:feed|step|workflow|entry|digest)-"
+        r"linkcast-(?:feed|step|workflow|entry|digest|ui|ui-api)-"
         r"(?:dev|prod|<env>|\$\{?ENVIRONMENT\}?)@"
     ),
 }
@@ -434,7 +436,7 @@ def pipeline_config(tmp_path: Path, env: str, text: str, extra_env=None):
         PIPELINE_DEPLOY, ["parse_assignment", "read_config"], f"read_config {env}", tmp_path,
         ["ENVIRONMENT", "MOCK_STEPS", "TTS_VOICE", "REWRITE_MODEL", "DAILY_EPISODE_LIMIT",
          "API_SECRET_NAME", "NOTION_TOKEN_SECRET", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "DIGEST_SA",
-         "FEED_SA", "FEED_TOKEN_SECRET"],
+         "FEED_SA", "FEED_TOKEN_SECRET", "UI_SA", "UI_API_SA"],
         extra_env,
     )
 
