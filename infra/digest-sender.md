@@ -78,7 +78,7 @@ The digest task reads untrusted web pages and has write access to the local chec
 
 ## Digest 8: Rotation
 
-After a new version of the secret (#3), repeat the Secret file step. The old value then gets `401`.
+After a new version of the secret (#3), repeat the Secret file step. The old value then gets `401`. If the Chrome extension is installed, give it the new token too: [chrome-extension.md](chrome-extension.md#extension-5-rotation).
 
 ## Digest 9: Removal
 

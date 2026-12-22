@@ -79,3 +79,42 @@ def test_no_file_holds_an_address_a_token_or_a_console_call_or_remote_code():
         assert not re.search(r"\.run\.app|cloudfunctions\.net", body), path.name
         assert not re.search(r"[A-Za-z0-9_\-]{32,}", body), path.name  # no long token-like value
         assert not re.search(r"(src|href|import|from)\s*=?\s*[\"']https?://", body), path.name
+
+
+RUNBOOK = ROOT / "infra" / "chrome-extension.md"
+
+
+def anchors(markdown):
+    without_fences = re.sub(r"```.*?```", "", markdown, flags=re.S)
+    headings = re.findall(r"^#{1,6} (.+)$", without_fences, flags=re.M)
+    return {re.sub(r"[^\w\- ]", "", h.strip().lower()).replace(" ", "-") for h in headings}
+
+
+def test_runbook_covers_the_life_of_the_extension():
+    assert {"install", "settings", "update", "rotation", "removal"} <= {
+        anchor.split("-", 2)[-1] for anchor in anchors(RUNBOOK.read_text(encoding="utf-8"))
+    }
+
+
+def test_runbook_holds_no_identifier_or_secret():
+    body = RUNBOOK.read_text(encoding="utf-8")
+    assert not re.search(r"https?://[^\s)`\"]*(\.run\.app|cloudfunctions\.net)", body)
+    assert not re.search(r"projects/[a-z][a-z0-9-]{4,}", body)
+    assert not re.search(r"\.iam\.gserviceaccount\.com", body)
+    assert not re.search(r"[A-Za-z0-9_\-]{32,}", body)
+
+
+def test_runbook_links_resolve():
+    for target in re.findall(r"\]\(([^)\s]+)\)", RUNBOOK.read_text(encoding="utf-8")):
+        if target.startswith(("http://", "https://")):
+            continue
+        file_part, _, anchor = target.partition("#")
+        linked = (RUNBOOK.parent / file_part).resolve() if file_part else RUNBOOK
+        assert linked.is_file(), target
+        if anchor:
+            assert anchor in anchors(linked.read_text(encoding="utf-8")), target
+
+
+def test_the_sender_rotation_points_to_the_runbook():
+    body = (ROOT / "infra" / "digest-sender.md").read_text(encoding="utf-8")
+    assert "chrome-extension.md" in body.split("## Digest 8: Rotation")[1].split("\n## ")[0]
