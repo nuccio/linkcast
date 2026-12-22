@@ -78,7 +78,7 @@
   <form class="add" method="post" action="{{ url_for('add') }}">
     <input type="hidden" name="page" value="{{ page }}">
     <label for="url">{{ t.url_label }}</label>
-    <input id="url" name="url" type="url" placeholder="https://" required>
+    <input id="url" name="url" type="url" placeholder="https://" value="{{ address }}" required>
     <button class="primary">{{ t.add }}</button>
   </form>
   {% if message %}<p class="message{% if failure %} failure{% endif %}" role="status">{{ message }}</p>{% endif %}

@@ -22,6 +22,8 @@ from linkcast.ui.web import guarded, logger, new_app
 ROME = ZoneInfo("Europe/Rome")
 LANGUAGES = Path(__file__).parent / "languages"
 LINK_ID = re.compile(r"\d{8}-\d{6}-[a-z0-9]{6}")
+# The check of the entry on the url.
+WEB_ADDRESS = re.compile(r"https?://[^\s/]+\S*")
 METADATA = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity"
 CHUNK_SIZE = 1024 * 1024
 # The message codes a redirect may carry, each with whether it reports a failure.
@@ -72,6 +74,12 @@ def _date(value: str, texts: dict) -> str:
     return texts["date"].format(
         day=at.day, month=texts.get(f"month.{at.month}", at.month), hour=at.hour, minute=f"{at.minute:02}"
     )
+
+
+def prefilled(value: str) -> str:
+    """The address a bookmark put in the URL of the page; empty when it is not a web address."""
+    value = value.strip()
+    return value if WEB_ADDRESS.fullmatch(value) else ""
 
 
 def view(link: dict, texts: dict) -> dict:
@@ -156,6 +164,7 @@ def create_app(config: Config | None = None, http: httpx.Client | None = None, t
         body = render_template(
             "index.html", t=texts, environment=config.environment, listing=listing, rows=rows,
             running=running, message=message, failure=MESSAGES.get(code, False),
+            address=prefilled(request.args.get("url", "")),
         )
         # No other site may show the page in a frame.
         headers = {"Cache-Control": "no-store", "Content-Security-Policy": "frame-ancestors 'none'"}

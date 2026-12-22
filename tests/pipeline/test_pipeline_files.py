@@ -478,6 +478,15 @@ def test_exclusion_matches_the_old_and_the_new_feed_services():
     assert 'service_name="linkcast"\n' not in setup
 
 
+def test_a_second_exclusion_covers_the_addresses_sent_to_the_web_page():
+    setup = runbook.RUNBOOK.read_text(encoding="utf-8")
+    step3 = setup[setup.index("## Step 3:") : setup.index("## Step 4:")]
+    for line in ('resource.labels.service_name="linkcast-ui-dev"', 'httpRequest.requestUrl=~"url(=|%3D)"'):
+        assert step3.count(line) == 2  # the filter and the line that prints it
+    removal = setup[setup.index("Then in the console: delete the Logging exclusion") :]
+    assert "`linkcast-ui-address`" in step3 and "`linkcast-ui-address`" in removal
+
+
 def test_deploy_script_accepts_the_title_line_of_the_config_files():
     """The pipeline does not use FEED_TITLE, but must not refuse the file that holds it."""
     code = script_code()
