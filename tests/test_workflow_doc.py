@@ -4,8 +4,8 @@ The rules of the agent sessions live in ``docs/maintainer-agent-workflow.md``
 and are summarised in ``CLAUDE.md``. These checks keep the internal links of
 the document working, keep it short, and keep the default path, the cost
 estimate and stop, the scouting rule, the Opus rule and the issues-as-the-
-complete-input rule and the lite path in it and in ``CLAUDE.md``, with the
-threat model in ``SECURITY.md``.
+complete-input rule, the lite path and the documentation search in it and in
+``CLAUDE.md``, with the threat model in ``SECURITY.md``.
 """
 
 import json
@@ -394,6 +394,37 @@ def test_both_files_state_the_ci_only_fix_case():
     ) in check
     assert "`Check: CI only (behaviour-neutral fix of reviewed work: syntax)`" in check
     assert "or the PR is a CI-only fix under [Checks](#checks)" in text
+
+
+def test_both_files_state_the_documentation_search():
+    """Every change searches for the documents and diagrams that describe it (#250)."""
+    workflow = WORKFLOW_DOC.read_text(encoding="utf-8")
+    rules = {
+        "Design": (
+            "Every design, whatever its issue says, has a **Documentation** section: the designer searches the "
+            "repository for every document and diagram that describes what the change touches (services, senders, "
+            "stored data, permissions, configuration, commands), and lists each one with what changes in it, and "
+            "the terms searched.",
+        ),
+        "Default path": (
+            "With no design, the worker does the search of the **Documentation** section and writes it in the PR "
+            "description. A list in an issue or a design is a minimum: the worker adds what it finds.",
+            "the lite path and a waived direct change",
+        ),
+        "One check per PR": (
+            "The reviewer repeats that search on `main`, not only on the diff: a document or diagram left out of "
+            "date is a blocking finding.",
+            "A PR with CI only has no reviewer: the worker's search is enough",
+        ),
+    }
+    for name, texts in rules.items():
+        paragraph = workflow.split(f"- **{name}.**", 1)[1].split("\n", 1)[0]
+        for required in texts:
+            assert required in paragraph, f"the {name} paragraph does not state {required!r}"
+    claude = CLAUDE_MD.read_text(encoding="utf-8")
+    bullet = claude.split("- **Consistent project memory and documentation**", 1)[1].split("\n", 1)[0]
+    for required in ("every document and diagram", "the reviewer repeats the search", "`docs/maintainer-agent-workflow.md`"):
+        assert required in bullet, f"CLAUDE.md does not state {required!r}"
 
 
 def test_agents_rules_do_not_name_pipeline_services():
