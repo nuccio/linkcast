@@ -147,13 +147,18 @@ def create_app(config: Config | None = None, http: httpx.Client | None = None, t
         code = request.args.get("msg")
         message = None
         if code in MESSAGES:
-            message = texts[f"msg.{code}"].format(limit=listing["daily_limit"] if listing else "")
+            key = f"msg.{code}"
+            if not listing and "{limit}" in texts[key]:
+                key += "_no_limit"
+            message = texts[key].format(limit=listing["daily_limit"] if listing else "")
         rows = [view(link, texts) for link in listing["links"]] if listing else []
         body = render_template(
             "index.html", t=texts, environment=config.environment, listing=listing, rows=rows,
             message=message, failure=MESSAGES.get(code, False),
         )
-        return Response(body, headers={"Cache-Control": "no-store"})
+        # No other site may show the page in a frame.
+        headers = {"Cache-Control": "no-store", "Content-Security-Policy": "frame-ancestors 'none'"}
+        return Response(body, headers=headers)
 
     @app.post("/links")
     def add():
@@ -197,6 +202,10 @@ def create_app(config: Config | None = None, http: httpx.Client | None = None, t
             return Response(status=status)
         names = ("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges")
         headers = {name: upstream.headers[name] for name in names if name in upstream.headers}
+        # The server never starts the generator of a HEAD, so it would not close.
+        if request.method == "HEAD":
+            upstream.close()
+            return Response(status=upstream.status_code, headers=headers)
 
         def pieces():
             try:

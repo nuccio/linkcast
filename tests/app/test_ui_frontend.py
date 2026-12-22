@@ -28,7 +28,7 @@ class Backend:
 
     def __init__(self, links=(), answer=(202, None), pages=(1, 1), down=False):
         self.links, self.answer, self.pages, self.down = list(links), answer, pages, down
-        self.requests = []
+        self.requests, self.responses = [], []
 
     def __call__(self, request):
         self.requests.append(request)
@@ -36,7 +36,8 @@ class Backend:
             raise httpx.ConnectError("https://secret.example")
         if request.url.path.endswith("/audio"):
             headers = {"Content-Type": "audio/mpeg", "Content-Range": "bytes 2-4/10", "Accept-Ranges": "bytes"}
-            return httpx.Response(206, content=b"234", headers=headers)
+            self.responses.append(httpx.Response(206, stream=httpx.ByteStream(b"234"), headers=headers))
+            return self.responses[-1]
         if request.method == "GET":
             body = {"page": self.pages[0], "pages": self.pages[1], "daily_limit": 50, "links": self.links}
             return httpx.Response(200, json=body)
@@ -160,6 +161,25 @@ def test_the_audio_passes_through_with_its_range():
     assert client(Backend(down=True)).get(f"/links/{ID}/audio").status_code == 503
 
 
+def test_a_head_of_the_audio_closes_the_backend_stream():
+    backend = Backend()
+    response = client(backend).head(f"/links/{ID}/audio")
+    assert (response.status_code, response.data) == (206, b"")
+    assert response.headers["Content-Range"] == "bytes 2-4/10"
+    assert backend.responses[0].is_closed
+
+
+@pytest.mark.parametrize("code, start", [("daily_limit", "Not added"), ("retry_daily_limit", "Not retried")])
+def test_the_limit_message_needs_no_number_without_the_list(code, start):
+    html = client(Backend(down=True)).get(f"/?msg={code}").get_data(as_text=True)
+    assert f"{start}: the daily limit is reached." in html
+
+
+def test_the_page_cannot_be_framed():
+    response = client(Backend()).get("/")
+    assert response.headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+
+
 def test_a_text_missing_from_a_language_is_shown_in_english(tmp_path):
     (tmp_path / "en.json").write_text(json.dumps({"add": "Add link", "keep": "Keep"}), encoding="utf-8")
     (tmp_path / "xx.json").write_text(json.dumps({"keep": "K"}), encoding="utf-8")
@@ -172,6 +192,7 @@ def test_the_english_file_has_every_text_the_page_uses():
     template = (folder / "templates" / "index.html").read_text(encoding="utf-8")
     used = set(re.findall(r"\bt\.(\w+)", template)) - {"format"}
     used |= {f"msg.{code}" for code in frontend.MESSAGES}
+    used |= {f"msg.{code}_no_limit" for code in frontend.MESSAGES if "{limit}" in texts.get(f"msg.{code}", "")}
     used |= {f"month.{n}" for n in range(1, 13)}
     used |= {f"row.{k}" for k in ("processed", "duration", "in_progress", "failed", "stopped", "rejected")}
     used |= {f"stage.{s}" for s in ("register", "extraction", "rewrite", "audio", "mp3", "feed")}

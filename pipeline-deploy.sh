@@ -20,7 +20,8 @@
 # enables, disables or lists APIs; builds run as AGENT_SA with their source and
 # logs under dev/build/ of the pipeline bucket, and the entry function's source
 # deploy builds as AGENT_SA; it sets no invoker policy (no --allow-unauthenticated
-# and no --no-allow-unauthenticated), so it updates only services that exist.
+# and no --no-allow-unauthenticated), so it updates only services that exist,
+# except ui-api and ui, whose first deploy creates them, private.
 #
 # The script never logs in or out. It prints step names, statuses, exit codes,
 # API names, the image tag (the commit) and the revision names, and nothing else.
@@ -614,7 +615,8 @@ step_deploy() {
   STEP="deploy"
   local step url concurrency
   # The invoker policy is the maintainer's: agents' mode sets none, so it
-  # updates only services that exist.
+  # updates only services that exist, except ui-api and ui, whose first deploy
+  # creates them, private.
   local entry_invoker_args=("--allow-unauthenticated") entry_build_args=()
   INVOKER_ARGS=()
   if (( AGENTS )); then

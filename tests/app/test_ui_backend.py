@@ -56,6 +56,8 @@ class Reference:
 
     def delete(self, option):
         if self.store.changed:
+            self.store.documents[self.id]["updated"] = at()
+        if option != self.store.documents[self.id].get("updated"):
             raise google_exceptions.FailedPrecondition("changed")
         self.store.log.append(f"document {self.id}")
         del self.store.documents[self.id]

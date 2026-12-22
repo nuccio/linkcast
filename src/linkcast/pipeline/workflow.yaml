@@ -39,7 +39,9 @@ main:
     - check_environment:
         switch:
           - condition: '${document.fields.environment.stringValue != environment}'
-            raise: "the link belongs to another environment"
+            steps:
+              - refuse_environment:
+                  raise: "the link belongs to another environment"
     # The first write of a retry, only if the link has not changed since it was
     # read: a second execution for the same link fails here and writes nothing else.
     - claim_link:
