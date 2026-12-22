@@ -163,7 +163,8 @@ def create_app(config: Config | None = None, http: httpx.Client | None = None, t
         running = [view(link, texts) for link in listing.get("in_progress", [])] if listing else []
         body = render_template(
             "index.html", t=texts, environment=config.environment, listing=listing, rows=rows,
-            running=running, address=prefilled(request.args.get("url", "")), message=message, failure=MESSAGES.get(code, False),
+            running=running, message=message, failure=MESSAGES.get(code, False),
+            address=prefilled(request.args.get("url", "")),
         )
         # No other site may show the page in a frame.
         headers = {"Cache-Control": "no-store", "Content-Security-Policy": "frame-ancestors 'none'"}
