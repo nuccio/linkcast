@@ -1,7 +1,9 @@
 # linkcast-episode: the orchestrator of one link. It registers the link, calls
 # the five steps in order,
 # retries transient errors, and is the only writer of the run state (Firestore), the tracking (BigQuery) and the request/ and
-# outcome/ files. It reads its parameters from its own environment variables,
+# outcome/ files. It starts with {url, brief} for a new link, or with
+# {link_id, update_time} to retry one (#15): the same link, from the failed step,
+# as a step whose output exists answers with it without working again. It reads its parameters from its own environment variables,
 # set at deploy time: ENVIRONMENT, PIPELINE_BUCKET, STEP_MAX_RETRIES,
 # STEP_TIMEOUT_SECONDS, STEP_RETRY_WAIT_SECONDS and STEP_URL_<STEP>.
 main:
@@ -14,16 +16,60 @@ main:
           - bucket: '${sys.get_env("PIPELINE_BUCKET")}'
           - execution: '${sys.get_env("GOOGLE_CLOUD_WORKFLOW_EXECUTION_ID")}'
           - step_list: [extraction, rewrite, audio, mp3, feed]
+          - is_retry: '${"link_id" in args}'
+          - failed_step: ""
+          - failure: ""
+    - which_run:
+        switch:
+          - condition: '${is_retry}'
+            next: read_link
+    - new_link:
+        assign:
           - stamp: '${text.replace_all_regex(text.substring(time.format(sys.now()), 0, 19), "[-:]", "")}'
           - suffix: '${text.substring(text.replace_all(uuid.generate(), "-", ""), 0, 6)}'
           - link_id: '${text.replace_all(stamp, "T", "-") + "-" + suffix}'
-          - request_line: '${args.url + " " + text.replace_all_regex(args.brief, "\\s+", " ")}'
-          - failed_step: ""
-          - failure: ""
+          - url: '${args.url}'
+          - brief: '${args.brief}'
+        next: prepare
+    - read_link:
+        call: googleapis.firestore.v1.projects.databases.documents.get
+        args:
+          name: '${"projects/" + project + "/databases/(default)/documents/links/" + args.link_id}'
+        result: document
+    - check_environment:
+        switch:
+          - condition: '${document.fields.environment.stringValue != environment}'
+            raise: "the link belongs to another environment"
+    # The first write of a retry, only if the link has not changed since it was
+    # read: a second execution for the same link fails here and writes nothing else.
+    - claim_link:
+        call: googleapis.firestore.v1.projects.databases.documents.patch
+        args:
+          name: '${document.name}'
+          currentDocument:
+            updateTime: '${args.update_time}'
+          updateMask: {fieldPaths: [status, execution, error, updated]}
+          body:
+            fields:
+              status: {stringValue: pending}
+              execution: {stringValue: '${execution}'}
+              updated: {timestampValue: '${time.format(sys.now())}'}
+    - stored_link:
+        assign:
+          - link_id: '${args.link_id}'
+          - url: '${document.fields.url.stringValue}'
+          - brief: '${default(map.get(document.fields.brief, "stringValue"), "")}'
+    - prepare:
+        assign:
+          - request_line: '${url + " " + text.replace_all_regex(brief, "\\s+", " ")}'
           - input: '${environment + "/request/" + link_id + ".txt"}'
     - write_request:
         call: put_file
         args: {bucket: '${bucket}', name: '${input}', content: '${request_line}'}
+    - has_document:
+        switch:
+          - condition: '${is_retry}'
+            next: check_link
     - create_document:
         call: googleapis.firestore.v1.projects.databases.documents.createDocument
         args:
@@ -32,8 +78,8 @@ main:
           documentId: '${link_id}'
           body:
             fields:
-              url: {stringValue: '${args.url}'}
-              brief: {stringValue: '${args.brief}'}
+              url: {stringValue: '${url}'}
+              brief: {stringValue: '${brief}'}
               environment: {stringValue: '${environment}'}
               execution: {stringValue: '${execution}'}
               status: {stringValue: pending}
@@ -45,7 +91,7 @@ main:
     # entry function, before the execution starts.
     - check_link:
         switch:
-          - condition: '${text.match_regex(args.url, "mock_reject")}'
+          - condition: '${text.match_regex(url, "mock_reject")}'
             next: rejected
     - registered:
         call: track

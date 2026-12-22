@@ -719,3 +719,41 @@ def test_agents_mode_refuses_when_the_active_account_is_not_the_agents_google_ac
             message = line.split("die ", 1)[1]
             assert "$" not in message, line
     assert "AGENT_GOOGLE_ACCOUNT) AGENT_GOOGLE_ACCOUNT=$value ;;" in function("read_setup")
+
+
+# ------------------------------- retry and metadata in the workflow (#15)
+
+
+def workflow_step(name: str) -> str:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    start = text.index(f"\n    - {name}:\n")
+    end = re.search(r"\n    - \w+:\n", text[start + 1 :])
+    return text[start : start + 1 + end.start()]
+
+
+def test_a_retry_first_writes_only_if_the_link_has_not_changed():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    claim = workflow_step("claim_link")
+    assert "currentDocument:\n            updateTime: '${args.update_time}'" in claim
+    assert "fieldPaths: [status, execution, error, updated]" in claim
+    # A failed condition ends the execution there: no handler, so no finish, file or row.
+    assert "try:" not in claim and "except:" not in claim
+    before = text[: text.index("- claim_link:")].split("\nrun_step:")[0]
+    for write in ("put_file", "createDocument", "patch_link", "call: track", "call: finish"):
+        assert write not in before, write
+    assert text.index("- claim_link:") < text.index("- write_request:")
+
+
+def test_a_new_link_is_unchanged_and_a_retry_creates_no_document():
+    assert "next: read_link" in workflow_step("which_run")
+    assert '"link_id" in args' in workflow_step("init")
+    assert "next: check_link" in workflow_step("has_document")
+    for needle in ("args.url", "args.brief", "uuid.generate", "next: prepare"):
+        assert needle in workflow_step("new_link"), needle
+
+
+def test_metadata_is_saved_by_key():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    body = text[text.index("\nsave_metadata:") : text.index("\nfinish:")]
+    assert 'list.concat(mask, "metadata." + key)' in body
+    assert "mask: '${mask}'" in body and "mask: [metadata]" not in body

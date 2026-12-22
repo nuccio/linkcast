@@ -417,3 +417,42 @@ def test_a_call_without_the_header_through_the_function_is_401(started, counters
     with Flask("t").test_request_context("/links", method="POST", json=GOOD):
         assert entry_main.entry(request) == UNAUTHORIZED
     assert started == [] and counters == {}
+
+
+# -------------------------------------------- retry of a failed link (#15)
+
+RETRY = {"link_id": "20261222-190512-k3f9qa", "update_time": "2026-12-22T18:05:12.123456Z"}
+
+
+def test_a_retry_counts_and_starts_the_workflow_with_the_two_fields(started, counters):
+    assert post({**RETRY, "url": "https://ignored.example"}, "/retry") == ({"execution": "exec-123"}, 202)
+    assert started == [(WORKFLOW, RETRY)]
+    assert counters == {"dev-2026-11-29": 1}
+
+
+def test_a_retry_without_the_token_is_401_before_anything(started, counters):
+    assert post(RETRY, "/retry", authorization="Bearer wrong")[1] == 401
+    assert started == [] and counters == {}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        None,
+        {},
+        {**RETRY, "link_id": "x"},
+        {**RETRY, "link_id": RETRY["link_id"] + "/x"},
+        {**RETRY, "link_id": 3},
+        {**RETRY, "update_time": "yesterday"},
+        {**RETRY, "update_time": None},
+    ],
+)
+def test_a_malformed_retry_is_400_and_does_not_count(started, counters, body):
+    assert post(body, "/retry")[1] == 400
+    assert started == [] and counters == {}
+
+
+def test_a_retry_over_the_limit_is_429_and_starts_nothing(started, counters):
+    assert post(GOOD, limit=1)[1] == 202
+    assert post(RETRY, "/retry", limit=1) == ({"error": "daily limit of 1 links reached"}, 429)
+    assert len(started) == 1

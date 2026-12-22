@@ -10,10 +10,13 @@ the daily counter (``429`` over the limit, no execution), then the start of the
 execution (``503`` when it could not be started; the link stays counted). The
 counter is the Firestore document ``daily_limits/<environment>-<YYYY-MM-DD>``,
 one per environment and calendar day in Europe/Rome, incremented in a
-transaction only while it is below ``DAILY_EPISODE_LIMIT``. The token is the
+transaction only while it is below ``DAILY_EPISODE_LIMIT``. ``POST /retry`` (#15) with
+``{"link_id", "update_time"}`` retries a failed link: same token, the two fields
+checked, the same counter, and the workflow started with them; the workflow
+goes on only if the link has not changed since ``update_time``. The token is the
 secret named by ``API_SECRET_NAME`` in ``config/<environment>.env``, which Cloud Run gives to the
-function as ``API_SECRET``; it only allows adding links, as the function has no
-other route but ``POST /mcp`` (#200): the MCP route of the digest connector, with
+function as ``API_SECRET``; it only allows adding and retrying links. The last
+route is ``POST /mcp`` (#200): the MCP route of the digest connector, with
 the one tool ``send_links`` (``mcp.py``), behind the same token check. It takes
 a list of links, at most ``DIGEST_MAX_ITEMS``, counts each against the same
 daily limit and skips a URL already accepted the same day, recorded in the
@@ -40,6 +43,9 @@ except ImportError:
     import mcp
 
 URL = re.compile(r"https?://[^\s/]+\S*")
+# The form of the two fields of a retry: a link id and a Firestore timestamp.
+LINK_ID = re.compile(r"\d{8}-\d{6}-[a-z0-9]{6}")
+UPDATE_TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,9})?Z")
 ROME = ZoneInfo("Europe/Rome")
 ENVIRONMENTS = ("dev", "prod")
 COUNTERS = "daily_limits"
@@ -170,14 +176,25 @@ def handle(
             return {"error": "POST is the only method of /mcp"}, 405, {"Allow": "POST"}
         send = lambda url, brief: send_one(url, brief, workflow, environment, limit, now)  # noqa: E731
         return mcp.handle(body, max_items, check_link, send)
-    if method != "POST" or path != "/links":
-        return {"error": "POST /links and POST /mcp are the only routes"}, 400
+    if method != "POST" or path not in ("/links", "/retry"):
+        return {"error": "POST /links, POST /retry and POST /mcp are the only routes"}, 400
     if not isinstance(body, dict):
         return {"error": "the body is not a JSON object"}, 400
-    url, brief = body.get("url"), body.get("brief", "")
-    reason = check_link(url, brief)
-    if reason:
-        return {"error": reason}, 400
+    if path == "/retry":
+        argument = {"link_id": body.get("link_id"), "update_time": body.get("update_time")}
+        forms = (LINK_ID, UPDATE_TIME)
+        if not all(isinstance(v, str) and form.fullmatch(v) for v, form in zip(argument.values(), forms)):
+            return {"error": "link_id or update_time is missing or malformed"}, 400
+    else:
+        argument = {"url": body.get("url"), "brief": body.get("brief", "")}
+        reason = check_link(argument["url"], argument["brief"])
+        if reason:
+            return {"error": reason}, 400
+    return count_and_start(argument, workflow, environment, limit, now)
+
+
+def count_and_start(argument: dict, workflow: str, environment: str, limit: int, now: datetime):
+    """Count one link against the daily limit and start its execution."""
     document = counter_id(environment, now)
     try:
         counted = count_link(document, limit)
@@ -188,7 +205,7 @@ def handle(
         logging.warning("daily limit of %d links reached for %s", limit, document)
         return {"error": f"daily limit of {limit} links reached"}, 429
     try:
-        execution = start_execution(workflow, {"url": url, "brief": brief})
+        execution = start_execution(workflow, argument)
     except Exception as error:  # the caller may retry; the link stays counted
         logging.error("could not start the execution: %s", type(error).__name__)
         return {"error": "could not start the execution"}, 503
