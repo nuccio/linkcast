@@ -6,6 +6,7 @@ needs no image library.
 """
 
 import struct
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,8 @@ COVER_DIR = Path(__file__).resolve().parents[1] / "assets" / "cover-art"
 SIZES = [3000, 1400, 1024, 512, 256, 128, 64]
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 RGB_COLOUR_TYPE = 2
+ORANGE = "#FF6B35"
+WHITE = "#F3EFE6"
 
 
 def read_png_header(path: Path) -> tuple[int, int, int, int]:
@@ -30,6 +33,24 @@ def test_svg_source_exists():
     text = svg.read_text(encoding="utf-8")
     assert text.startswith("<svg"), "the source must be a bare SVG document"
     assert 'viewBox="0 0 1000 1000"' in text, "the source must be square"
+
+
+def test_svg_link_and_wave_colours():
+    root = ET.parse(COVER_DIR / "linkcast-cover.svg").getroot()
+    # The links and waves are 66 wide; the wider strokes are the dark outlines.
+    strokes = [
+        (element.get("x") or element.get("d").split()[0], element.get("stroke"))
+        for element in root.iter()
+        if element.get("stroke-width") == "66"
+    ]
+    assert strokes == [
+        ("0", ORANGE),  # lower link
+        ("210", WHITE),  # upper link
+        ("M299.6", ORANGE),  # lower link, the part that passes over the upper one
+        ("M542.5", ORANGE),  # waves
+        ("M613.1", ORANGE),
+        ("M683.7", ORANGE),
+    ]
 
 
 @pytest.mark.parametrize("size", SIZES)
