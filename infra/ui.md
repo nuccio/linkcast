@@ -112,7 +112,7 @@ If the field is empty, the address was not an `http` or `https` one. A very long
 - [ ] The maintainer: add a link from the page, see it become processed, listen to it and seek, find the episode in the feed, delete it, check that it is gone from the list and from the feed, then retry a link that failed.
 - [ ] The maintainer: use the bookmark on the Mac and on the iPhone, on an ordinary article, on a GitHub page and on an address with parameters, once signed in and once signed out. The whole address is in the field, and nothing is added before "Add link".
 - [ ] A worker session deploys `ui` again and checks that the script reports IAP on. If that deploy is refused, the maintainer deploys `ui` until this is settled.
-- [ ] A worker session reads the logs of the two services and checks that they hold no URL, title or article text.
+- [ ] A worker session reads the logs of the two services and checks that they hold no URL, title or article text. For the bookmark, it searches the request log of the frontend for the host of a test article, also after a sign-in.
 
 ## What to expect
 
@@ -124,7 +124,7 @@ If the field is empty, the address was not an `http` or `https` one. A very long
 
 ## Rollback: the maintainer
 
-The pipeline works without the page. Delete the bookmark, remove the services, the grants, then the accounts, and last the Logging exclusion `linkcast-ui-address`, in the console:
+The pipeline works without the page. Delete the bookmark, remove the services, the grants, then the accounts:
 
 ```bash
 gcloud run services delete linkcast-ui-dev --region="$REGION" --project "$PROJECT_ID"
@@ -137,3 +137,5 @@ for sa in "$UI_SA" "$UI_API_SA"; do
   gcloud iam service-accounts delete "${sa}@${PROJECT_ID}.iam.gserviceaccount.com" --project "$PROJECT_ID"
 done
 ```
+
+Last, delete the Logging exclusion `linkcast-ui-address` from the `_Default` sink, in the console.
