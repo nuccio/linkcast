@@ -1,0 +1,6 @@
+# Builds one of the two images of the web page: gcloud builds submit --config <this file>
+# --substitutions=_IMAGE=<image>,_SERVICE=<frontend|backend>, from pipeline-deploy.sh.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "src/linkcast/ui/Dockerfile", "--build-arg", "SERVICE=${_SERVICE}", "-t", "${_IMAGE}", "."]
+images: ["${_IMAGE}"]

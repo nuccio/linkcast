@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="{{ t.lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>{{ t.title }} {{ environment }}</title>
+  <link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  <script src="{{ url_for('static', filename='page.js') }}" defer></script>
+</head>
+<body>
+{% set page = listing.page if listing else 1 %}
+<main>
+  <header>
+    <img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="36" height="36">
+    <h1>{{ t.title }}</h1>
+    <span class="environment">{{ environment }}</span>
+  </header>
+
+  <form class="add" method="post" action="{{ url_for('add') }}">
+    <input type="hidden" name="page" value="{{ page }}">
+    <label for="url">{{ t.url_label }}</label>
+    <input id="url" name="url" type="url" placeholder="https://" required>
+    <button class="primary">{{ t.add }}</button>
+  </form>
+  {% if message %}<p class="message{% if failure %} failure{% endif %}" role="status">{{ message }}</p>{% endif %}
+  {% if not listing %}<p class="message failure" role="alert">{{ t.no_list }}</p>{% endif %}
+
+  {% if listing %}
+  {% if not rows %}<p class="empty">{{ t.empty }}</p>{% endif %}
+  <ul>
+    {% for row in rows %}
+    <li class="{{ row.status }}">
+      <div class="row">
+        {% if row.status == "processed" %}
+        <button type="button" class="play" aria-label="{{ t.play }}" aria-expanded="false">
+          <svg class="triangle" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+          <svg class="bars" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h4v14H7zM13 5h4v14h-4z"/></svg>
+        </button>
+        {% elif row.status == "in_progress" %}
+        <span class="icon spinner" aria-hidden="true"></span>
+        {% elif row.status == "failed" %}
+        <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/></svg></span>
+        {% else %}
+        <span class="icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg></span>
+        {% endif %}
+        <div class="text">
+          <p class="name">
+            {% if row.href %}<a href="{{ row.href }}" target="_blank" rel="noopener noreferrer">{% endif -%}
+            {% if row.title %}{% if row.source %}<span class="source">{{ row.source }} - </span>{% endif %}<strong>{{ row.title }}</strong>{% else %}{{ row.address }}{% endif -%}
+            {% if row.href %}</a>{% endif %}
+          </p>
+          <p class="line">{{ row.line }}</p>
+        </div>
+        {% if row.status != "in_progress" %}
+        <div class="actions">
+          {% if row.status == "failed" %}
+          <form method="post" action="{{ url_for('retry', link_id=row.id) }}">
+            <input type="hidden" name="page" value="{{ page }}">
+            <button>{{ t.retry }}</button>
+          </form>
+          {% endif %}
+          <button type="button" class="trash" aria-label="{{ t.delete }}" aria-expanded="false">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M10 11v6M14 11v6M5 7l1 13h12l1-13M9 7V4h6v3"/></svg>
+          </button>
+        </div>
+        {% endif %}
+      </div>
+      {% if row.status == "processed" %}
+      <div class="player" hidden>
+        <span class="position">0:00</span>
+        <input type="range" min="0" max="{{ row.duration or 1 }}" step="1" value="0" aria-label="{{ t.seek }}">
+        <span class="total">{{ row.clock }}</span>
+        <audio preload="none" src="{{ url_for('audio', link_id=row.id) }}"></audio>
+      </div>
+      {% endif %}
+      {% if row.status != "in_progress" %}
+      <div class="confirm" hidden>
+        <p>{{ t.confirm }}</p>
+        <button type="button" class="keep">{{ t.keep }}</button>
+        <form method="post" action="{{ url_for('delete', link_id=row.id) }}">
+          <input type="hidden" name="page" value="{{ page }}">
+          <button class="danger">{{ t.delete }}</button>
+        </form>
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  <nav>
+    {% if listing.page > 1 %}<a class="button" href="{{ url_for('index', page=listing.page - 1) }}">{{ t.newer }}</a>
+    {% else %}<span class="button disabled">{{ t.newer }}</span>{% endif %}
+    <span>{{ t.position.format(page=listing.page, pages=listing.pages) }}</span>
+    {% if listing.page < listing.pages %}<a class="button" href="{{ url_for('index', page=listing.page + 1) }}">{{ t.older }}</a>
+    {% else %}<span class="button disabled">{{ t.older }}</span>{% endif %}
+  </nav>
+  {% endif %}
+</main>
+</body>
+</html>

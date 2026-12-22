@@ -1,0 +1,106 @@
+# Runbook: the web page behind IAP
+
+The web page of #15 (design #240) is two Cloud Run services of `dev`: `linkcast-ui-dev` serves the page behind [Identity-Aware Proxy](https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run) (IAP), `linkcast-ui-api-dev` is private and does the work. The accounts are `UI_SA` and `UI_API_SA` of `config/dev.env`. Each section says who runs it. Every command of the maintainer runs from the owner's terminal, at the root of the checkout on `main`, after:
+
+```bash
+set -a; source gcp.env; source config/dev.env; set +a
+```
+
+## Round 1: the maintainer, after the merge
+
+Enable IAP and create the two accounts:
+
+```bash
+gcloud services enable iap.googleapis.com --project "$PROJECT_ID"
+gcloud iam service-accounts create "$UI_SA" --project "$PROJECT_ID" --display-name="LinkCast UI (dev)"
+gcloud iam service-accounts create "$UI_API_SA" --project "$PROJECT_ID" --display-name="LinkCast UI backend (dev)"
+```
+
+The roles of the backend: Firestore, the files of `dev/` in the two buckets, and the API secret. The frontend has no role on the project.
+
+```bash
+gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/datastore.user --condition=None
+gcloud storage buckets add-iam-policy-binding "gs://${PIPELINE_BUCKET}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser --condition="title=linkcast-ui-dev-folder,expression=resource.type == 'storage.googleapis.com/Bucket' || resource.name.startsWith('projects/_/buckets/${PIPELINE_BUCKET}/objects/dev/')"
+gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser --condition="title=linkcast-ui-dev-folder,expression=resource.name.startsWith('projects/_/buckets/${BUCKET_NAME}/objects/dev/')"
+gcloud secrets add-iam-policy-binding "$API_SECRET_NAME" --project "$PROJECT_ID" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/secretmanager.secretAccessor
+```
+
+Let the worker sessions deploy with the two accounts ([agents-access.md](agents-access.md)):
+
+```bash
+for sa in "$UI_SA" "$UI_API_SA"; do
+  gcloud iam service-accounts add-iam-policy-binding "${sa}@${PROJECT_ID}.iam.gserviceaccount.com" --project "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/iam.serviceAccountUser
+done
+```
+
+Then give the go-ahead for the first deploy.
+
+## First deploy: a worker session
+
+It creates the two services, so the session waits for the go-ahead. From a clean checkout at `origin/main`:
+
+```bash
+./pipeline-deploy.sh dev workflow entry step:extraction step:feed ui-api ui
+```
+
+Expected: both services exist, and the script reports that each refuses a request with no sign-in. Later deploys name the parts that changed, for example `./pipeline-deploy.sh dev ui-api ui`. The script never turns IAP on or off and sets no access policy in agents' mode.
+
+## Round 2: the maintainer
+
+1. Let the frontend, and nothing else, call the backend:
+
+   ```bash
+   gcloud run services add-iam-policy-binding linkcast-ui-api-dev --region="$REGION" --project "$PROJECT_ID" --member="serviceAccount:${UI_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/run.invoker
+   ```
+
+2. Turn on IAP **in the console**: a project without an organization needs it the first time, because `gcloud` cannot create the OAuth client.
+   1. Cloud Run, `linkcast-ui-dev`, Security: "Require authentication", then "Identity-Aware Proxy (IAP)". Save.
+   2. "Edit policy", then "Configure in IAP", then "Configure consent screen": audience External, your address as contact.
+   3. "Auto generate credentials", then Save. There is no client id or secret to copy.
+
+3. Let IAP call the page (safe to repeat) and admit only your account. The active `gcloud` account must be the one that opens the page:
+
+   ```bash
+   PROJECT_NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
+   gcloud run services add-iam-policy-binding linkcast-ui-dev --region="$REGION" --project "$PROJECT_ID" --member="serviceAccount:service-${PROJECT_NUMBER}@gcp-sa-iap.iam.gserviceaccount.com" --role=roles/run.invoker
+   gcloud iap web add-iam-policy-binding --project "$PROJECT_ID" --region="$REGION" --resource-type=cloud-run --service=linkcast-ui-dev --member="user:$(gcloud config get account)" --role=roles/iap.httpsResourceAccessor
+   ```
+
+4. Check that IAP is on and that only your account is admitted, then print the address (for your terminal only, never for GitHub):
+
+   ```bash
+   gcloud run services describe linkcast-ui-dev --region="$REGION" --project "$PROJECT_ID" | grep -i "iap enabled"
+   gcloud iap web get-iam-policy --project "$PROJECT_ID" --region="$REGION" --resource-type=cloud-run --service=linkcast-ui-dev
+   gcloud run services describe linkcast-ui-dev --region="$REGION" --project "$PROJECT_ID" --format='value(status.url)'
+   ```
+
+5. Open the address with your account. In a private window, check that another Google account is refused.
+
+## Real run
+
+- [ ] The maintainer: add a link from the page, see it become processed, listen to it and seek, find the episode in the feed, delete it, check that it is gone from the list and from the feed, then retry a link that failed.
+- [ ] A worker session deploys `ui` again and checks that the script reports IAP on. If that deploy is refused, the maintainer deploys `ui` until this is settled.
+- [ ] A worker session reads the logs of the two services and checks that they hold no URL, title or article text.
+
+## What to expect
+
+- A link stored before #15 has no title and no duration: the page shows its URL. A link that failed at a step that no longer exists is deleted by hand.
+- The retry of a link extracted before #177 fails while its old extraction file exists: delete the link and add it again.
+- A retry uses the results of the steps that finished. After a fix to an earlier step, delete the link and add it again.
+- While `linkcast-ctl stop` keeps the entry closed, adding and retrying give the temporary error.
+
+## Rollback: the maintainer
+
+The pipeline works without the page. Remove the services, the grants, then the accounts:
+
+```bash
+gcloud run services delete linkcast-ui-dev --region="$REGION" --project "$PROJECT_ID"
+gcloud run services delete linkcast-ui-api-dev --region="$REGION" --project "$PROJECT_ID"
+gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/datastore.user --condition=None
+gcloud storage buckets remove-iam-policy-binding "gs://${PIPELINE_BUCKET}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser --all
+gcloud storage buckets remove-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser --all
+gcloud secrets remove-iam-policy-binding "$API_SECRET_NAME" --project "$PROJECT_ID" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/secretmanager.secretAccessor
+for sa in "$UI_SA" "$UI_API_SA"; do
+  gcloud iam service-accounts delete "${sa}@${PROJECT_ID}.iam.gserviceaccount.com" --project "$PROJECT_ID"
+done
+```

@@ -31,6 +31,8 @@ NAMES = {
     "WORKFLOW_SA": "linkcast-workflow-{env}",
     "ENTRY_SA": "linkcast-entry-{env}",
     "DIGEST_SA": "linkcast-digest-{env}",
+    "UI_SA": "linkcast-ui-{env}",
+    "UI_API_SA": "linkcast-ui-api-{env}",
 }
 # The account of the worker sessions (#233): only in config/dev.env.
 AGENT_NAME = "AGENT_SA"
@@ -171,7 +173,7 @@ FULL_NAME_PATTERNS = {
     "API secret": r"\blinkcast-api-secret-",
     "Notion token secret": r"\blinkcast-notion-token-",
     "service account address": (
-        r"linkcast-(?:feed|step|workflow|entry|digest)-"
+        r"linkcast-(?:feed|step|workflow|entry|digest|ui|ui-api)-"
         r"(?:dev|prod|<env>|\$\{?ENVIRONMENT\}?)@"
     ),
 }
@@ -278,7 +280,7 @@ def assigned_in(body: str) -> set[str]:
     return names
 
 
-@pytest.mark.parametrize("name", ["setup", "pipeline", "digest-reader", "digest-sender", "digest-connector", "ctl", "agents-access"])
+@pytest.mark.parametrize("name", ["setup", "pipeline", "digest-reader", "digest-sender", "digest-connector", "ctl", "agents-access", "ui"])
 def test_every_variable_a_runbook_uses_is_defined(name):
     body = read(REPO_ROOT / "infra" / f"{name}.md")
     blocks = re.findall(r"```bash\n(.*?)```", body, flags=re.DOTALL)
@@ -434,7 +436,7 @@ def pipeline_config(tmp_path: Path, env: str, text: str, extra_env=None):
         PIPELINE_DEPLOY, ["parse_assignment", "read_config"], f"read_config {env}", tmp_path,
         ["ENVIRONMENT", "MOCK_STEPS", "TTS_VOICE", "REWRITE_MODEL", "DAILY_EPISODE_LIMIT",
          "API_SECRET_NAME", "NOTION_TOKEN_SECRET", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "DIGEST_SA",
-         "FEED_SA", "FEED_TOKEN_SECRET"],
+         "FEED_SA", "FEED_TOKEN_SECRET", "UI_SA", "UI_API_SA"],
         extra_env,
     )
 
@@ -714,7 +716,7 @@ def test_the_account_column_and_the_docs_use_the_variables_not_the_names():
     # Service names (linkcast-entry-<env>, ...) stay; only the accounts are variables.
     table = read(REPO_ROOT / "docs" / "core-workflow.md")
     rows = re.findall(r"^\| `([^`]+)` \| `roles/", table, flags=re.MULTILINE)
-    assert set(rows) == {"ENTRY_SA", "DIGEST_SA", "WORKFLOW_SA", "STEP_SA", "FEED_SA", "allUsers"}
+    assert set(rows) == {"ENTRY_SA", "DIGEST_SA", "WORKFLOW_SA", "STEP_SA", "FEED_SA", "UI_SA", "UI_API_SA", "allUsers"}
     gcp = read(REPO_ROOT / "docs" / "gcp-project.md")
     assert not re.search(r"(?:[Ss]ervice accounts?|IAM roles of) [^\n]{0,12}`linkcast-", gcp)
     assert "`FEED_SA`" in gcp and "`ENTRY_SA`" in gcp

@@ -83,8 +83,8 @@ def test_one_image_serves_every_step_and_is_deployed_with_the_limits():
     assert not (PIPELINE / "dockerfiles").exists()
     text = (PIPELINE / "Dockerfile").read_text(encoding="utf-8")
     assert 'linkcast.pipeline.${STEP:?STEP is not set}:create_app()' in text
-    build = command(script_code(), "if gcloud builds submit")
-    assert "linkcast-pipeline:${COMMIT}" in build and "_DOCKERFILE" not in build
+    build = command(script_code(), "build_image \"_IMAGE=${IMAGE_REPO}/linkcast-pipeline:")
+    assert "linkcast-pipeline:${COMMIT}" in build and "_DOCKERFILE" not in script_code()
     assert script_code().count("gcloud builds submit") == 1
     assert "src/linkcast/pipeline/Dockerfile" in (PIPELINE / "cloudbuild.yaml").read_text(encoding="utf-8")
     deploy = command(script_code(), 'gcloud run deploy "linkcast-step-')
@@ -92,8 +92,8 @@ def test_one_image_serves_every_step_and_is_deployed_with_the_limits():
     assert '--concurrency="$STEP_CONCURRENCY"' in deploy
     assert '--image="${IMAGE_REPO}/linkcast-pipeline:${COMMIT}"' in deploy and "STEP=${step}@" in deploy
     # The step services are private; agents' mode sets no invoker policy (#233).
-    assert "${invoker_args[@]" in deploy and "--allow-unauthenticated" not in deploy
-    assert 'invoker_args=("--no-allow-unauthenticated")' in script_code()
+    assert "${INVOKER_ARGS[@]" in deploy and "--allow-unauthenticated" not in deploy
+    assert 'INVOKER_ARGS=("--no-allow-unauthenticated")' in script_code()
     # The entry is the only public service of the pipeline (#3).
     entry = command(script_code(), 'gcloud run deploy "linkcast-entry-')
     assert "--no-allow-unauthenticated" not in entry
@@ -140,7 +140,7 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
         "DAILY_EPISODE_LIMIT", "TTS_VOICE", "REWRITE_MODEL", "FEED_TITLE", "DIGEST_MAX_ITEMS", "NOTION_VERSION",
         # The names of the secrets and of the service accounts (#179).
         "FEED_TOKEN_SECRET", "API_SECRET_NAME", "NOTION_TOKEN_SECRET",
-        "FEED_SA", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "DIGEST_SA",
+        "FEED_SA", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "DIGEST_SA", "UI_SA", "UI_API_SA",
     ]
     limits = {"dev": "50", "prod": "20"}  # decided by the maintainer on #14
     for env in ("dev", "prod"):
@@ -505,7 +505,7 @@ def test_digest_reader_is_a_part_on_request_only():
     default = body[body.index("if (( $# == 0 )); then") : body.index("fi", body.index("if (( $# == 0 )); then"))]
     assert "DEPLOY_DIGEST" not in default
     assert "digest-reader)" in body and "DEPLOY_DIGEST=1" in body
-    assert "if (( count > 0 || DEPLOY_ENTRY || DEPLOY_DIGEST )); then" in body
+    assert "if (( count > 0 || DEPLOY_ENTRY || DEPLOY_DIGEST || DEPLOY_UI_API || DEPLOY_UI )); then" in body
 
 
 def test_digest_reader_is_refused_in_prod_before_any_gcloud_call():
@@ -679,14 +679,14 @@ def test_agents_mode_never_touches_apis_buckets_or_invoker_policy():
     assert '--service-account "projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in build
     assert '--gcs-source-staging-dir "gs://${PIPELINE_BUCKET}/dev/build/source"' in build
     assert '--gcs-log-dir "gs://${PIPELINE_BUCKET}/dev/build/logs"' in build
-    assert '${build_args[@]+"${build_args[@]}"}' in build
+    assert '${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"}' in function("build_image")
     cleanup = function("cleanup")
     assert cleanup.index("if (( ! AGENTS )); then") < cleanup.index("gcloud storage rm")
     assert "--build-service-account" in function("step_deploy")
     assert '"projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in function("step_deploy")
     # NEED_BUILD_API and the project number are the owner's (parse_parts sets the first).
-    assert "if [[ -n $SEL_STEPS ]] && (( ! AGENTS )); then" in build
-    assert "if (( ! AGENTS )); then\n    if (( count > 0 || DEPLOY_ENTRY || DEPLOY_DIGEST )); then" in function("parse_parts")
+    assert "if { [[ -n $SEL_STEPS ]] || (( DEPLOY_UI_API || DEPLOY_UI )); } && (( ! AGENTS )); then" in build
+    assert "if (( ! AGENTS )); then\n    if (( count > 0 || DEPLOY_ENTRY || DEPLOY_DIGEST || DEPLOY_UI_API || DEPLOY_UI )); then" in function("parse_parts")
 
 
 def test_agents_mode_refuses_the_digest_reader_and_prod():
@@ -719,3 +719,84 @@ def test_agents_mode_refuses_when_the_active_account_is_not_the_agents_google_ac
             message = line.split("die ", 1)[1]
             assert "$" not in message, line
     assert "AGENT_GOOGLE_ACCOUNT) AGENT_GOOGLE_ACCOUNT=$value ;;" in function("read_setup")
+
+
+# ------------------------------- retry and metadata in the workflow (#15)
+
+
+def workflow_step(name: str) -> str:
+    text = WORKFLOW.read_text(encoding="utf-8")
+    start = text.index(f"\n    - {name}:\n")
+    end = re.search(r"\n    - \w+:\n", text[start + 1 :])
+    return text[start : start + 1 + end.start()]
+
+
+def test_a_retry_first_writes_only_if_the_link_has_not_changed():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    claim = workflow_step("claim_link")
+    assert "currentDocument:\n            updateTime: '${args.update_time}'" in claim
+    assert "fieldPaths: [status, execution, error, updated]" in claim
+    # A failed condition ends the execution there: no handler, so no finish, file or row.
+    assert "try:" not in claim and "except:" not in claim
+    before = text[: text.index("- claim_link:")].split("\nrun_step:")[0]
+    for write in ("put_file", "createDocument", "patch_link", "call: track", "call: finish"):
+        assert write not in before, write
+    assert text.index("- claim_link:") < text.index("- write_request:")
+
+
+def test_a_new_link_is_unchanged_and_a_retry_creates_no_document():
+    assert "next: read_link" in workflow_step("which_run")
+    assert '"link_id" in args' in workflow_step("init")
+    assert "next: check_link" in workflow_step("has_document")
+    for needle in ("args.url", "args.brief", "uuid.generate", "next: prepare"):
+        assert needle in workflow_step("new_link"), needle
+
+
+def test_metadata_is_saved_by_key():
+    text = WORKFLOW.read_text(encoding="utf-8")
+    body = text[text.index("\nsave_metadata:") : text.index("\nfinish:")]
+    assert 'list.concat(mask, "metadata." + key)' in body
+    assert "mask: '${mask}'" in body and "mask: [metadata]" not in body
+
+
+# ------------------------------------------- the two services of the web page (#15)
+
+
+UI_PARTS = ["ui-api", "ui"]
+
+
+def test_the_web_page_is_deployed_only_on_request_and_only_to_dev():
+    usage = re.search(r'^USAGE="(.*)"$', script_code(), flags=re.MULTILINE).group(1)
+    assert "[ui-api] [ui]" in usage
+    body = parse_parts_body()
+    assert "ui-api | ui)" in body and "the web page is deployed to dev only" in body
+    # The default run names no web page part.
+    default = body[body.index("if (( $# == 0 ))") : body.index("for part in")]
+    assert "DEPLOY_UI" not in default
+
+
+def test_the_backend_is_deployed_before_the_frontend():
+    deploy = function("step_deploy")
+    assert deploy.index("deploy_ui_service ui-api ") < deploy.index("deploy_ui_service ui ")
+    assert 'service_url "linkcast-ui-api-${ENVIRONMENT}"' in deploy
+
+
+def test_the_script_never_turns_iap_on_or_off_and_checks_both_addresses():
+    code = script_code()
+    assert "--iap" not in code and "--no-iap" not in code and "iam-policy-binding" not in code
+    assert "Iap Enabled: true" in code
+    assert 'deploy_ui_service ui-api "$UI_API_SA" /links' in code and 'deploy_ui_service ui "$UI_SA" /' in code
+    body = function("deploy_ui_service")
+    assert "check_closed" in body and "${INVOKER_ARGS[@]" in body and "--allow-unauthenticated" not in body
+    assert "--min-instances=0 --max-instances=1 --max=1 --concurrency=8" in body
+    assert "--memory=512Mi --cpu=1" in body
+    closed = function("check_closed")
+    assert "curl" in closed and "-L" not in closed and '$code != 2*' in closed
+
+
+def test_the_web_page_has_one_recipe_and_two_images():
+    folder = REPO_ROOT / "src" / "linkcast" / "ui"
+    assert "linkcast.ui.${UI_SERVICE" in (folder / "Dockerfile").read_text(encoding="utf-8")
+    assert "SERVICE=${_SERVICE}" in (folder / "cloudbuild.yaml").read_text(encoding="utf-8")
+    for part, service in (("ui-api", "backend"), ("ui", "frontend")):
+        assert f"linkcast-{part}:${{COMMIT}},_SERVICE={service}" in script_code()

@@ -158,7 +158,7 @@ Worker sessions whose preset sets `CLOUDSDK_CONFIG` to the agents' gcloud config
 
 | Action | Rule |
 |---|---|
-| `./gcp-deploy.sh dev`, `./pipeline-deploy.sh dev [workflow] [entry] [step:<name>]`, with the checkout at `origin/main` | no stop |
+| `./gcp-deploy.sh dev`, `./pipeline-deploy.sh dev [workflow] [entry] [ui-api] [ui] [step:<name>]`, with the checkout at `origin/main` | no stop, except the first deploy of a service that does not exist yet: it creates a resource, so the worker waits for the maintainer's go-ahead |
 | `./pipeline-deploy.sh … digest-reader`, any deploy to `prod` | hard stop (the maintainer's) |
 | A deploy without the scripts (`gcloud run deploy`, `workflows deploy`, `run services update` or `delete`, `builds submit` by hand) | hard stop |
 | Reading: `gcloud logging read`, `run services describe`, `workflows executions list/describe`, `builds list/log`, `gcloud storage ls/cat`; writing a new object under `dev/` (a test file) | no stop |

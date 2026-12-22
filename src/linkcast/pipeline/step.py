@@ -2,8 +2,8 @@
 
 ``POST /`` with ``{"link_id", "input", "attempt"}``: the step reads
 the input file, writes ``<environment>/<step>/<link id>.txt`` and answers
-``200`` with ``{"output": <object name>}`` (plus ``"metadata"``, flat numbers and booleans, when the
-step sets ``ctx.metadata``), or an error with ``{"error": <reason>}``.
+``200`` with ``{"output": <object name>}`` (plus ``"metadata"``, flat numbers, booleans and short texts,
+when the step sets ``ctx.metadata``), or an error with ``{"error": <reason>}``.
 A real step writes its output only if it does not exist; when another attempt
 wrote it first, the answer names that file. A step writes nothing else: no
 status and no tracking. Error reasons never
@@ -14,6 +14,7 @@ import os
 import re
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 
 import httpx
 from google.api_core import exceptions as google_exceptions
@@ -52,8 +53,8 @@ class StepContext:
     input_name: str
     url: str
     brief: str
-    # Numbers and booleans a real step records about the episode; the answer
-    # carries them as "metadata" and the workflow stores them in Firestore.
+    # Numbers, booleans and short texts a real step records about the link; the
+    # answer carries them as "metadata" and the workflow stores them in Firestore.
     metadata: dict = field(default_factory=dict)
 
     def read_input(self) -> bytes:
@@ -68,6 +69,17 @@ class StepContext:
             return read_text(self.bucket, name)
         except google_exceptions.GoogleAPICallError as exc:
             raise api_error(exc, what) from None
+
+
+def source_name(site: str | None, url: str) -> str:
+    """The source of an article: the site name, else the host of the URL without ``www.``."""
+    name = " ".join((site or "").split())
+    if not name:
+        try:
+            name = (urlsplit(url).hostname or "").removeprefix("www.")
+        except ValueError:
+            name = ""
+    return name
 
 
 def read_text(bucket, name: str) -> str | None:

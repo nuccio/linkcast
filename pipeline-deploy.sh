@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Deploys one environment of the pipeline (dev or prod): builds the one step image
 # (shared by the five steps) with Cloud Build, deploys the five step services, the
-# workflow and the entry function, runs the checks and cleans up. Run by the
+# workflow and the entry function, runs the checks and cleans up. On request it
+# deploys the two services of the web page (#15, infra/ui.md). Run by the
 # maintainer, in a terminal, for dev or prod; a worker session runs it for dev
 # only, in agents' mode (set when AGENT_ROLE is set); see "Pipeline" in
 # infra/pipeline.md and "GCP access of the sessions" in
 # docs/maintainer-agent-workflow.md.
-# Usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [digest-reader] [step:<name>]...
-# With no part it deploys everything but the digest reader; with parts, only
-# those. The digest reader (#151) is deployed only when named, and only to dev
+# Usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [digest-reader] [ui-api] [ui] [step:<name>]...
+# With no part it deploys everything but the digest reader and the web page; with
+# parts, only those. The web page parts, ui-api (the backend, deployed first) and
+# ui, are deployed only when named, and only to dev. The script never turns IAP
+# on or off. The digest reader (#151) is deployed only when named, and only to dev
 # until its prod values are agreed; see infra/digest-reader.md.
 #
 # Agents' mode: dev only, never the digest reader; it refuses unless gcloud
@@ -17,7 +20,8 @@
 # enables, disables or lists APIs; builds run as AGENT_SA with their source and
 # logs under dev/build/ of the pipeline bucket, and the entry function's source
 # deploy builds as AGENT_SA; it sets no invoker policy (no --allow-unauthenticated
-# and no --no-allow-unauthenticated), so it updates only services that exist.
+# and no --no-allow-unauthenticated), so it updates only services that exist,
+# except ui-api and ui, whose first deploy creates them, private.
 #
 # The script never logs in or out. It prints step names, statuses, exit codes,
 # API names, the image tag (the commit) and the revision names, and nothing else.
@@ -68,6 +72,8 @@ STEP_SA=""
 WORKFLOW_SA=""
 ENTRY_SA=""
 DIGEST_SA=""
+UI_SA=""
+UI_API_SA=""
 P_NAME=""
 P_VALUE=""
 DIGEST_PARENT_PAGE_ID=""
@@ -77,14 +83,18 @@ STEP_URL_REWRITE=""
 STEP_URL_AUDIO=""
 STEP_URL_MP3=""
 STEP_URL_FEED=""
+BUILD_ARGS=()
+INVOKER_ARGS=()
 STEPS="extraction rewrite audio mp3 feed"
-USAGE="usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [digest-reader] [step:extraction|step:rewrite|step:audio|step:mp3|step:feed]..."
+USAGE="usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [digest-reader] [ui-api] [ui] [step:extraction|step:rewrite|step:audio|step:mp3|step:feed]..."
 # What to deploy: everything unless parts are given (see parse_parts).
 SEL_STEPS=""
 DEPLOY_WORKFLOW=0
 DEPLOY_ENTRY=0
 DEPLOY_DIGEST=0
-# Cloud Build is needed to build the step image and by the deploy from source.
+DEPLOY_UI_API=0
+DEPLOY_UI=0
+# Cloud Build is needed to build the images and by the deploy from source.
 NEED_BUILD_API=0
 PROJECT_NUMBER=""
 CHECK_FAILED=0
@@ -185,6 +195,9 @@ step_terminal() {
     [[ $1 == "dev" ]] || die "agents' mode deploys dev only"
   fi
   parse_parts "$@"
+  if (( DEPLOY_UI_API || DEPLOY_UI )); then
+    type -P curl >/dev/null 2>&1 || die "missing tool: curl"
+  fi
 }
 
 parse_parts() {
@@ -206,6 +219,10 @@ parse_parts() {
         [[ $env == "dev" ]] || die "the digest reader is deployed to dev only until the prod values are agreed (#151)"
         DEPLOY_DIGEST=1
         ;;
+      ui-api | ui)
+        [[ $env == "dev" ]] || die "the web page is deployed to dev only"
+        if [[ $part == "ui" ]]; then DEPLOY_UI=1; else DEPLOY_UI_API=1; fi
+        ;;
       step:*)
         name=${part#step:}
         [[ $name =~ ^[a-z0-9]+$ ]] || die "$USAGE"
@@ -219,16 +236,16 @@ parse_parts() {
     count=$((count + 1))
   done
   # Counter: the checks, the services (build and deploy each), the workflow, the
-  # entry function, the digest reader and its job and, when Cloud Build is used
-  # by the maintainer, enabling and cleanup. Agents' mode touches no API and
+  # entry function, the digest reader and its job, the services of the web page
+  # (build and deploy each) and, when Cloud Build is used by the maintainer, enabling and cleanup. Agents' mode touches no API and
   # reads no project number.
-  PROGRESS_TOTAL=$((1 + 2 * count + DEPLOY_WORKFLOW + DEPLOY_ENTRY + 2 * DEPLOY_DIGEST))
+  PROGRESS_TOTAL=$((1 + 2 * count + DEPLOY_WORKFLOW + DEPLOY_ENTRY + 2 * DEPLOY_DIGEST + 2 * DEPLOY_UI_API + 2 * DEPLOY_UI))
   if (( ! AGENTS )); then
-    if (( count > 0 || DEPLOY_ENTRY || DEPLOY_DIGEST )); then
+    if (( count > 0 || DEPLOY_ENTRY || DEPLOY_DIGEST || DEPLOY_UI_API || DEPLOY_UI )); then
       NEED_BUILD_API=1
       PROGRESS_TOTAL=$((PROGRESS_TOTAL + 2))
     fi
-    if (( count > 0 )); then
+    if (( count > 0 || DEPLOY_UI_API || DEPLOY_UI )); then
       PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1)) # reading the project number
     fi
   fi
@@ -257,6 +274,12 @@ step_confirm() {
   if (( DEPLOY_DIGEST )); then
       say "  - the digest reader function and its daily scheduler job"
   fi
+  if (( DEPLOY_UI_API )); then
+      say "  - the backend of the web page"
+  fi
+  if (( DEPLOY_UI )); then
+      say "  - the frontend of the web page"
+  fi
   say "It then runs the checks."
   if (( AGENTS )); then
     say "It runs as the agents' account, and it never logs in or out of gcloud."
@@ -265,7 +288,7 @@ step_confirm() {
   if (( NEED_BUILD_API )); then
     say "It then deletes the Cloud Build buckets."
   fi
-  if [[ -n $SEL_STEPS ]]; then
+  if [[ -n $SEL_STEPS ]] || (( DEPLOY_UI_API || DEPLOY_UI )); then
     say "It also deletes the Cloud Build logs bucket of the project."
   fi
   say "It never logs in or out of gcloud."
@@ -405,7 +428,7 @@ read_config() {
         [[ $value =~ $secret_pattern ]] || die "$name in $file has an invalid form (lower-case letters, digits and hyphens)"
         printf -v "$name" '%s' "$value"
         ;;
-      FEED_SA | STEP_SA | WORKFLOW_SA | ENTRY_SA | DIGEST_SA | AGENT_SA)
+      FEED_SA | STEP_SA | WORKFLOW_SA | ENTRY_SA | DIGEST_SA | UI_SA | UI_API_SA | AGENT_SA)
         [[ $value =~ $account_pattern ]] || die "$name in $file has an invalid form (lower-case letters, digits and hyphens)"
         printf -v "$name" '%s' "$value"
         ;;
@@ -414,7 +437,7 @@ read_config() {
   done <"$file"
   [[ $ENVIRONMENT == "$1" ]] || die "ENVIRONMENT in $file is not $1"
   local required
-  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE REWRITE_MODEL DIGEST_MAX_ITEMS NOTION_VERSION API_SECRET_NAME NOTION_TOKEN_SECRET STEP_SA WORKFLOW_SA ENTRY_SA DIGEST_SA; do
+  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE REWRITE_MODEL DIGEST_MAX_ITEMS NOTION_VERSION API_SECRET_NAME NOTION_TOKEN_SECRET STEP_SA WORKFLOW_SA ENTRY_SA DIGEST_SA UI_SA UI_API_SA; do
     [[ -n ${!required} ]] || die "$required is missing in $file"
   done
   [[ $DAILY_EPISODE_LIMIT =~ ^[1-9][0-9]*$ ]] || die "DAILY_EPISODE_LIMIT in $file is not a positive integer"
@@ -455,10 +478,10 @@ step_build() {
   # Agents' mode never touches the APIs: Cloud Build stays enabled (setup step 3
   # of infra/agents-access.md). Builds run as the agents' account, with their
   # source and logs under dev/build/ of the pipeline bucket.
-  local build_args=()
+  BUILD_ARGS=()
   if (( AGENTS )); then
     CHANGING=1
-    build_args=(
+    BUILD_ARGS=(
       --service-account "projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"
       --gcs-source-staging-dir "gs://${PIPELINE_BUCKET}/dev/build/source"
       --gcs-log-dir "gs://${PIPELINE_BUCKET}/dev/build/logs"
@@ -471,7 +494,7 @@ step_build() {
       || die "could not enable the Cloud Build API"
     progress_done
   fi
-  if [[ -n $SEL_STEPS ]] && (( ! AGENTS )); then
+  if { [[ -n $SEL_STEPS ]] || (( DEPLOY_UI_API || DEPLOY_UI )); } && (( ! AGENTS )); then
     progress "Reading the project number (a few seconds)..."
     local number
     number=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)' 2>/dev/null) \
@@ -484,25 +507,79 @@ step_build() {
   ( umask 022; git archive HEAD | tar -x -C "$SRC" )
   # One image for every step: the step is chosen at deploy time with the variable STEP.
   if [[ -n $SEL_STEPS ]]; then
-    local attempts=0
     progress "Building image linkcast-pipeline:${COMMIT} (usually 1-2 minutes)..."
-    say "log: $LOGDIR/build.log"
-    while true; do
-      if gcloud builds submit "$SRC" --config "$SRC/src/linkcast/pipeline/cloudbuild.yaml" \
-        --substitutions="_IMAGE=${IMAGE_REPO}/linkcast-pipeline:${COMMIT}" \
-        --region "$REGION" --project "$PROJECT_ID" ${build_args[@]+"${build_args[@]}"} >"$LOGDIR/build.log" 2>&1; then
-        break
-      fi
-      if grep -q 'PERMISSION_DENIED' "$LOGDIR/build.log" && (( attempts < 3 )); then
-        attempts=$((attempts + 1))
-        say "build: PERMISSION_DENIED right after enabling the API; retry $attempts of 3 in 60 seconds"
-        sleep 60
-      else
-        die "the build of the step image failed"
-      fi
-    done
+    build_image "_IMAGE=${IMAGE_REPO}/linkcast-pipeline:${COMMIT}" src/linkcast/pipeline/cloudbuild.yaml build.log
     progress_done
   fi
+  # One recipe for the two services of the web page, one image each.
+  if (( DEPLOY_UI_API )); then
+    progress "Building image linkcast-ui-api:${COMMIT} (usually 1-2 minutes)..."
+    build_image "_IMAGE=${IMAGE_REPO}/linkcast-ui-api:${COMMIT},_SERVICE=backend" src/linkcast/ui/cloudbuild.yaml build-ui-api.log
+    progress_done
+  fi
+  if (( DEPLOY_UI )); then
+    progress "Building image linkcast-ui:${COMMIT} (usually 1-2 minutes)..."
+    build_image "_IMAGE=${IMAGE_REPO}/linkcast-ui:${COMMIT},_SERVICE=frontend" src/linkcast/ui/cloudbuild.yaml build-ui.log
+    progress_done
+  fi
+}
+
+build_image() {
+  # One build with Cloud Build: the substitutions, the configuration and the log.
+  local substitutions=$1 config=$2 log="$LOGDIR/$3" attempts=0
+  say "log: $log"
+  while true; do
+    if gcloud builds submit "$SRC" --config "$SRC/$config" \
+      --substitutions="$substitutions" \
+      --region "$REGION" --project "$PROJECT_ID" ${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"} >"$log" 2>&1; then
+      break
+    fi
+    if grep -q 'PERMISSION_DENIED' "$log" && (( attempts < 3 )); then
+      attempts=$((attempts + 1))
+      say "build: PERMISSION_DENIED right after enabling the API; retry $attempts of 3 in 60 seconds"
+      sleep 60
+    else
+      die "the build of the image failed"
+    fi
+  done
+}
+
+service_url() {
+  local url
+  url=$(gcloud run services describe "$1" --region "$REGION" --project "$PROJECT_ID" \
+    --format='value(status.url)' 2>/dev/null) || die "could not read the address of $1"
+  [[ -n $url ]] || die "the address of $1 is empty"
+  printf '%s' "$url"
+}
+
+check_closed() {
+  # A request with no sign-in must not get in: the service and the path to call.
+  local url code
+  url=$(service_url "$1")
+  code=$(curl -s -o /dev/null -m 60 -w '%{http_code}' "${url}$2") || die "could not call $1"
+  [[ $code != 2* ]] || die "$1 answers a request with no sign-in"
+  say "check ok: $1 refuses a request with no sign-in ($code)"
+}
+
+deploy_ui_service() {
+  # One service of the web page: ui or ui-api, its account, a path to call, then its own settings.
+  # The invoker policy and IAP are the maintainer's (infra/ui.md): nothing here names IAP.
+  local part=$1 account=$2 path=$3 name="linkcast-$1-${ENVIRONMENT}"
+  shift 3
+  progress "Deploying the service $name (usually 1-2 minutes)..."
+  say "log: $LOGDIR/deploy-$part.log"
+  gcloud run deploy "$name" \
+    --image="${IMAGE_REPO}/linkcast-${part}:${COMMIT}" \
+    --region="$REGION" --project "$PROJECT_ID" \
+    --service-account="${account}@${PROJECT_ID}.iam.gserviceaccount.com" \
+    ${INVOKER_ARGS[@]+"${INVOKER_ARGS[@]}"} "$@" \
+    --timeout=300 \
+    --min-instances=0 --max-instances=1 --max=1 --concurrency=8 \
+    --memory=512Mi --cpu=1 --cpu-throttling \
+    </dev/null >"$LOGDIR/deploy-$part.log" 2>&1 || die "the deploy of $name failed"
+  check_live_maxima "$name" 1
+  check_closed "$name" "$path"
+  progress_done
 }
 
 fill_missing_urls() {
@@ -538,13 +615,15 @@ step_deploy() {
   STEP="deploy"
   local step url concurrency
   # The invoker policy is the maintainer's: agents' mode sets none, so it
-  # updates only services that exist.
-  local invoker_args=() entry_invoker_args=("--allow-unauthenticated") entry_build_args=()
+  # updates only services that exist, except ui-api and ui, whose first deploy
+  # creates them, private.
+  local entry_invoker_args=("--allow-unauthenticated") entry_build_args=()
+  INVOKER_ARGS=()
   if (( AGENTS )); then
     entry_invoker_args=()
     entry_build_args=(--build-service-account "projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com")
   else
-    invoker_args=("--no-allow-unauthenticated")
+    INVOKER_ARGS=("--no-allow-unauthenticated")
   fi
   for step in $SEL_STEPS; do
     progress "Deploying the service linkcast-step-${step}-${ENVIRONMENT} and reading it back (usually 1-2 minutes)..."
@@ -553,7 +632,7 @@ step_deploy() {
       --image="${IMAGE_REPO}/linkcast-pipeline:${COMMIT}" \
       --region="$REGION" --project "$PROJECT_ID" \
       --service-account="${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-      ${invoker_args[@]+"${invoker_args[@]}"} \
+      ${INVOKER_ARGS[@]+"${INVOKER_ARGS[@]}"} \
       --set-env-vars="^@^STEP=${step}@ENVIRONMENT=${ENVIRONMENT}@MOCK_STEPS=${MOCK_STEPS}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@TTS_VOICE=${TTS_VOICE}@REWRITE_MODEL=${REWRITE_MODEL}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}" \
       --timeout=600 \
       --min-instances=0 --max-instances="$STEP_MAX_INSTANCES" --max="$STEP_MAX_INSTANCES" --concurrency="$STEP_CONCURRENCY" \
@@ -654,6 +733,28 @@ step_deploy() {
       --max-retry-attempts=0 --attempt-deadline=320s \
       </dev/null >"$LOGDIR/scheduler-digest-reader.log" 2>&1 || die "the $action of the scheduler job failed"
     progress_done
+  fi
+
+  # The backend goes first: the frontend reads its address.
+  if (( DEPLOY_UI_API )); then
+    local entry_url
+    entry_url=$(service_url "linkcast-entry-${ENVIRONMENT}")
+    deploy_ui_service ui-api "$UI_API_SA" /links \
+      --set-secrets="API_SECRET=${API_SECRET_NAME}:latest" \
+      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@ENTRY_URL=${entry_url}@DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}"
+  fi
+  if (( DEPLOY_UI )); then
+    local api_url description
+    api_url=$(service_url "linkcast-ui-api-${ENVIRONMENT}")
+    deploy_ui_service ui "$UI_SA" / \
+      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@API_URL=${api_url}"
+    description=$(gcloud run services describe "linkcast-ui-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" 2>/dev/null) \
+      || die "could not read the frontend"
+    if [[ $description == *"Iap Enabled: true"* ]]; then
+      say "IAP is on for the frontend"
+    else
+      say "IAP is off for the frontend: see infra/ui.md"
+    fi
   fi
 }
 

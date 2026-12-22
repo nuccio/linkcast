@@ -1,0 +1,27 @@
+# The one recipe of the two services of the web page (#15): the build argument
+# SERVICE (frontend or backend) chooses which. Built with src/linkcast/ui/cloudbuild.yaml
+# from the repository root, once per image (linkcast-ui and linkcast-ui-api).
+FROM python:3.13-slim
+
+RUN pip install --no-cache-dir uv==0.11.17
+
+ENV PYTHONUNBUFFERED=1 \
+    UV_COMPILE_BYTECODE=1 \
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    PATH="/opt/venv/bin:$PATH"
+
+WORKDIR /app
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev
+
+COPY src ./src
+ENV PYTHONPATH=/app/src
+
+RUN useradd --system --no-create-home linkcast
+USER linkcast
+
+ARG SERVICE
+ENV UI_SERVICE=$SERVICE
+
+# Cloud Run sets PORT. No access log: the service writes its own, without addresses.
+CMD exec gunicorn --log-level info --no-control-socket --bind "0.0.0.0:${PORT:-8080}" --workers 1 --threads 8 --timeout 300 "linkcast.ui.${UI_SERVICE:?SERVICE was not set at build time}.app:create_app()"
