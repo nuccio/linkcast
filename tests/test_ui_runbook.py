@@ -53,3 +53,12 @@ def test_iap_is_given_on_the_frontend_and_only_removed_on_the_backend():
     assert any("add-iam-policy-binding" in c and "--service=linkcast-ui-dev " in c for c in commands)
     backend = [c for c in commands if "--service=linkcast-ui-api-dev" in c]
     assert len(backend) == 1 and "remove-iam-policy-binding" in backend[0]
+
+
+def test_the_bookmark_sends_only_the_address_and_holds_no_token():
+    lines = [line.strip() for line in body().splitlines() if "javascript:" in line]
+    assert lines == [
+        "javascript:void(window.open('https://<ADDRESS>/?url='+encodeURIComponent(location.href),'_blank','noreferrer'))"
+    ]
+    section = body()[body().index("## The bookmark") :]
+    assert section.index("`linkcast-ui-address`") < section.index("javascript:")

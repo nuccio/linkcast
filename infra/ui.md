@@ -91,11 +91,28 @@ Expected: both services exist, and the script reports that each refuses a reques
 
 6. Open the address with your account. In a private window, check that another Google account is refused.
 
+## The bookmark: the maintainer
+
+A bookmark in Safari opens the page in a new tab with the address of the article being read already in the field (#253). Nothing is added until you press "Add link". The bookmark holds no token: IAP asks for the sign-in when it is needed.
+
+1. Before the deploy of `ui` that reads the address, add the Logging exclusion `linkcast-ui-address` ([setup.md, step 3](setup.md#addresses-sent-to-the-web-page)). Without it, the request log keeps the addresses of the articles.
+2. Replace `<ADDRESS>` in this text with the address of the page (step 4 of "Round 2"), without `https://` and without a final `/`. Keep the result out of GitHub.
+
+   ```text
+   javascript:void(window.open('https://<ADDRESS>/?url='+encodeURIComponent(location.href),'_blank','noreferrer'))
+   ```
+
+3. **Safari on the Mac.** Add any page to the bookmarks. In "Bookmarks", "Edit Bookmarks", rename it "LinkCast" and replace its address with the text.
+4. **Safari on the iPhone.** With iCloud syncing Safari, the bookmark of the Mac is already there. Otherwise copy the text, add any page to the bookmarks, then edit that bookmark and replace its address with the text.
+
+If the field is empty, the address was not an `http` or `https` one. A very long address (about 4,000 characters once encoded) is refused with an error: paste it by hand.
+
 ## Real run
 
 - [ ] The maintainer: add a link from the page, see it become processed, listen to it and seek, find the episode in the feed, delete it, check that it is gone from the list and from the feed, then retry a link that failed.
+- [ ] The maintainer: use the bookmark on the Mac and on the iPhone, on an ordinary article, on a GitHub page and on an address with parameters, once signed in and once signed out. The whole address is in the field, and nothing is added before "Add link".
 - [ ] A worker session deploys `ui` again and checks that the script reports IAP on. If that deploy is refused, the maintainer deploys `ui` until this is settled.
-- [ ] A worker session reads the logs of the two services and checks that they hold no URL, title or article text.
+- [ ] A worker session reads the logs of the two services and checks that they hold no URL, title or article text. For the bookmark, it searches the request log of the frontend for the host of a test article, also after a sign-in.
 
 ## What to expect
 
@@ -107,7 +124,7 @@ Expected: both services exist, and the script reports that each refuses a reques
 
 ## Rollback: the maintainer
 
-The pipeline works without the page. Remove the services, the grants, then the accounts:
+The pipeline works without the page. Delete the bookmark, remove the services, the grants, then the accounts:
 
 ```bash
 gcloud run services delete linkcast-ui-dev --region="$REGION" --project "$PROJECT_ID"
@@ -120,3 +137,5 @@ for sa in "$UI_SA" "$UI_API_SA"; do
   gcloud iam service-accounts delete "${sa}@${PROJECT_ID}.iam.gserviceaccount.com" --project "$PROJECT_ID"
 done
 ```
+
+Last, delete the Logging exclusion `linkcast-ui-address` from the `_Default` sink, in the console.

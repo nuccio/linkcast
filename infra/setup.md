@@ -121,6 +121,28 @@ An equivalent form of the last line is `log_id("run.googleapis.com/requests")`.
 
 Expected: the exclusion is listed on the `_Default` sink, enabled. The service's own one-line logs (route, status, size, user agent; never the path) are in a different log and are not excluded. If this step is missed and the service has already been used, the token is in the logs: regenerate it (see "Regenerating the token").
 
+### Addresses sent to the web page
+
+The bookmark of the web page ([ui.md](ui.md), `dev` only) puts the address of an article in the URL of a request. Add a second exclusion to the same sink before deploying the page that reads it. The other requests of the page stay in the log.
+
+- Name: `linkcast-ui-address`
+- Filter:
+
+```text
+resource.type="cloud_run_revision"
+resource.labels.service_name="linkcast-ui-dev"
+logName="projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests"
+httpRequest.requestUrl=~"url(=|%3D)"
+```
+
+This line prints it with the real project id, for your terminal only:
+
+```bash
+printf '%s\n' 'resource.type="cloud_run_revision"' 'resource.labels.service_name="linkcast-ui-dev"' "logName=\"projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests\"" 'httpRequest.requestUrl=~"url(=|%3D)"'
+```
+
+Expected: both exclusions are listed on the `_Default` sink, enabled.
+
 ## Step 4: Service account
 
 ```bash
@@ -511,7 +533,7 @@ gcloud firestore databases delete --database='(default)'
 gcloud iam service-accounts delete "${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"
 ```
 
-Then in the console: delete the Logging exclusion `linkcast-request-log` from the `_Default` sink, delete the budget, and optionally disable the APIs enabled in step 2 (Cloud Trace cannot be disabled while Cloud Scheduler is enabled, see [SECURITY.md](../SECURITY.md)). The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.
+Then in the console: delete the Logging exclusions `linkcast-request-log` and `linkcast-ui-address` from the `_Default` sink, delete the budget, and optionally disable the APIs enabled in step 2 (Cloud Trace cannot be disabled while Cloud Scheduler is enabled, see [SECURITY.md](../SECURITY.md)). The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.
 
 At the end, delete the local files that held the real values:
 
