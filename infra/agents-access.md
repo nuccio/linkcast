@@ -18,7 +18,7 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
 
    The last line stops here if the variable is empty: the grant in step 6 would silently do nothing and the login in step 7 would use the wrong browser account.
 
-2. Create the service account and give it the project roles, and the right to act as the runtime accounts and as itself (the builds run as `AGENT_SA`):
+2. Create the service account and give it the project roles, and the right to act as the runtime accounts and as itself (the builds run as `AGENT_SA`). The two accounts of the web page, `UI_SA` and `UI_API_SA`, are created later: their grant is in [ui.md](ui.md):
 
    ```bash
    gcloud iam service-accounts create "$AGENT_SA" --project "$PROJECT_ID" --display-name="LinkCast agent sessions (dev)"
@@ -144,7 +144,7 @@ gcloud storage buckets remove-iam-policy-binding "gs://run-sources-${PROJECT_ID}
 for repo in linkcast cloud-run-source-deploy; do
   gcloud artifacts repositories remove-iam-policy-binding "$repo" --location="$REGION" --project "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/artifactregistry.writer
 done
-for sa in "$FEED_SA" "$STEP_SA" "$WORKFLOW_SA" "$ENTRY_SA"; do
+for sa in "$FEED_SA" "$STEP_SA" "$WORKFLOW_SA" "$ENTRY_SA" "$UI_SA" "$UI_API_SA"; do
   gcloud iam service-accounts remove-iam-policy-binding "${sa}@${PROJECT_ID}.iam.gserviceaccount.com" --project "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/iam.serviceAccountUser
 done
 gcloud iam service-accounts delete "${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --project "$PROJECT_ID"

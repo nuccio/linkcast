@@ -1,0 +1,48 @@
+"""Checks on the runbook of the web page (``infra/ui.md``, #15)."""
+
+import re
+from pathlib import Path
+
+import test_infra_runbook as runbook
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+RUNBOOK = REPO_ROOT / "infra" / "ui.md"
+
+
+def body() -> str:
+    return RUNBOOK.read_text(encoding="utf-8")
+
+
+def blocks() -> str:
+    return "\n".join(runbook.bash_blocks(body()))
+
+
+def test_the_runbook_has_no_identifiers_and_no_placeholders(monkeypatch):
+    # The address of Google's own IAP agent, built from the project number.
+    monkeypatch.setattr(runbook, "PROJECT_FORMS", runbook.PROJECT_FORMS | {"gcp-sa-iap"})
+    assert runbook.identifier_problems(body()) == []
+    assert not re.search(r"<[A-Z_]+>", blocks())
+
+
+def test_it_says_who_runs_each_part():
+    for heading in (
+        "## Round 1: the maintainer", "## First deploy: a worker session",
+        "## Round 2: the maintainer", "## Rollback: the maintainer",
+    ):
+        assert heading in body()
+
+
+def test_every_role_of_the_design_is_granted():
+    code = blocks()
+    for role in ("roles/datastore.user", "roles/storage.objectUser", "roles/secretmanager.secretAccessor",
+                 "roles/iam.serviceAccountUser", "roles/run.invoker", "roles/iap.httpsResourceAccessor"):
+        assert role in code, role
+    assert "allUsers" not in code and "--allow-unauthenticated" not in code
+    assert "./pipeline-deploy.sh dev workflow entry step:extraction step:feed ui-api ui" in code
+
+
+def test_the_storage_grants_are_limited_to_the_folder_of_dev():
+    grants = [line for line in blocks().splitlines() if "storage buckets add-iam-policy-binding" in line]
+    assert len(grants) == 2
+    for line in grants:
+        assert "--condition=" in line and "/objects/dev/" in line
