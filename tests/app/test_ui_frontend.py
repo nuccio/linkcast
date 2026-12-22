@@ -187,3 +187,9 @@ def test_no_log_line_holds_an_address_or_a_title(caplog):
     client(Backend(down=True)).get("/")
     assert "request method=POST route=/links status=303" in caplog.text
     assert "secret" not in caplog.text
+
+
+def test_the_tab_icon_is_the_cover():
+    root = Path(__file__).resolve().parents[2]
+    icon = root / "src/linkcast/ui/frontend/static/icon.svg"
+    assert icon.read_bytes() == (root / "assets/cover-art/linkcast-cover.svg").read_bytes()
