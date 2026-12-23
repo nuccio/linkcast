@@ -7,7 +7,7 @@
 #
 # Environment:
 #   LINKCAST_ENV          dev (default) or prod
-#   LINKCAST_SECRET_FILE  the API secret; default ~/.config/linkcast/api-secret-<env>
+#   LINKCAST_SECRET_FILE  a file with your sending token; default ~/.config/linkcast/api-secret-<env>
 #   LINKCAST_ENTRY_URL    the entry address; default: the content of
 #                         ~/.config/linkcast/entry-url-<env>
 #

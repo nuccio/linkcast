@@ -16,7 +16,9 @@ gcloud iam service-accounts create "$UI_SA" --project "$PROJECT_ID" --display-na
 gcloud iam service-accounts create "$UI_API_SA" --project "$PROJECT_ID" --display-name="LinkCast UI backend (dev)"
 ```
 
-The roles of the backend: Firestore, the files of `dev/` in the two buckets, and the API secret. The frontend has no role on the project.
+The roles of the backend: Firestore, the files of `dev/` in the two buckets, and the API secret, which holds the maintainer's sending service token. The frontend has no role on the project.
+
+**The page is the maintainer's only (#260)**: it shows their links and their daily limit, whoever opens it. **Until #262 no other account gets access in IAP.**
 
 ```bash
 gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/datastore.user --condition=None

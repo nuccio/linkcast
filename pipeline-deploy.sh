@@ -539,6 +539,17 @@ check_closed() {
   say "check ok: $1 refuses a request with no sign-in ($code)"
 }
 
+check_wrong_token() {
+  # A wrong token gets 401: the entry runs, and reads Firestore (#260). A 503
+  # says that it could not check the token; a 404, that the service is closed.
+  local url code
+  url=$(service_url "$1")
+  code=$(curl -s -o /dev/null -m 60 -w '%{http_code}' -X POST -H "Authorization: Bearer wrong-token" \
+    -H "Content-Type: application/json" -d '{}' "${url}/links") || die "could not call $1"
+  [[ $code == "401" ]] || die "$1 answers a wrong token with $code, not 401"
+  say "check ok: $1 refuses a wrong token (401)"
+}
+
 deploy_ui_service() {
   # One service of the web page: ui or ui-api, its account, a path to call, then its own settings.
   # The invoker policy and IAP are the maintainer's (infra/ui.md): nothing here names IAP.
@@ -653,19 +664,20 @@ step_deploy() {
     # The entry is a Cloud Run function deployed from source: no image of ours.
     # One request at a time, on one instance, so the daily counter of #14 serves
     # a flood of calls, rejected ones included, one after the other.
-    # It is public: the function itself checks the API token of its environment,
-    # which Cloud Run reads from Secret Manager as API_SECRET (#3). Only the
-    # secret of this environment is given to it.
+    # It is public: the function itself checks the token, by its hash in the
+    # Firestore collection users (#260). It receives no secret, and the one of
+    # an earlier revision is removed.
     gcloud run deploy "linkcast-entry-${ENVIRONMENT}" \
       --source "$SRC/src/linkcast/pipeline/entry" --function entry --base-image python313 \
       --region="$REGION" --project "$PROJECT_ID" \
       --service-account="${ENTRY_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
       ${entry_invoker_args[@]+"${entry_invoker_args[@]}"} ${entry_build_args[@]+"${entry_build_args[@]}"} \
-      --set-secrets="API_SECRET=${API_SECRET_NAME}:latest" \
+      --clear-secrets \
       --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT},ENVIRONMENT=${ENVIRONMENT},DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT},DIGEST_MAX_ITEMS=${DIGEST_MAX_ITEMS}" \
       --min-instances=0 --max-instances=1 --max=1 --concurrency=1 \
       </dev/null >"$LOGDIR/deploy-entry.log" 2>&1 || die "the deploy of the entry function failed"
     check_live_maxima "linkcast-entry-${ENVIRONMENT}" 1
+    check_wrong_token "linkcast-entry-${ENVIRONMENT}"
     progress_done
   fi
 

@@ -12,7 +12,7 @@
 # for no typed confirmation; it needs a clean checkout at origin/main (after a
 # fetch, no switch and no pull); it never enables, disables or lists APIs; the
 # build runs as AGENT_SA with its source and logs under dev/build/ of the
-# pipeline bucket; it never reads the feed token, so the checks with the token
+# pipeline bucket; it never reads the feed service token, so the checks with it
 # are skipped.
 #
 # The script never logs in or out. It prints step names, statuses, exit codes,
@@ -368,7 +368,7 @@ step_deploy() {
     --region="$REGION" --project "$PROJECT_ID" \
     --service-account="${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
     --update-env-vars="AUDIO_BUCKET=${BUCKET_NAME},AUDIO_PREFIX=${ENVIRONMENT}/,FEED_TITLE=${FEED_TITLE}" \
-    --set-secrets="FEED_TOKEN=${FEED_TOKEN_SECRET}:latest" \
+    --clear-secrets \
     --min-instances=0 --max-instances=1 --max=1 \
     --memory=512Mi --cpu=1 --cpu-throttling \
     </dev/null >"$LOGDIR/deploy.log" 2>&1 || die "the deploy failed"

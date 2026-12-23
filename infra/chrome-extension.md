@@ -1,19 +1,19 @@
 # Runbook: the Chrome extension (#243)
 
-One click on the LinkCast icon sends the address of the current tab to `POST /links` of `linkcast-entry-<env>`, with the API secret, as [send-link.sh](digest-sender.md) does with no brief. The code is in [chrome-extension/](../chrome-extension/manifest.json). **The maintainer runs this runbook by hand** on the Mac. Sessions never run it.
+One click on the LinkCast icon sends the address of the current tab to `POST /links` of `linkcast-entry-<env>`, with your sending token, as [send-link.sh](digest-sender.md) does with no brief. The code is in [chrome-extension/](../chrome-extension/manifest.json). **The maintainer runs this runbook by hand** on the Mac. Sessions never run it.
 
 The commands are for `dev`. For `prod`, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then run the same commands with `prod` in place of `dev` in the names.
 
 ## Extension 1: Install
 
-- [ ] The entry of the environment is deployed with the API secret ([pipeline.md](pipeline.md)).
+- [ ] The entry of the environment is deployed ([pipeline.md](pipeline.md)) and you have a user in it ([users.md](users.md)).
 - [ ] The repository is cloned on the Mac, on `main`. Chrome runs the extension from this folder: do not use a temporary worktree.
 - [ ] Open `chrome://extensions`, turn on "Developer mode", choose "Load unpacked" and select the folder `chrome-extension/`.
 - [ ] Pin LinkCast to the toolbar.
 
 ## Extension 2: Settings
 
-The settings page has the address of the entry and the API token. It holds one environment at a time: the one of the saved address.
+The settings page has the address of the entry and the API token, which is your sending token. It holds one environment at a time: the one of the saved address.
 
 From the repository root, load the variables:
 
@@ -28,12 +28,7 @@ set -a; source gcp.env; source config/dev.env; set +a
 gcloud run services describe linkcast-entry-dev --region="$REGION" --format='value(status.url)' | pbcopy
 ```
 
-- [ ] Copy the token, without printing it, and paste it into the second field:
-
-```bash
-gcloud secrets versions access latest --secret="$API_SECRET_NAME" --project="$PROJECT_ID" | pbcopy
-```
-
+- [ ] Paste the sending token that `user add` printed once into the second field.
 - [ ] Click "Save" and allow access to the address.
 - [ ] Empty the clipboard:
 
@@ -59,7 +54,7 @@ Then, on `chrome://extensions`, click the reload button of LinkCast. The setting
 
 ## Extension 5: Rotation
 
-After a new version of the API secret (#3) and the redeploy of the entry, the old token gets "The token was not accepted". Repeat [Settings](#extension-2-settings): the address stays, type the new token and click "Save".
+After your sending token is replaced ([users.md](users.md), "A leaked token"), the old token gets "The token was not accepted". Repeat [Settings](#extension-2-settings): the address stays, type the new token and click "Save".
 
 ## Extension 6: Removal
 

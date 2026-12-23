@@ -19,7 +19,6 @@ COVER = PNG_SIGNATURE + b"cover-bytes"
 # The entry function reads these at import and refuses to start without them.
 os.environ.setdefault("ENVIRONMENT", "dev")
 os.environ.setdefault("DAILY_EPISODE_LIMIT", "50")
-os.environ.setdefault("API_SECRET", "test-secret-value")
 # The entry function reads these too.
 os.environ.setdefault("WORKFLOW", "projects/p/locations/l/workflows/linkcast-episode-dev")
 os.environ.setdefault("DIGEST_MAX_ITEMS", "5")
@@ -77,10 +76,24 @@ def bucket(blobs):
 
 
 @pytest.fixture
-def client(bucket):
+def database():
+    """One user with TOKEN as their feed token, and the links of the two episodes."""
+    from user_fakes import FakeFirestore, add_user
+
+    store = FakeFirestore()
+    add_user(store, "alice@example.com", feed_token=TOKEN)
+    store.data["links"] = {
+        name: {"environment": "dev", "user": "alice@example.com"}
+        for name in ("test-episode", "second")
+    }
+    return store
+
+
+@pytest.fixture
+def client(bucket, database):
     from linkcast.app import Config, create_app
     from linkcast.storage import AudioStorage
 
-    config = Config(feed_token=TOKEN, audio_bucket="fake-bucket", audio_prefix="dev/", feed_title="LinkCast (dev)")
-    app = create_app(config, AudioStorage(bucket, config.audio_prefix))
+    config = Config(audio_bucket="fake-bucket", audio_prefix="dev/", feed_title="LinkCast (dev)")
+    app = create_app(config, AudioStorage(bucket, config.audio_prefix), database)
     return app.test_client()

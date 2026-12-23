@@ -18,7 +18,7 @@ Expected: the check at the end of the deploy passes. A `POST /mcp` without the t
 
 ## Connector 2: Add the connector to the Claude account
 
-- [ ] Claude, Settings, Connectors, Add custom connector. URL: the address of the entry followed by `/mcp` (`./linkcast-ctl.sh status --env dev` shows it; it is not written in the repository). Sign-in "API key", "Send as: Authorization: Bearer", the value of the secret `API_SECRET_NAME` of `dev`. The sign-in settings cannot be edited afterwards: to change the token, remove the connector and add it again.
+- [ ] Claude, Settings, Connectors, Add custom connector. URL: the address of the entry followed by `/mcp` (`./linkcast-ctl.sh status --env dev` shows it; it is not written in the repository). Sign-in "API key", "Send as: Authorization: Bearer", your own sending token, which `user add` printed once ([users.md](users.md)). The sign-in settings cannot be edited afterwards: to change the token, remove the connector and add it again.
 - [ ] Open the connector and set the permission of `send_links` to **Always allow**, so that a scheduled task does not wait for an approval.
 
 If your Claude account belongs to a Team or Enterprise organisation, an Owner adds the connector, and the organisation may force approvals: say so before the run.
@@ -35,4 +35,4 @@ If your Claude account belongs to a Team or Enterprise organisation, an Owner ad
 
 ## Revoking the token
 
-A new version of the secret, the deploy of the entry (`./pipeline-deploy.sh dev entry`, as in "Revocation" of [pipeline.md](pipeline.md)), and the connector removed and added again with the new value.
+Replace the sending token as in [users.md](users.md), "A leaked token", then remove the connector and add it again with the new value. No deploy is needed.

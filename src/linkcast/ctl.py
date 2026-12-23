@@ -2,7 +2,8 @@
 
 ``python -m linkcast.ctl reset <part> --env dev|prod [--dry-run]``,
 ``python -m linkcast.ctl start|stop|status --env dev|prod``,
-``python -m linkcast.ctl settings show|set ... --env dev|prod`` and
+``python -m linkcast.ctl settings show|set ... --env dev|prod``,
+``python -m linkcast.ctl user add|limit ... --env dev|prod`` and
 ``python -m linkcast.ctl watch --env dev|prod [link_id]`` (follows the links step by step).
 
 ``reset`` brings one environment back to a clean state, by parts:
@@ -26,7 +27,19 @@ files, episode or history rows behind); ``limits`` does not need it closed
 ``PROJECT_ID``, ``REGION``, ``PIPELINE_BUCKET`` and ``BUCKET_NAME`` from the
 environment. Runbook: ``infra/ctl.md``.
 
-The commands that read or write data (``reset``, ``settings``,
+``user add <address> [--service-tokens] [--dry-run]`` creates a user (#260): the
+entry of ``users`` with the hashes of a new feed token and a new sending token,
+and prints the feed address and the sending token once. With ``--service-tokens``,
+for the maintainer only, it also creates the two service tokens, writes them as new
+versions of the secrets ``FEED_TOKEN_SECRET`` and ``API_SECRET_NAME`` (on the
+standard input of ``gcloud``, never in an argument) and never prints them. It
+refuses an invalid address and a user that exists, and writes the secrets before
+the entry, so a run that stops half way can be run again. ``user limit <address>
+<number|default>`` sets or removes the ``daily_limit`` of a user. Both are refused
+in a worker session, for ``dev`` too: they show tokens and change a cost.
+``reset`` leaves ``users`` alone.
+
+The commands that read or write data (``reset``, ``settings``, ``user``,
 ``watch``) use the ``gcloud`` login in the owner's terminal (``AGENT_ROLE``
 empty, #158): a short-lived token from ``gcloud``, kept in memory and never
 printed. In a worker session the Google libraries find the impersonated
@@ -73,6 +86,8 @@ import threading
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from linkcast.pipeline.entry import users
+
 ENVIRONMENTS = ("dev", "prod")
 PARTS = ("limits", "work", "episodes", "history")
 ALL_ORDER = ("episodes", "work", "history", "limits")
@@ -89,6 +104,8 @@ SETTINGS = "settings"
 # holds its default and the form a valid value has.
 SETTING_KEY = "rewrite_model"
 SETTING_DEFAULT_NAME = "REWRITE_MODEL"
+# The default of the daily limit of a user with none of their own.
+LIMIT_NAME = "DAILY_EPISODE_LIMIT"
 MODEL_ID = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 INGRESS_ANNOTATION = "run.googleapis.com/ingress"
@@ -548,6 +565,28 @@ def parse_args(argv):
     set_command.add_argument("value")
     set_command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
     set_command.add_argument("--dry-run", action="store_true", help="print what would be written and stop")
+    user = commands.add_parser("user", help="create a user, or set their daily limit (not for worker sessions)")
+    user_commands = user.add_subparsers(dest="user_command", required=True)
+    add_command = user_commands.add_parser(
+        "add",
+        help="create a user and show their feed address and sending token once",
+        description=(
+            "Create a user of the environment and print the feed address and the sending token once: "
+            "they cannot be read again. Runbook: infra/users.md."
+        ),
+    )
+    add_command.add_argument("address", help="the address of the user's Google account")
+    add_command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
+    add_command.add_argument(
+        "--service-tokens",
+        action="store_true",
+        help="for the maintainer only: also create the two service tokens and write them to the two secrets",
+    )
+    add_command.add_argument("--dry-run", action="store_true", help="check the address and the user, and stop")
+    limit_command = user_commands.add_parser("limit", help="set the daily limit of a user, or bring back the default")
+    limit_command.add_argument("address", help="the address of the user's Google account")
+    limit_command.add_argument("limit", help="a positive number of links a day, or `default`")
+    limit_command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
     return parser.parse_args(argv)
 
 
@@ -630,13 +669,13 @@ def watch(args, config: Config, build_clients, wait, now, login: GcloudToken | N
     return 0
 
 
-def config_default(env: str, config_dir: Path = CONFIG_DIR) -> str:
-    """The default of the setting: its line in ``config/<env>.env``, or an empty string."""
+def config_value(env: str, name: str, config_dir: Path = CONFIG_DIR) -> str:
+    """The value of ``name`` in ``config/<env>.env``, or an empty string."""
     try:
         text = (config_dir / f"{env}.env").read_text(encoding="utf-8")
     except OSError:
         return ""
-    match = re.search(rf"^{SETTING_DEFAULT_NAME}=(.*)$", text, flags=re.MULTILINE)
+    match = re.search(rf"^{name}=(.*)$", text, flags=re.MULTILINE)
     if not match:
         return ""
     value = match.group(1).strip()
@@ -644,6 +683,11 @@ def config_default(env: str, config_dir: Path = CONFIG_DIR) -> str:
     if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
         value = value[1:-1]
     return value
+
+
+def config_default(env: str, config_dir: Path = CONFIG_DIR) -> str:
+    """The default of the setting: its line in ``config/<env>.env``, or an empty string."""
+    return config_value(env, SETTING_DEFAULT_NAME, config_dir)
 
 
 def settings_show(args, config: Config, build_clients) -> int:
@@ -672,6 +716,101 @@ def settings_set(args, config: Config, build_clients) -> int:
     document = build_clients(config).firestore.collection(SETTINGS).document(args.env)
     document.set({args.key: args.value, "updated": datetime.now(timezone.utc)}, merge=True)
     print(f"{target}: {args.key} set to {args.value}")
+    return 0
+
+
+def add_secret_version(name: str, value: str, config: Config, run) -> str:
+    """Write ``value`` as a new version of the secret; returns the reason it failed, or ''.
+
+    The value goes on the standard input of ``gcloud``, never in an argument.
+    """
+    argv = ["gcloud", "secrets", "versions", "add", name, "--data-file=-", "--project", config.project, "--quiet"]
+    try:
+        result = run(argv, input=value, capture_output=True, text=True, check=False)
+    except OSError as error:
+        return str(error)
+    return last_line(result.stderr) if result.returncode != 0 else ""
+
+
+def user_add(args, config: Config, build_clients, run) -> int:
+    env = args.env
+    address = users.normalize(args.address)
+    if address is None:
+        print("linkcast-ctl: that is not an address", file=sys.stderr)
+        return 2
+    secrets_of = {}
+    if args.service_tokens:
+        for field, name in (("service_feed_token", "FEED_TOKEN_SECRET"), ("service_sending_token", "API_SECRET_NAME")):
+            secrets_of[field] = config_value(env, name)
+            if not secrets_of[field]:
+                print(f"linkcast-ctl: {name} is missing in config/{env}.env", file=sys.stderr)
+                return 2
+    database = build_clients(config).firestore
+    exists = "a user with this address exists already; nothing changed"
+    if users.reference(database, env, address).get().exists:
+        print(f"linkcast-ctl: {exists}", file=sys.stderr)
+        return 1
+    service = f"linkcast-feed-{env}"
+    description, reason = describe(service, config, run)
+    url = ((description or {}).get("status") or {}).get("url")
+    if not url:
+        print(f"linkcast-ctl: could not read the address of {service} ({reason or 'no address'})", file=sys.stderr)
+        return 1
+    if args.dry_run:
+        extra = f", and write new versions of {', '.join(secrets_of.values())}" if secrets_of else ""
+        print(f"Dry run: would create a user in users of {env}{extra}.")
+        return 0
+
+    tokens = {field: users.new_token() for field in ("feed_token", "sending_token", *secrets_of)}
+    for field, name in secrets_of.items():
+        reason = add_secret_version(name, tokens[field], config, run)
+        if reason:
+            print(
+                f"linkcast-ctl: could not write the secret {name} ({reason}). No user was created: "
+                "run the same command again.",
+                file=sys.stderr,
+            )
+            return 1
+    hashes = {field: users.hash_token(value) for field, value in tokens.items()}
+    try:
+        users.create(database, env, address, hashes, datetime.now(timezone.utc))
+    except Exception as error:  # noqa: BLE001 - no entry: the same command runs again
+        if type(error).__name__ == "Conflict":
+            print(f"linkcast-ctl: {exists}", file=sys.stderr)
+        else:
+            print(
+                f"linkcast-ctl: could not create the user ({type(error).__name__}). Run the same command again.",
+                file=sys.stderr,
+            )
+        return 1
+    print(f"Created a user of {env}. These two values are shown once and cannot be read again.")
+    print(f"  feed address:  {url}/feed/{tokens['feed_token']}/feed.xml")
+    print(f"  sending token: {tokens['sending_token']}")
+    if secrets_of:
+        print(f"The service tokens are new versions of {', '.join(secrets_of.values())}; they are not shown.")
+    return 0
+
+
+def user_limit(args, config: Config, build_clients) -> int:
+    address = users.normalize(args.address)
+    if address is None:
+        print("linkcast-ctl: that is not an address", file=sys.stderr)
+        return 2
+    if args.limit != "default" and not re.fullmatch(r"[1-9][0-9]*", args.limit):
+        print("linkcast-ctl: the limit is a positive integer or `default`", file=sys.stderr)
+        return 2
+    document = users.reference(build_clients(config).firestore, args.env, address)
+    if not document.get().exists:
+        print(f"linkcast-ctl: no user with this address in {args.env}; nothing changed", file=sys.stderr)
+        return 1
+    from google.cloud.firestore_v1 import DELETE_FIELD
+
+    value = DELETE_FIELD if args.limit == "default" else int(args.limit)
+    document.update({"daily_limit": value})
+    if args.limit == "default":
+        print(f"The limit is now the default: {config_value(args.env, LIMIT_NAME) or 'none'} links a day.")
+    else:
+        print(f"The limit is now {value} links a day.")
     return 0
 
 
@@ -744,7 +883,12 @@ def main(
     if variables.get("AGENT_ROLE") and args.env == "prod":
         print("linkcast-ctl: worker sessions never use --env prod", file=sys.stderr)
         return 2
-    if args.command in ("settings", "watch"):
+    if variables.get("AGENT_ROLE") and args.command == "user":
+        print("linkcast-ctl: worker sessions never create users or change limits", file=sys.stderr)
+        return 2
+    if args.command == "user":
+        names = SERVICE_VARIABLES if args.user_command == "add" else DATA_VARIABLES
+    elif args.command in ("settings", "watch"):
         names = DATA_VARIABLES
     else:
         names = SERVICE_VARIABLES if args.command in SERVICE_COMMANDS else VARIABLES
@@ -771,6 +915,10 @@ def main(
         if args.command == "settings":
             runner = settings_show if args.settings_command == "show" else settings_set
             return runner(args, config, build_clients)
+        if args.command == "user":
+            if args.user_command == "add":
+                return user_add(args, config, build_clients, run)
+            return user_limit(args, config, build_clients)
         return reset(args, config, build_clients, run, ask)
     except Exception:  # noqa: BLE001 - the libraries wrap a failed renewal in errors of their own
         if login is None or login.failure is None:

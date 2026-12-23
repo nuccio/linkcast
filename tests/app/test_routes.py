@@ -126,8 +126,8 @@ def test_wrong_token_does_not_touch_the_bucket(bucket):
         def get_size(self, name):
             raise AssertionError("bucket read without a valid token")
 
-    config = Config(feed_token=TOKEN, audio_bucket="b", audio_prefix="dev/", feed_title="LinkCast (dev)")
-    client = create_app(config, Exploding(bucket, "dev/")).test_client()
+    config = Config(audio_bucket="b", audio_prefix="dev/", feed_title="LinkCast (dev)")
+    client = create_app(config, Exploding(bucket, "dev/"), _database()).test_client()
     assert client.get("/feed/x/feed.xml").status_code == 404
     assert client.get("/feed/x/episodes/test-episode.mp3").status_code == 404
 
@@ -156,13 +156,26 @@ def test_log_line_survives_odd_user_agent(client, caplog):
     assert "\n" not in line and len(line) < 400
 
 
+def _database():
+    """The entry and the links of the ``database`` fixture, for the apps built here."""
+    from user_fakes import FakeFirestore, add_user
+
+    store = FakeFirestore()
+    add_user(store, "alice@example.com", feed_token=TOKEN)
+    store.data["links"] = {
+        name: {"environment": "dev", "user": "alice@example.com"}
+        for name in ("test-episode", "second")
+    }
+    return store
+
+
 def _client_with(bucket, **attrs):
     from linkcast.app import Config, create_app
     from linkcast.storage import AudioStorage
 
     cls = type("Broken", (AudioStorage,), attrs)
-    config = Config(feed_token=TOKEN, audio_bucket="b", audio_prefix="dev/", feed_title="LinkCast (dev)")
-    return create_app(config, cls(bucket, "dev/")).test_client()
+    config = Config(audio_bucket="b", audio_prefix="dev/", feed_title="LinkCast (dev)")
+    return create_app(config, cls(bucket, "dev/"), _database()).test_client()
 
 
 def _boom(*_args, **_kwargs):
@@ -233,7 +246,6 @@ def test_head_on_a_wrong_address_gives_the_same_404_headers(client, path):
         (f"GET /feed%2F{TOKEN}/x", "GET /feed/<redacted>/x"),
         (f"GET /feed//{TOKEN}/", "GET /feed/<redacted>/"),
         (f"GET //feed///{TOKEN}/x", "GET /feed/<redacted>/x"),
-        (f"bad value {TOKEN} elsewhere", "bad value <redacted> elsewhere"),
         ("GET /feed/other-seg/x", "GET /feed/<redacted>/x"),
     ],
 )
@@ -245,20 +257,6 @@ def test_gunicorn_error_log_is_redacted(client, caplog, message, expected):
     gunicorn_error.error(message)
     assert TOKEN not in caplog.text
     assert caplog.text.count(expected) == 2
-
-
-def test_gunicorn_error_log_redacts_the_encoded_token(caplog):
-    from urllib.parse import quote
-
-    from linkcast.app import Config, create_app
-    from linkcast.storage import AudioStorage
-
-    token = "a b/c+d" + "x" * 30
-    create_app(Config(feed_token=token, audio_bucket="b", audio_prefix="dev/", feed_title="LinkCast (dev)"), AudioStorage(None, "dev/"))
-    gunicorn_error = logging.getLogger("gunicorn.error")
-    caplog.set_level(logging.INFO, logger="gunicorn.error")
-    gunicorn_error.error("seen %s and %s", token, quote(token, safe=""))
-    assert token not in caplog.text and quote(token, safe="") not in caplog.text
 
 
 def test_token_prefix_extension_and_case_change_give_the_same_404(client):
@@ -389,7 +387,7 @@ def test_cover_read_error_logs_route_and_exception_type_only(bucket, caplog):
 def test_cover_setting_defaults_and_is_validated():
     from linkcast.app import Config
 
-    base = {"FEED_TOKEN": TOKEN, "AUDIO_BUCKET": "b", "AUDIO_PREFIX": "dev/", "FEED_TITLE": "T"}
+    base = {"AUDIO_BUCKET": "b", "AUDIO_PREFIX": "dev/", "FEED_TITLE": "T"}
     assert Config.from_env(base).cover_file == "linkcast-cover-v1.png"
     assert Config.from_env({**base, "COVER_FILE": "linkcast-cover-v2.png"}).cover_file == (
         "linkcast-cover-v2.png"
@@ -408,8 +406,8 @@ def test_feed_uses_the_configured_cover(bucket):
     from linkcast.app import Config, create_app
     from linkcast.storage import AudioStorage
 
-    config = Config(feed_token=TOKEN, audio_bucket="b", audio_prefix="dev/", feed_title="LinkCast (dev)", cover_file="linkcast-cover-v2.png")
-    client = create_app(config, AudioStorage(bucket, "dev/")).test_client()
+    config = Config(audio_bucket="b", audio_prefix="dev/", feed_title="LinkCast (dev)", cover_file="linkcast-cover-v2.png")
+    client = create_app(config, AudioStorage(bucket, "dev/"), _database()).test_client()
     body = client.get(FEED, base_url="http://svc.example.test").get_data(as_text=True)
     assert f'href="https://svc.example.test/feed/{TOKEN}/linkcast-cover-v2.png"' in body
 
@@ -503,3 +501,131 @@ def test_the_plain_text_transcript_is_no_longer_served(client, with_transcript):
     with_transcript.reads.clear()
     assert client.get(f"/feed/{TOKEN}/episodes/test-episode.txt").status_code == 404
     assert with_transcript.reads == []
+
+
+# -------------------------------------------- separate feeds (#260)
+
+BOB_TOKEN, SERVICE_TOKEN = "b" * 43, "s" * 43
+ALICE_LINK, BOB_LINK = "20261222-190501-alice1", "20261222-190502-bobbob"
+NOBODY_LINK, PROD_LINK = "20261222-190503-nobody", "20261222-190504-proddd"
+
+
+@pytest.fixture
+def two_users(bucket):
+    """Alice (own and service token) and Bob, one episode each with its transcript."""
+    from datetime import datetime, timezone
+
+    from conftest import FakeBlob
+    from linkcast.app import Config, create_app
+    from linkcast.storage import AudioStorage
+    from user_fakes import FakeFirestore, add_user
+
+    for number, name in enumerate((ALICE_LINK, BOB_LINK, NOBODY_LINK, PROD_LINK)):
+        created = datetime(2026, 11, 10 + number, tzinfo=timezone.utc)
+        for extension, data in (("mp3", AUDIO), ("vtt", b"WEBVTT")):
+            path = f"dev/{name}.{extension}"
+            bucket.blobs[path] = FakeBlob(path, data, created)
+    store = FakeFirestore()
+    add_user(store, "alice@example.com", feed_token=TOKEN, service_feed_token=SERVICE_TOKEN)
+    add_user(store, "bob@example.com", feed_token=BOB_TOKEN)
+    store.data["links"] = {
+        ALICE_LINK: {"environment": "dev", "user": "alice@example.com"},
+        BOB_LINK: {"environment": "dev", "user": "bob@example.com"},
+        NOBODY_LINK: {"environment": "dev"},
+        PROD_LINK: {"environment": "prod", "user": "alice@example.com"},
+    }
+    config = Config(audio_bucket="b", audio_prefix="dev/", feed_title="LinkCast (dev)")
+    app = create_app(config, AudioStorage(bucket, "dev/"), store)
+    return app.test_client(), store
+
+
+def _listed(client, token):
+    response = client.get(f"/feed/{token}/feed.xml")
+    assert response.status_code == 200
+    return [i.findtext("guid") for i in ET.fromstring(response.data).iter("item")]
+
+
+def test_each_feed_holds_only_the_episodes_of_its_user(two_users):
+    client, _ = two_users
+    assert _listed(client, TOKEN) == [ALICE_LINK]
+    assert _listed(client, BOB_TOKEN) == [BOB_LINK]
+    assert _listed(client, SERVICE_TOKEN) == [ALICE_LINK]
+
+
+def test_the_addresses_in_the_feed_hold_the_token_of_the_request(two_users):
+    client, _ = two_users
+    body = client.get(f"/feed/{SERVICE_TOKEN}/feed.xml").get_data(as_text=True)
+    assert f"/feed/{SERVICE_TOKEN}/episodes/{ALICE_LINK}.mp3" in body and TOKEN not in body
+
+
+@pytest.mark.parametrize("extension", ["mp3", "vtt"])
+@pytest.mark.parametrize("name", [BOB_LINK, NOBODY_LINK, PROD_LINK, "20261222-190505-absent", "x" * 101])
+def test_the_file_of_another_user_is_the_404_of_a_missing_one(two_users, bucket, extension, name):
+    client, _ = two_users
+    missing = client.get(f"/feed/{TOKEN}/episodes/nothing.{extension}")
+    for headers in ({}, {"Range": "bytes=0-9"}):
+        response = client.get(f"/feed/{TOKEN}/episodes/{name}.{extension}", headers=headers)
+        assert response.status_code == 404
+        assert response.data == missing.data and dict(response.headers) == dict(missing.headers)
+
+
+def test_each_user_reads_their_own_files_also_with_the_service_token(two_users):
+    client, _ = two_users
+    for token in (TOKEN, SERVICE_TOKEN):
+        assert client.get(f"/feed/{token}/episodes/{ALICE_LINK}.mp3").data == AUDIO
+        assert client.get(f"/feed/{token}/episodes/{ALICE_LINK}.vtt").status_code == 200
+    part = client.get(f"/feed/{BOB_TOKEN}/episodes/{BOB_LINK}.mp3", headers={"Range": "bytes=0-9"})
+    assert part.status_code == 206
+
+
+def test_the_test_episode_has_no_link_is_in_no_feed_and_is_served_to_any_user(two_users):
+    client, store = two_users
+    for token in (TOKEN, BOB_TOKEN):
+        assert client.get(f"/feed/{token}/episodes/test-episode.mp3").status_code == 200
+        assert "test-episode" not in _listed(client, token)
+        assert client.get(f"/feed/{token}/linkcast-cover-v1.png").status_code == 200
+    assert client.get("/feed/unknown/episodes/test-episode.mp3").status_code == 404
+
+
+def test_a_revoked_user_is_refused_at_once(two_users):
+    client, store = two_users
+    next(d for d in store.data["users"].values() if d["email"] == "bob@example.com")["state"] = "revoked"
+    for path in ("feed.xml", f"episodes/{BOB_LINK}.mp3", "linkcast-cover-v1.png"):
+        assert client.get(f"/feed/{BOB_TOKEN}/{path}").status_code == 404
+    assert client.get(f"/feed/{TOKEN}/feed.xml").status_code == 200
+
+
+def test_a_user_with_no_link_has_a_valid_empty_feed(two_users):
+    client, store = two_users
+    del store.data["links"][BOB_LINK]
+    assert _listed(client, BOB_TOKEN) == []
+
+
+def test_the_links_are_found_with_two_equalities_only(two_users):
+    client, store = two_users
+    client.get(f"/feed/{TOKEN}/feed.xml")
+    assert store.queries[-1] == ("links", (("user", "alice@example.com"), ("environment", "dev")))
+
+
+@pytest.mark.parametrize(
+    "path", ["feed.xml", f"episodes/{ALICE_LINK}.mp3", f"episodes/{ALICE_LINK}.vtt", "linkcast-cover-v1.png"]
+)
+def test_firestore_down_is_503_with_retry_after(two_users, bucket, caplog, path):
+    client, store = two_users
+    caplog.set_level(logging.INFO)
+    store.down = True
+    del bucket.reads[:]
+    response = client.get(f"/feed/{TOKEN}/{path}")
+    assert response.status_code == 503 and response.headers["Retry-After"] and response.data == b""
+    assert bucket.reads == []
+    assert "RuntimeError" in caplog.text and TOKEN not in caplog.text
+
+
+def test_no_address_and_no_token_in_the_logs(two_users, caplog):
+    client, store = two_users
+    caplog.set_level(logging.DEBUG)
+    for token in (TOKEN, BOB_TOKEN, "wrong-token-value"):
+        client.get(f"/feed/{token}/feed.xml")
+        client.get(f"/feed/{token}/episodes/{ALICE_LINK}.mp3")
+    for forbidden in (TOKEN, BOB_TOKEN, "wrong-token-value", "example.com"):
+        assert forbidden not in caplog.text

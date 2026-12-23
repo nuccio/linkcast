@@ -1,22 +1,28 @@
-"""The Flask application: the token-protected routes and one log line per request."""
+"""The Flask application: the token-protected routes and one log line per request.
+
+Each user has a feed token of their own (#260): the service finds the user by the
+hash of the token in the Firestore collection ``users`` (``users.py``), at every
+request, and serves only the episodes of the links of that user (``links``). Every
+refusal is the same ``404``. A Firestore that cannot be read is a ``503``, so that
+a podcast app neither drops the feed nor the episodes.
+"""
 
 import logging
 import os
 import re
 import sys
 from dataclasses import dataclass
-from urllib.parse import quote
 
 from flask import Flask, Response, request
 
 from linkcast.feed import build_feed
+from linkcast.pipeline.entry import users
 from linkcast.storage import (
     DEFAULT_COVER_FILE,
     AudioStorage,
     file_content_type,
     is_valid_name,
 )
-from linkcast.token import token_matches, validate_token
 
 logger = logging.getLogger("linkcast")
 
@@ -25,11 +31,16 @@ AUDIO_PREFIXES = ("dev/", "prod/")
 DEFAULT_PORT = 8080
 # The route names of the request log and of the error log: one list, so they agree.
 ROUTES = ("feed", "episode", "transcript", "file")
+# The file of the checks of the deploy (infra/test-episode.mp3): no link, in no feed,
+# served by the MP3 route under any active token, as the cover.
+TEST_EPISODE = "test-episode"
+# A name of a link id is far shorter; a longer one is never a document id.
+MAX_NAME_LENGTH = 100
+RETRY_AFTER_SECONDS = "60"
 
 
 @dataclass(frozen=True)
 class Config:
-    feed_token: str
     audio_bucket: str
     audio_prefix: str
     feed_title: str
@@ -52,7 +63,6 @@ class Config:
         if file_content_type(cover_file) is None:
             raise ValueError("COVER_FILE must be a plain file name ending in .png")
         return cls(
-            feed_token=validate_token(environ.get("FEED_TOKEN")),
             audio_bucket=bucket,
             audio_prefix=prefix,
             feed_title=title,
@@ -79,21 +89,14 @@ _FEED_SEGMENT = re.compile(
 
 
 class RedactFeedPath(logging.Filter):
-    """Redact the feed token in a log record, message and arguments.
+    """Redact the segment after ``/feed/``, a feed token, in a log record.
 
-    The literal token (plain and percent-encoded) is replaced wherever it is,
-    and so is the segment after ``/feed/`` whatever it holds.
+    Message and arguments are redacted, whatever the segment holds.
     """
-
-    def __init__(self, token: str = ""):
-        super().__init__()
-        self._literals = [t for t in {token, quote(token, safe="")} if t]
 
     def _redact(self, value):
         if not isinstance(value, str):
             return value
-        for literal in self._literals:
-            value = value.replace(literal, "<redacted>")
         return _FEED_SEGMENT.sub("/feed/<redacted>", value)
 
     def filter(self, record: logging.LogRecord) -> bool:
@@ -103,6 +106,10 @@ class RedactFeedPath(logging.Filter):
         elif isinstance(record.args, dict):
             record.args = {k: self._redact(v) for k, v in record.args.items()}
         return True
+
+
+class _Unavailable(Exception):
+    """Firestore could not be read; the message is the name of its error."""
 
 
 class _App(Flask):
@@ -121,10 +128,17 @@ def _guarded(chunks, route: str):
         logger.error("error route=%s exception=%s", route, type(error).__name__)
 
 
-def create_app(config: Config | None = None, storage: AudioStorage | None = None) -> Flask:
-    """Create the application; ``config`` and ``storage`` are injected by the tests."""
+def create_app(
+    config: Config | None = None, storage: AudioStorage | None = None, database=None
+) -> Flask:
+    """Create the application; ``config``, ``storage`` and ``database`` are injected by the tests."""
     config = config or Config.from_env()
     storage = storage or AudioStorage.from_bucket_name(config.audio_bucket, config.audio_prefix)
+    if database is None:
+        from google.cloud import firestore
+
+        database = firestore.Client()
+    environment = config.audio_prefix.rstrip("/")
     if not logger.handlers and not logging.getLogger().handlers:
         handler = logging.StreamHandler(sys.stdout)
         handler.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
@@ -134,21 +148,54 @@ def create_app(config: Config | None = None, storage: AudioStorage | None = None
     gunicorn_error = logging.getLogger("gunicorn.error")
     for old in [f for f in gunicorn_error.filters if isinstance(f, RedactFeedPath)]:
         gunicorn_error.removeFilter(old)
-    gunicorn_error.addFilter(RedactFeedPath(config.feed_token))
+    gunicorn_error.addFilter(RedactFeedPath())
 
     app = _App(__name__, static_folder=None)
     # No redirect for a doubled slash: it would answer before the token check.
     app.url_map.merge_slashes = False
 
-    def authorized(token: str) -> bool:
-        return token_matches(token, config.feed_token)
+    def read(call):
+        """Run one Firestore read; any failure of it becomes a 503."""
+        try:
+            return call()
+        except Exception as error:
+            raise _Unavailable(type(error).__name__) from None
+
+    def find_user(token: str):
+        return read(lambda: users.find(database, environment, "feed", token))
+
+    def episode_names(user) -> set[str]:
+        """The names of the episodes of this user: the ids of their links."""
+        from google.cloud.firestore_v1.base_query import FieldFilter
+
+        query = (
+            database.collection("links")
+            .where(filter=FieldFilter("user", "==", user.email))
+            .where(filter=FieldFilter("environment", "==", environment))
+            .select(["environment"])
+        )
+        return read(lambda: {s.id for s in query.stream(**users.call_options())})
+
+    def is_of(user, name: str) -> bool:
+        """Whether the link of this name is a link of this user, in this environment."""
+        document = database.collection("links").document(name)
+        snapshot = read(lambda: document.get(**users.call_options()))
+        if not snapshot.exists:
+            return False
+        data = snapshot.to_dict()
+        return data.get("user") == user.email and data.get("environment") == environment
+
+    def usable_name(name: str) -> bool:
+        return is_valid_name(name) and len(name) <= MAX_NAME_LENGTH
 
     @app.get("/feed/<token>/feed.xml", endpoint="feed", provide_automatic_options=False)
     def feed(token: str):
-        if not authorized(token):
+        user = find_user(token)
+        if user is None:
             return _not_found()
+        names = episode_names(user)
         body = build_feed(
-            storage.list_episodes(),
+            [e for e in storage.list_episodes() if e.name in names],
             f"https://{request.host}",
             token,
             config.feed_title,
@@ -160,7 +207,10 @@ def create_app(config: Config | None = None, storage: AudioStorage | None = None
         "/feed/<token>/episodes/<name>.mp3", endpoint="episode", provide_automatic_options=False
     )
     def episode(token: str, name: str):
-        if not authorized(token) or not is_valid_name(name):
+        user = find_user(token)
+        if user is None or not usable_name(name):
+            return _not_found()
+        if name != TEST_EPISODE and not is_of(user, name):
             return _not_found()
         size = storage.get_size(name)
         if size is None:
@@ -193,9 +243,10 @@ def create_app(config: Config | None = None, storage: AudioStorage | None = None
         provide_automatic_options=False,
     )
     def transcript(token: str, name: str):
-        # Order: token, then name, then the bucket (existence, size cap). The text
-        # is third-party article text: it is served under the token only.
-        if not authorized(token) or not is_valid_name(name):
+        # Order: token, then name, then the link, then the bucket (existence, size
+        # cap). The text is third-party article text: under the token of its user only.
+        user = find_user(token)
+        if user is None or not usable_name(name) or not is_of(user, name):
             return _not_found()
         data = storage.get_transcript(name)
         if data is None:
@@ -213,7 +264,7 @@ def create_app(config: Config | None = None, storage: AudioStorage | None = None
     @app.get("/feed/<token>/<file>", endpoint="file", provide_automatic_options=False)
     def file(token: str, file: str):
         # Order: token, then name and allow-list, then the bucket (existence, size cap).
-        if not authorized(token):
+        if find_user(token) is None:
             return _not_found()
         content_type = file_content_type(file)
         if content_type is None:
@@ -229,6 +280,12 @@ def create_app(config: Config | None = None, storage: AudioStorage | None = None
         if request.method == "HEAD":
             return Response(status=200, mimetype=content_type, headers=headers)
         return Response(data, mimetype=content_type, headers=headers)
+
+    @app.errorhandler(_Unavailable)
+    def unavailable(error):
+        route = request.endpoint if request.endpoint in ROUTES else "other"
+        logger.error("error route=%s exception=%s", route, error)
+        return Response(status=503, headers={"Retry-After": RETRY_AFTER_SECONDS})
 
     # Every other address, and a method other than GET or HEAD on a valid
     # one, gets the same 404, so nothing tells a stranger the address exists.

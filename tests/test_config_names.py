@@ -317,11 +317,11 @@ def test_scripts_use_the_variables_and_the_config_holds_the_old_names():
     assert '--service-account="${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
     assert '--service-account="${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
     assert '--service-account="${ENTRY_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
-    assert '--set-secrets="API_SECRET=${API_SECRET_NAME}:latest"' in pipeline
+    assert '--set-secrets="API_SECRET=${API_SECRET_NAME}:latest"' in pipeline  # the backend of the page
     assert '"projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
     gcp = read(GCP_DEPLOY)
     assert '--service-account="${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in gcp
-    assert '--set-secrets="FEED_TOKEN=${FEED_TOKEN_SECRET}:latest"' in gcp
+    assert "--clear-secrets" in gcp
     assert '--secret="$FEED_TOKEN_SECRET"' in gcp
     assert "IMAGE=" not in gcp and "SA=" not in gcp.replace("FEED_SA=", "").replace("AGENT_SA=", "")
     assert 'IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast"' in gcp

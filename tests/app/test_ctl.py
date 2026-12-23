@@ -1536,3 +1536,212 @@ def test_the_three_real_clients_get_the_same_credentials(monkeypatch):
     credentials = object()
     ctl.build_real_clients(ctl.Config("proj-x", ""), credentials)
     assert seen == {n: {"project": "proj-x", "credentials": credentials} for n in ("bigquery", "firestore", "storage")}
+
+
+# --- users (#260) ----------------------------------------------------------
+
+from google.api_core.exceptions import Conflict  # noqa: E402
+from google.cloud.firestore_v1 import DELETE_FIELD  # noqa: E402
+
+from linkcast.pipeline.entry import users as user_entries  # noqa: E402
+
+PERSON = "Person@Example.com"
+ADDRESS = "person@example.com"
+FEED_URL = "https://linkcast-feed-dev.example"
+
+
+class UserRef:
+    def __init__(self, db, doc_id):
+        self.db, self.id = db, doc_id
+
+    def get(self):
+        return FakeDocumentSnapshot(self.db.documents.get(self.id))
+
+    def create(self, data):
+        if self.id in self.db.documents:
+            raise Conflict("exists")
+        self.db.order.append("entry")
+        self.db.documents[self.id] = dict(data)
+
+    def update(self, data):
+        entry = self.db.documents[self.id]
+        for field, value in data.items():
+            if value is DELETE_FIELD:
+                entry.pop(field, None)
+            else:
+                entry[field] = value
+
+
+class UserDatabase:
+    def __init__(self, order):
+        self.documents, self.order = {}, order
+
+    def collection(self, name):
+        assert name == "users"
+        return types.SimpleNamespace(document=lambda doc_id: UserRef(self, doc_id))
+
+
+class Cloud:
+    """``gcloud``: the address of the feed service, and the versions of the secrets."""
+
+    def __init__(self):
+        self.order, self.secrets, self.argv = [], {}, []
+        self.fail = set()
+        self.database = UserDatabase(self.order)
+
+    def run(self, argv, input=None, **options):
+        self.argv.append(argv)
+        if argv[1:4] == ["run", "services", "describe"]:
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"status": {"url": FEED_URL}}), "")
+        assert argv[1:4] == ["secrets", "versions", "add"] and "--data-file=-" in argv
+        if argv[4] in self.fail:
+            return subprocess.CompletedProcess(argv, 1, "", "ERROR: permission denied")
+        self.order.append("secret")
+        self.secrets.setdefault(argv[4], []).append(input)
+        return subprocess.CompletedProcess(argv, 0, "", "")
+
+    def main(self, *argv, environ=ENVIRON):
+        clients = types.SimpleNamespace(firestore=self.database)
+        return ctl.main(
+            list(argv), environ=environ, build_clients=lambda config, credentials=None: clients,
+            run=self.run_login, ask=lambda _: "",
+        )
+
+    def run_login(self, argv, **options):
+        if argv[1:3] == ["config", "config-helper"]:
+            payload = {"credential": {"access_token": "t", "token_expiry": "2099-01-01T00:00:00Z"}}
+            return subprocess.CompletedProcess(argv, 0, json.dumps(payload), "")
+        return self.run(argv, **options)
+
+
+@pytest.fixture
+def cloud(monkeypatch):
+    fake = Cloud()
+    monkeypatch.setattr(ctl.GcloudToken, "credentials", lambda self, project: None)
+    return fake
+
+
+def entry_of(cloud):
+    (entry,) = cloud.database.documents.values()
+    return entry
+
+
+def printed_tokens(out):
+    feed = re.search(rf"{FEED_URL}/feed/([A-Za-z0-9_-]+)/feed.xml", out).group(1)
+    sending = re.search(r"sending token: (\S+)", out).group(1)
+    return feed, sending
+
+
+def test_user_add_stores_hashes_and_shows_the_two_values_once(cloud, capsys):
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 0
+    out = capsys.readouterr().out
+    feed, sending = printed_tokens(out)
+    entry = entry_of(cloud)
+    assert list(cloud.database.documents) == [user_entries.user_id("dev", ADDRESS)]
+    assert (entry["email"], entry["environment"], entry["state"]) == (ADDRESS, "dev", "active")
+    assert entry["feed_token"] == user_entries.hash_token(feed)
+    assert entry["sending_token"] == user_entries.hash_token(sending)
+    assert "daily_limit" not in entry and "service_feed_token" not in entry
+    assert feed not in str(entry) and sending not in str(entry)
+    assert cloud.secrets == {}
+
+
+def test_the_maintainer_gets_the_service_tokens_written_before_the_entry_and_never_printed(cloud, capsys):
+    assert cloud.main("user", "add", PERSON, "--env", "dev", "--service-tokens") == 0
+    captured = capsys.readouterr()
+    (service_feed,), (service_send,) = cloud.secrets["feed-token-dev"], cloud.secrets["linkcast-api-secret-dev"]
+    entry = entry_of(cloud)
+    assert entry["service_feed_token"] == user_entries.hash_token(service_feed)
+    assert entry["service_sending_token"] == user_entries.hash_token(service_send)
+    assert cloud.order == ["secret", "secret", "entry"]
+    for token in (service_feed, service_send):
+        assert token not in captured.out + captured.err and "\n" not in token
+    values = [service_feed, service_send, *printed_tokens(captured.out)]
+    assert len(set(values)) == 4
+    for argv in cloud.argv:
+        assert not any(value in part for value in values for part in argv)
+
+
+def test_user_add_refuses_a_user_that_exists_and_changes_no_secret(cloud, capsys):
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 0
+    before = dict(entry_of(cloud))
+    capsys.readouterr()
+    assert cloud.main("user", "add", ADDRESS, "--env", "dev", "--service-tokens") == 1
+    assert "exists already" in capsys.readouterr().err
+    assert entry_of(cloud) == before and cloud.secrets == {}
+
+
+def test_a_revoked_user_exists_too(cloud):
+    cloud.main("user", "add", PERSON, "--env", "dev")
+    entry_of(cloud)["state"] = "revoked"
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 1
+
+
+def test_user_add_run_again_after_a_stop_half_way_works(cloud, capsys):
+    cloud.fail = {"linkcast-api-secret-dev"}
+    assert cloud.main("user", "add", PERSON, "--env", "dev", "--service-tokens") == 1
+    assert cloud.database.documents == {} and "run the same command again" in capsys.readouterr().err
+    cloud.fail = set()
+    assert cloud.main("user", "add", PERSON, "--env", "dev", "--service-tokens") == 0
+    assert entry_of(cloud)["service_feed_token"] == user_entries.hash_token(cloud.secrets["feed-token-dev"][-1])
+
+
+def test_user_add_dry_run_makes_the_checks_and_writes_nothing(cloud, capsys):
+    assert cloud.main("user", "add", PERSON, "--env", "dev", "--service-tokens", "--dry-run") == 0
+    assert "Dry run" in capsys.readouterr().out
+    assert cloud.database.documents == {} and cloud.secrets == {}
+    cloud.main("user", "add", PERSON, "--env", "dev")
+    assert cloud.main("user", "add", PERSON, "--env", "dev", "--dry-run") == 1
+
+
+@pytest.mark.parametrize("address", ["person", "person@example", "a b@example.com", ""])
+def test_user_add_refuses_an_invalid_address(cloud, capsys, address):
+    assert cloud.main("user", "add", address, "--env", "dev", "--service-tokens") == 2
+    assert cloud.database.documents == {} and cloud.argv == []
+
+
+@pytest.mark.parametrize("env", ["dev", "prod"])
+@pytest.mark.parametrize("command", [("add", PERSON), ("limit", PERSON, "3")])
+def test_the_user_commands_are_refused_in_a_worker_session(cloud, capsys, env, command):
+    assert cloud.main("user", *command, "--env", env, environ=WORKER_ENVIRON) == 2
+    assert "worker sessions" in capsys.readouterr().err
+    assert cloud.database.documents == {} and cloud.argv == []
+
+
+def test_user_limit_sets_and_brings_back_the_default(cloud, capsys):
+    cloud.main("user", "add", PERSON, "--env", "dev")
+    before = dict(entry_of(cloud))
+    capsys.readouterr()
+    assert cloud.main("user", "limit", PERSON, "3", "--env", "dev") == 0
+    assert "now 3 links" in capsys.readouterr().out
+    assert entry_of(cloud) == {**before, "daily_limit": 3}
+    assert user_entries.daily_limit(entry_of(cloud), 50) == 3
+    assert cloud.main("user", "limit", PERSON, "default", "--env", "dev") == 0
+    assert "default: 50 links" in capsys.readouterr().out
+    assert entry_of(cloud) == before
+
+
+@pytest.mark.parametrize("value", ["0", "-1", "3.5", "many", ""])
+def test_user_limit_refuses_an_invalid_number(cloud, value):
+    cloud.main("user", "add", PERSON, "--env", "dev")
+    try:
+        code = cloud.main("user", "limit", PERSON, value, "--env", "dev")
+    except SystemExit as error:  # argparse takes "-1" as an option
+        code = error.code
+    assert code == 2 and "daily_limit" not in entry_of(cloud)
+
+
+def test_user_limit_refuses_an_unknown_user(cloud, capsys):
+    assert cloud.main("user", "limit", PERSON, "3", "--env", "dev") == 1
+    assert "no user" in capsys.readouterr().err and cloud.database.documents == {}
+
+
+def test_reset_leaves_the_users_alone():
+    planned = {name for part in ctl.PARTS for name in ctl.PART_HELP[part].split()}
+    assert "users/" not in " ".join(planned)
+    db = FakeFirestore()
+    db.docs["users"] = {"dev-abc": {"state": "active"}}
+    clients = ctl.Clients(storage=FakeStorage(), firestore=db, query=lambda sql, env: [[0]], field_filter=lambda f, o, v: (f, o, v))
+    for part in ctl.PARTS:
+        ctl.PLANNERS[part]("dev", ctl.load_config(ENVIRON), clients).delete()
+    assert db.docs["users"] == {"dev-abc": {"state": "active"}}

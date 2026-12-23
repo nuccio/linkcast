@@ -1,11 +1,17 @@
 # linkcast-episode: the orchestrator of one link. It registers the link, calls
 # the five steps in order,
 # retries transient errors, and is the only writer of the run state (Firestore), the tracking (BigQuery) and the request/ and
-# outcome/ files. It starts with {url, brief} for a new link, or with
+# outcome/ files. It starts with {url, brief, user_id} for a new link, or with
 # {link_id, update_time} to retry one (#15): the same link, from the failed step,
 # as a step whose output exists answers with it without working again. It reads its parameters from its own environment variables,
 # set at deploy time: ENVIRONMENT, PIPELINE_BUCKET, STEP_MAX_RETRIES,
 # STEP_TIMEOUT_SECONDS, STEP_RETRY_WAIT_SECONDS and STEP_URL_<STEP>.
+# The user of a link (#260): the argument holds the id of the user, never the
+# address, which Google would keep with the run. The workflow reads the address
+# in users/<user_id>, only that field, and writes it as `user` when it creates
+# the link. A run with no user_id creates a link with no user, which is in no
+# feed. The address goes to no step, tracking row or file. The execution history
+# stays off: it would record the variables.
 main:
   params: [args]
   steps:
@@ -30,6 +36,22 @@ main:
           - link_id: '${text.replace_all(stamp, "T", "-") + "-" + suffix}'
           - url: '${args.url}'
           - brief: '${args.brief}'
+          - link_fields: {}
+          - link_fields["url"]: {stringValue: '${url}'}
+          - link_fields["brief"]: {stringValue: '${brief}'}
+    - has_user:
+        switch:
+          - condition: '${not("user_id" in args)}'
+            next: prepare
+    - read_user:
+        call: googleapis.firestore.v1.projects.databases.documents.get
+        args:
+          name: '${"projects/" + project + "/databases/(default)/documents/users/" + args.user_id}'
+          mask: {fieldPaths: [email]}
+        result: user_document
+    - set_user:
+        assign:
+          - link_fields["user"]: {stringValue: '${user_document.fields.email.stringValue}'}
         next: prepare
     - read_link:
         call: googleapis.firestore.v1.projects.databases.documents.get
@@ -72,6 +94,14 @@ main:
         switch:
           - condition: '${is_retry}'
             next: check_link
+    - complete_fields:
+        assign:
+          - link_fields["environment"]: {stringValue: '${environment}'}
+          - link_fields["execution"]: {stringValue: '${execution}'}
+          - link_fields["status"]: {stringValue: pending}
+          - link_fields["stage"]: {stringValue: register}
+          - link_fields["created"]: {timestampValue: '${time.format(sys.now())}'}
+          - link_fields["updated"]: {timestampValue: '${time.format(sys.now())}'}
     - create_document:
         call: googleapis.firestore.v1.projects.databases.documents.createDocument
         args:
@@ -79,15 +109,7 @@ main:
           collectionId: links
           documentId: '${link_id}'
           body:
-            fields:
-              url: {stringValue: '${url}'}
-              brief: {stringValue: '${brief}'}
-              environment: {stringValue: '${environment}'}
-              execution: {stringValue: '${execution}'}
-              status: {stringValue: pending}
-              stage: {stringValue: register}
-              created: {timestampValue: '${time.format(sys.now())}'}
-              updated: {timestampValue: '${time.format(sys.now())}'}
+            fields: '${link_fields}'
     # The duplicate check of #4 is a stand-in in the skeleton: a URL that
     # contains mock_reject is rejected. The daily limit (#14) is checked by the
     # entry function, before the execution starts.
