@@ -4,7 +4,17 @@
 
 **Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards; `./linkcast-ctl.sh digest show --help` explains the record of the digest reader. The help needs no variables and touches nothing.
 
-**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `gcp.env` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME` (the line is in "Loading the variables" of [setup.md](setup.md#loading-the-variables)). `reset` uses your Application Default Credentials; `start`, `stop` and `status` need only `PROJECT_ID` and `REGION`, and call `gcloud` with your own login; `digest show`, `settings show|set` and `watch` need only `PROJECT_ID` and your Application Default Credentials. Your Application Default Credentials live in your own configuration: `CLOUDSDK_CONFIG` is set in that terminal (item 6 of the owner's set-up in [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)), so they never go to `~/.config/gcloud`.
+**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `gcp.env` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME` (the line is in "Loading the variables" of [setup.md](setup.md#loading-the-variables)).
+
+**One login.** Your `gcloud` login is enough (`gcloud auth login`): you need no Application Default Credentials. `start`, `stop` and `status` call `gcloud` and need only `PROJECT_ID` and `REGION`. `reset`, `digest show`, `settings show|set` and `watch` ask `gcloud` for a short-lived access token, keep it in memory, renew it when it expires and ignore any application default credentials file; `digest show`, `settings` and `watch` need only `PROJECT_ID`. Without a login they print one line that names `gcloud auth login` and change nothing. Your login lives in your own configuration: `CLOUDSDK_CONFIG` is set in that terminal (item 6 of the owner's set-up in [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)). A worker session uses the impersonated credentials of [agents-access.md](agents-access.md) instead.
+
+**The old credentials file.** Earlier versions of the tool needed `application-default` credentials. To remove the file they left, run once in your own terminal, where `CLOUDSDK_CONFIG` is set:
+
+```bash
+gcloud auth application-default revoke
+```
+
+If the file was created with `gcloud auth login --update-adc`, revoking it may also end the `gcloud` login: then run `gcloud auth login` again.
 
 ## Opening and closing the public services
 
@@ -68,19 +78,16 @@ It never deletes the cover, `test-episode.mp3`, any object outside `<env>/`, or 
 
 `reset work`, `episodes`, `history` and `all` read the ingress of the entry function `linkcast-entry-<env>` with `gcloud run services describe`, and refuse to delete anything unless it is `internal`: while the entry accepts external traffic, a new link could be written during the reset and leave its work files, episode or history rows behind. An ingress that cannot be read counts as open. Close the entry first with `linkcast-ctl stop --env <env>` (see above), and open it again with `linkcast-ctl start --env <env>` when the reset is done. The dry run works while the entry is open and says that a real run would be refused.
 
-`reset limits` and `reset digest` need no `stop` and never call `gcloud` (#211). The rule was introduced by #144 for the parts that delete what a link leaves behind. It does not hold for these two: the daily counters are only a number the entry increments, so a link accepted during the reset is counted in the fresh counter or not at all (the day's cap restarts, as a reset of the counters means), and no file or document is left behind; the digest records are written by the digest reader, which `stop` does not pause (it is private and starts executions directly), so the rule never protected them.
+`reset limits` and `reset digest` need no `stop` and never read the ingress (#211). The rule was introduced by #144 for the parts that delete what a link leaves behind. It does not hold for these two: the daily counters are only a number the entry increments, so a link accepted during the reset is counted in the fresh counter or not at all (the day's cap restarts, as a reset of the counters means), and no file or document is left behind; the digest records are written by the digest reader, which `stop` does not pause (it is private and starts executions directly), so the rule never protected them.
 
 ## Reset steps
 
-1. Load the variables and log in for the client libraries:
+1. Load the variables, in your own terminal:
 
    ```bash
    cd linkcast
    set -a; source gcp.env; source config/dev.env; set +a
-   gcloud auth application-default login
    ```
-
-   Run it in your own terminal, where `CLOUDSDK_CONFIG` is set. The deploy scripts accept the file there, so no `revoke` is needed before a deploy.
 
    The first run of the tool installs the `ctl` dependency group (`google-cloud-firestore`, `google-cloud-bigquery`) in the local environment with `uv`.
 
@@ -104,7 +111,7 @@ It never deletes the cover, `test-episode.mp3`, any object outside `<env>/`, or 
 
 ## The run-time settings
 
-The Firestore document `settings/<env>` holds the run-time settings, which change with no deploy. For now it has one: `rewrite_model`, the Gemini model of the rewrite step (#177; the abstract setting of #159 went with its step, #191). When the document or the field is missing the default `REWRITE_MODEL` of `config/<env>.env` applies. Both commands need only `PROJECT_ID` and Application Default Credentials.
+The Firestore document `settings/<env>` holds the run-time settings, which change with no deploy. For now it has one: `rewrite_model`, the Gemini model of the rewrite step (#177; the abstract setting of #159 went with its step, #191). When the document or the field is missing the default `REWRITE_MODEL` of `config/<env>.env` applies. Both commands need only `PROJECT_ID` and your `gcloud` login.
 
 1. Show each setting with its value and where it comes from, `(set)` in Firestore or `(default)` of `config/<env>.env`:
 
@@ -125,7 +132,7 @@ The Firestore document `settings/<env>` holds the run-time settings, which chang
 
 ## Following an execution
 
-In the Cloud Console graph of `linkcast-episode-<env>` the steps are one loop, so the step an execution is in does not show. `watch` reads the Firestore documents `links/<link id>` with a real-time listener and prints one line at every change: time, link id, `status`, `stage` (the step in progress), `done=<step>` for the step that just finished and `error=<step>: <reason>` when the link failed. It prints no URL, brief, article text, token or secret. It only reads, so it changes nothing in the project and needs only `PROJECT_ID` and Application Default Credentials.
+In the Cloud Console graph of `linkcast-episode-<env>` the steps are one loop, so the step an execution is in does not show. `watch` reads the Firestore documents `links/<link id>` with a real-time listener and prints one line at every change: time, link id, `status`, `stage` (the step in progress), `done=<step>` for the step that just finished and `error=<step>: <reason>` when the link failed. It prints no URL, brief, article text, token or secret. It only reads, so it changes nothing in the project and needs only `PROJECT_ID` and your `gcloud` login. If the login expires or cannot be renewed (also with no network, for example when the Mac wakes up), `watch` ends with the line that names `gcloud auth login`: run it again.
 
 Start it before the test, then send the link from another terminal:
 

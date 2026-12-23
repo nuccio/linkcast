@@ -10,9 +10,11 @@ import os
 import re
 import stat
 import subprocess
+import sys
+import types
 from pathlib import Path
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -29,6 +31,7 @@ ENVIRON = {
     "PIPELINE_BUCKET": "pipe-b",
     "BUCKET_NAME": "feed-b",
 }
+WORKER_ENVIRON = {**ENVIRON, "AGENT_ROLE": "worker"}
 
 FEED_OBJECTS = {
     "dev/cover.png",
@@ -225,6 +228,23 @@ def field_filter(field, op, value):
     return (field, op, value)
 
 
+TOKEN = "ya29.fake-token-"  # a number follows, one per call of config-helper
+LOGIN_LINE = "linkcast-ctl: gcloud gave no access token; run `gcloud auth login` and try again ({})\n"
+MISSING_LINE = "linkcast-ctl: gcloud not found; install the Google Cloud SDK or add it to PATH\n"
+NO_LOGIN = "ERROR: (gcloud.config.config-helper) You do not currently have an active account selected."
+
+
+TOKEN_ARGV = ["gcloud", "config", "config-helper", "--format=json", "--min-expiry=10m", "--quiet"]
+
+
+def is_token_call(argv):
+    return argv[1:3] == ["config", "config-helper"]
+
+
+def utc_in(delta):
+    return (datetime.now(timezone.utc) + delta).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def describe_json(service, ingress):
     return json.dumps(
         {
@@ -255,9 +275,13 @@ class World:
         self.answers = []
         self.prompts = []
         self.built = 0
+        self.token_calls = []  # the calls of config-helper, apart from the other gcloud calls
+        self.token_result = None  # (exit code, stdout, stderr) instead of a token
+        self.credentials = []  # what each build of the clients was given
 
-    def clients(self, config):
+    def clients(self, config, credentials=None):
         self.built += 1
+        self.credentials.append(credentials)
         assert config.project == "proj-x"
         return ctl.Clients(
             storage=self.storage,
@@ -266,7 +290,16 @@ class World:
             field_filter=field_filter,
         )
 
+    def token(self, argv):
+        self.token_calls.append(argv)
+        if self.token_result is not None:
+            return subprocess.CompletedProcess(argv, *self.token_result)
+        body = {"credential": {"access_token": f"{TOKEN}{len(self.token_calls)}", "token_expiry": utc_in(timedelta(hours=1))}}
+        return subprocess.CompletedProcess(argv, 0, json.dumps(body), "")
+
     def run(self, argv, **kwargs):
+        if is_token_call(argv):
+            return self.token(argv)
         self.gcloud_calls.append(argv)
         if self.gcloud_fails:
             return subprocess.CompletedProcess(argv, 1, "", "ERROR: denied")
@@ -576,7 +609,7 @@ def test_refuses_when_gcloud_fails(world, capsys):
     world.gcloud_fails = True
     world.answers = ["dev"]
     before = world.snapshot()
-    assert world.main("reset", "work", "--env", "dev") != 0
+    assert world.main("reset", "work", "--env", "dev", environ=WORKER_ENVIRON) != 0
     assert world.snapshot() == before
     assert "linkcast-ctl stop --env dev" in capsys.readouterr().err
 
@@ -588,7 +621,7 @@ def test_refuses_when_gcloud_is_missing(world, capsys):
     world.run = missing
     world.answers = ["dev"]
     before = world.snapshot()
-    assert world.main("reset", "work", "--env", "dev") != 0
+    assert world.main("reset", "work", "--env", "dev", environ=WORKER_ENVIRON) != 0
     assert world.snapshot() == before
 
 
@@ -615,7 +648,7 @@ def test_limits_and_digest_run_while_the_entry_is_open_without_reading_it(world,
 def test_limits_runs_when_gcloud_fails(world):
     world.gcloud_fails = True
     world.answers = ["dev"]
-    assert world.main("reset", "limits", "--env", "dev") == 0
+    assert world.main("reset", "limits", "--env", "dev", environ=WORKER_ENVIRON) == 0
 
 
 def test_proceeds_when_ingress_is_internal(world):
@@ -785,7 +818,9 @@ def test_runbook_covers_the_steps_and_has_no_identifiers():
     body = RUNBOOK.read_text(encoding="utf-8")
     for needle in (
         "set -a; source gcp.env; source config/dev.env; set +a",
-        "gcloud auth application-default login",
+        "gcloud auth login",
+        "gcloud auth application-default revoke",
+        "--update-adc",
         "`CLOUDSDK_CONFIG`",
         "--dry-run",
         "./linkcast-ctl.sh reset all --env dev",
@@ -806,6 +841,7 @@ def test_runbook_covers_the_steps_and_has_no_identifiers():
     ):
         assert needle in body, needle
     assert "Until that command exists" not in body
+    assert "application-default login" not in body
     spec = importlib.util.spec_from_file_location(
         "infra_runbook_checks", REPO_ROOT / "tests" / "test_infra_runbook.py"
     )
@@ -1345,3 +1381,207 @@ def test_the_wrapper_falls_back_to_the_main_checkout_in_a_worktree():
     assert 'env_file="$(dirname "$common")/gcp.env"' in block
     assert 'done <"$env_file"' in block
     assert not re.search(r"\b(source|eval)\b", block) and "echo" not in block and "printf" not in block
+
+
+# --- the gcloud login of the owner (#158) ------------------------------------------
+
+DATA_COMMANDS = [
+    ("reset", "limits", "--dry-run"),
+    ("reset", "all", "--dry-run"),
+    ("digest", "show"),
+    ("settings", "show"),
+    ("settings", "set", "rewrite_model", "m", "--dry-run"),
+    ("watch",),
+]
+
+
+def command_id(command):
+    return " ".join(command)
+
+
+def no_wait(stop):
+    raise KeyboardInterrupt
+
+
+def run_main(world, *argv, environ=ENVIRON, wait=no_wait):
+    return ctl.main(
+        [*argv], environ=environ, build_clients=world.clients, run=world.run, ask=world.ask, wait=wait, now=lambda: START
+    )
+
+
+def expire(credentials):
+    credentials.expiry = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(minutes=1)
+
+
+@pytest.mark.parametrize("command", DATA_COMMANDS, ids=command_id)
+def test_the_owner_gets_the_token_and_the_quota_project_to_the_clients(world, command, capsys):
+    assert run_main(world, *command, "--env", "dev") == 0
+    assert world.token_calls == [TOKEN_ARGV]
+    for credentials in world.credentials:
+        assert credentials.token == f"{TOKEN}1"
+        assert credentials.quota_project_id == "proj-x"
+        assert credentials.expiry.tzinfo is None
+        assert credentials.valid
+    output = capsys.readouterr()
+    assert TOKEN not in output.out + output.err
+
+
+def test_an_expired_token_is_renewed_by_gcloud(world, capsys):
+    assert run_main(world, "settings", "show", "--env", "dev") == 0
+    (credentials,) = world.credentials
+    expire(credentials)
+    credentials.refresh(None)
+    assert credentials.token == f"{TOKEN}2"
+    assert credentials.valid and credentials.quota_project_id == "proj-x"
+    assert world.token_calls == [TOKEN_ARGV, TOKEN_ARGV]
+    assert TOKEN not in str(capsys.readouterr())
+
+
+def test_a_failed_renewal_is_remembered(world):
+    assert run_main(world, "settings", "show", "--env", "dev") == 0
+    (credentials,) = world.credentials
+    expire(credentials)
+    world.token_result = (1, "", NO_LOGIN)
+    for _ in range(2):
+        with pytest.raises(ctl.TokenError) as raised:
+            credentials.refresh(None)
+        assert str(raised.value) + "\n" == LOGIN_LINE.format(NO_LOGIN)
+    assert len(world.token_calls) == 2
+
+
+@pytest.mark.parametrize(
+    "stderr, reason",
+    [
+        (f"WARNING: x\n{NO_LOGIN}\nERROR: second\nPlease run:\n", NO_LOGIN),
+        ("Reauthentication\nnetwork unreachable\n", "network unreachable"),
+        ("", "no error message"),
+    ],
+)
+@pytest.mark.parametrize("command", [("reset", "all"), ("digest", "show"), ("watch",)], ids=command_id)
+def test_no_login_is_one_line_before_anything_else(world, command, stderr, reason, capsys):
+    world.token_result = (1, "", stderr)
+    world.ingress = "all"
+    world.answers = ["dev"]
+    before = world.snapshot()
+    assert run_main(world, *command, "--env", "dev") == 1
+    assert capsys.readouterr() == ("", LOGIN_LINE.format(reason))
+    assert world.built == 0 and world.gcloud_calls == [] and world.prompts == []
+    assert world.snapshot() == before
+
+
+@pytest.mark.parametrize("command", [("reset", "work"), ("settings", "show")], ids=command_id)
+def test_gcloud_missing_is_one_line(world, command, capsys):
+    def missing(argv, **kwargs):
+        raise FileNotFoundError("gcloud")
+
+    world.run = missing
+    assert run_main(world, *command, "--env", "dev") == 1
+    assert capsys.readouterr() == ("", MISSING_LINE)
+    assert world.built == 0
+
+
+@pytest.mark.parametrize(
+    "stdout",
+    [
+        f'{{"credential": {{"access_token": "{TOKEN}x", ',
+        f'{{"credential": {{"access_token": "{TOKEN}x"}}}}',
+        f'{{"credential": {{"access_token": "{TOKEN}x", "token_expiry": "soon {TOKEN}x"}}}}',
+        f'["{TOKEN}x"]',
+        "",
+    ],
+)
+def test_broken_output_of_gcloud_never_shows_the_token(world, stdout, capsys):
+    world.token_result = (0, stdout, "")
+    assert run_main(world, "settings", "show", "--env", "dev") == 1
+    assert capsys.readouterr() == ("", LOGIN_LINE.format("unexpected output of gcloud"))
+
+
+def test_the_token_error_carries_no_chained_exception(world):
+    world.token_result = (0, f'{{"{TOKEN}x', "")
+    with pytest.raises(ctl.TokenError) as raised:
+        ctl.GcloudToken(world.run).fetch()
+    assert raised.value.__context__ is None and raised.value.__cause__ is None
+
+
+def test_a_watch_that_loses_the_login_ends_with_the_line(world, capsys):
+    def wait(stop):
+        (credentials,) = world.credentials
+        expire(credentials)
+        world.token_result = (1, "", NO_LOGIN)
+        with pytest.raises(ctl.TokenError):  # the library, on its own thread
+            credentials.refresh(None)
+        assert stop.is_set()
+
+    assert run_main(world, "watch", "--env", "dev", wait=wait) == 1
+    assert capsys.readouterr().err == LOGIN_LINE.format(NO_LOGIN)
+    assert world.firestore.unsubscribed == 1
+
+
+def test_a_login_lost_during_a_deletion_gives_the_existing_line(world, capsys):
+    def delete(sql, env):
+        if sql.startswith("DELETE"):
+            (credentials,) = world.credentials
+            expire(credentials)
+            world.token_result = (1, "", NO_LOGIN)
+            credentials.refresh(None)
+        return [(3,)]
+
+    world.bigquery = delete
+    world.answers = ["dev"]
+    assert run_main(world, "reset", "history", "--env", "dev") == 1
+    err = capsys.readouterr().err
+    assert err.startswith("history: failed (TokenError: ")
+    assert "re-run this command to finish" in err and TOKEN not in err
+
+
+def test_a_login_lost_before_the_deletion_is_the_line_and_deletes_nothing(world, capsys):
+    def count(sql, env):
+        (credentials,) = world.credentials
+        expire(credentials)
+        world.token_result = (1, "", NO_LOGIN)
+        try:
+            credentials.refresh(None)
+        except ctl.TokenError as error:  # gRPC wraps the failure in an error of its own
+            raise RuntimeError(f"503 Getting metadata from plugin failed with error: {error}") from None
+
+    world.bigquery = count
+    assert run_main(world, "reset", "history", "--env", "dev") == 1
+    assert capsys.readouterr().err == LOGIN_LINE.format(NO_LOGIN)
+    assert world.prompts == []
+
+
+def test_another_failure_is_not_hidden(world):
+    def broken(sql, env):
+        raise RuntimeError("boom")
+
+    world.bigquery = broken
+    with pytest.raises(RuntimeError, match="boom"):
+        run_main(world, "reset", "history", "--env", "dev")
+
+
+@pytest.mark.parametrize("command", DATA_COMMANDS, ids=command_id)
+def test_a_worker_session_keeps_the_credentials_of_the_libraries(world, command):
+    assert run_main(world, *command, "--env", "dev", environ=WORKER_ENVIRON) == 0
+    assert world.token_calls == []
+    assert set(world.credentials) <= {None}
+
+
+@pytest.mark.parametrize("command", ["start", "stop", "status"])
+def test_service_commands_ask_for_no_token(world, command):
+    world.answers = ["dev"]
+    assert run_main(world, command, "--env", "dev") == 0
+    assert world.token_calls == []
+
+
+def test_the_three_real_clients_get_the_same_credentials(monkeypatch):
+    import google.cloud
+
+    seen = {}
+    for name in ("bigquery", "firestore", "storage"):
+        module = types.ModuleType(f"google.cloud.{name}")
+        module.Client = lambda name=name, **kwargs: seen.__setitem__(name, kwargs)
+        monkeypatch.setitem(sys.modules, f"google.cloud.{name}", module)
+        monkeypatch.setattr(google.cloud, name, module, raising=False)
+    credentials = object()
+    ctl.build_real_clients(ctl.Config("proj-x", ""), credentials)
+    assert seen == {n: {"project": "proj-x", "credentials": credentials} for n in ("bigquery", "firestore", "storage")}

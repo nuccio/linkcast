@@ -28,7 +28,13 @@ accepts external traffic (a link accepted during the reset would leave its work
 files, episode or history rows behind); ``limits`` and ``digest`` do not need it
 closed (#211). It reads
 ``PROJECT_ID``, ``REGION``, ``PIPELINE_BUCKET`` and ``BUCKET_NAME`` from the
-environment and uses Application Default Credentials. Runbook: ``infra/ctl.md``.
+environment. Runbook: ``infra/ctl.md``.
+
+The commands that read or write data (``reset``, ``digest show``, ``settings``,
+``watch``) use the ``gcloud`` login in the owner's terminal (``AGENT_ROLE``
+empty, #158): a short-lived token from ``gcloud``, kept in memory and never
+printed. In a worker session the Google libraries find the impersonated
+Application Default Credentials of ``infra/agents-access.md``.
 
 A worker session (``AGENT_ROLE`` set, #233) may use ``--env dev`` only: the tool
 refuses ``--env prod``, whatever the command, before it reads anything else.
@@ -65,6 +71,7 @@ import json
 import textwrap
 
 import argparse
+import functools
 import os
 import re
 from datetime import date, datetime, timezone
@@ -128,7 +135,8 @@ Safeguards:
   - Every part is idempotent: after a failure, run the same command again.
 
 Needs PROJECT_ID, REGION, PIPELINE_BUCKET and BUCKET_NAME (from `gcp.env`,
-loaded as infra/setup.md says) and Application Default Credentials. The cover,
+loaded as infra/setup.md says) and your `gcloud` login (a worker session: its
+impersonated Application Default Credentials). The cover,
 test-episode.mp3 and the run-time settings (settings/<env>) are never deleted,
 and the other environment is never touched. Runbook: infra/ctl.md.
 """
@@ -178,12 +186,66 @@ def load_config(environ, names=VARIABLES) -> Config:
     )
 
 
-def build_real_clients(config: Config) -> Clients:
-    """The real clients, with Application Default Credentials."""
+class TokenError(Exception):
+    """``gcloud`` gave no token; the message is the one line to print, and never holds output of the command."""
+
+
+TOKEN_ARGV = ["gcloud", "config", "config-helper", "--format=json", "--min-expiry=10m", "--quiet"]
+
+
+class GcloudToken:
+    """The access token of the ``gcloud`` login, for the Google clients (#158)."""
+
+    def __init__(self, run):
+        self.run = run
+        self.failure: TokenError | None = None
+        self.on_failure: Callable[[], None] = lambda: None
+
+    def fetch(self) -> tuple[str, datetime]:
+        """The token and its expiry, in UTC with no time zone, as ``google-auth`` wants it."""
+        if self.failure is None:
+            result = gcloud(self.run, TOKEN_ARGV)
+            if result.returncode == 127:
+                reason = "gcloud not found; install the Google Cloud SDK or add it to PATH"
+            elif result.returncode != 0:
+                reason = self.no_token(error_line(result.stderr))
+            else:
+                try:
+                    credential = json.loads(result.stdout)["credential"]
+                    token = credential["access_token"]
+                    expiry = datetime.fromisoformat(credential["token_expiry"]).astimezone(timezone.utc)
+                    return token, expiry.replace(tzinfo=None)
+                except (ValueError, LookupError, TypeError):
+                    reason = self.no_token("unexpected output of gcloud")
+            # Raised outside the except block: a chained exception would carry the output.
+            self.failure = TokenError(f"linkcast-ctl: {reason}")
+            self.on_failure()
+        raise self.failure
+
+    @staticmethod
+    def no_token(reason: str) -> str:
+        return f"gcloud gave no access token; run `gcloud auth login` and try again ({reason})"
+
+    def credentials(self, project: str):
+        """One credentials object for every client; the library calls ``fetch`` again near the expiry."""
+        from google.oauth2.credentials import Credentials
+
+        token, expiry = self.fetch()
+        # The quota project is set here: ``with_quota_project`` would drop the refresh handler.
+        return Credentials(
+            token,
+            expiry=expiry,
+            quota_project_id=project,
+            refresh_handler=lambda request, scopes=None: self.fetch(),
+        )
+
+
+def build_real_clients(config: Config, credentials=None) -> Clients:
+    """The real clients; with no credentials the libraries look for Application Default Credentials."""
     from google.cloud import bigquery, firestore, storage
     from google.cloud.firestore_v1.base_query import FieldFilter
 
-    bq = bigquery.Client(project=config.project)
+    bq = bigquery.Client(project=config.project, credentials=credentials)
 
     def query(sql: str, env: str) -> list:
         job_config = bigquery.QueryJobConfig(
@@ -192,8 +254,8 @@ def build_real_clients(config: Config) -> Clients:
         return list(bq.query(sql, job_config=job_config).result())
 
     return Clients(
-        storage=storage.Client(project=config.project),
-        firestore=firestore.Client(project=config.project),
+        storage=storage.Client(project=config.project, credentials=credentials),
+        firestore=firestore.Client(project=config.project, credentials=credentials),
         query=query,
         field_filter=FieldFilter,
     )
@@ -217,6 +279,12 @@ def gcloud(run, argv):
 def last_line(text: str) -> str:
     lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
     return lines[-1] if lines else "no error message"
+
+
+def error_line(text: str) -> str:
+    """The first ``ERROR`` line of gcloud, or its last line: a lost network is not an expired login."""
+    errors = [line.strip() for line in (text or "").splitlines() if line.strip().startswith("ERROR")]
+    return errors[0] if errors else last_line(text)
 
 
 def describe(service: str, config: Config, run) -> tuple[dict | None, str]:
@@ -591,10 +659,13 @@ def wait_for_stop(stop: threading.Event) -> None:
         pass
 
 
-def watch(args, config: Config, build_clients, wait, now) -> int:
+def watch(args, config: Config, build_clients, wait, now, login: GcloudToken | None = None) -> int:
     clients = build_clients(config)
     started = now()
     stop = threading.Event()
+    if login:
+        # The library would reopen the stream without end.
+        login.on_failure = stop.set
     seen: dict[str, tuple] = {}
 
     def on_snapshot(snapshots, changes, read_time):
@@ -627,6 +698,9 @@ def watch(args, config: Config, build_clients, wait, now) -> int:
         pass
     finally:
         listener.unsubscribe()
+    if login and login.failure:
+        print(login.failure, file=sys.stderr)
+        return 1
     return 0
 
 
@@ -760,14 +834,26 @@ def main(
         return stop(args, config, run, ask)
     if args.command == "status":
         return status(args, config, run)
-    if args.command == "digest":
-        return digest_show(args, config, build_clients, today)
-    if args.command == "watch":
-        return watch(args, config, build_clients, wait, now)
-    if args.command == "settings":
-        runner = settings_show if args.settings_command == "show" else settings_set
-        return runner(args, config, build_clients)
-    return reset(args, config, build_clients, run, ask)
+
+    # The owner's terminal uses the gcloud login; a worker session keeps what the libraries find.
+    login = None if variables.get("AGENT_ROLE") else GcloudToken(run)
+    try:
+        if login:
+            # Asked before anything else: a missing login is never reported as something else.
+            build_clients = functools.partial(build_clients, credentials=login.credentials(config.project))
+        if args.command == "digest":
+            return digest_show(args, config, build_clients, today)
+        if args.command == "watch":
+            return watch(args, config, build_clients, wait, now, login)
+        if args.command == "settings":
+            runner = settings_show if args.settings_command == "show" else settings_set
+            return runner(args, config, build_clients)
+        return reset(args, config, build_clients, run, ask)
+    except Exception:  # noqa: BLE001 - the libraries wrap a failed renewal in errors of their own
+        if login is None or login.failure is None:
+            raise
+        print(login.failure, file=sys.stderr)
+        return 1
 
 
 if __name__ == "__main__":
