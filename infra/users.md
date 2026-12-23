@@ -48,13 +48,19 @@ It applies at the next link. The most the environment can process in a day is th
   gcloud secrets versions access latest --secret="$API_SECRET_NAME" --project "$PROJECT_ID" | pbcopy
   ```
 
-- **A service token:** delete its field (`service_feed_token` or `service_sending_token`). Add a new random value to the secret ([setup.md](setup.md#regenerating-the-token) has the command), then write its hash in the field. This command prints the hash, which is not a secret; set `SECRET` to the name of one of the two secrets:
+- **A service token:** delete its field (`service_feed_token` or `service_sending_token`). Set `SECRET` to the name of its secret: `$FEED_TOKEN_SECRET` for `service_feed_token`, `$API_SECRET_NAME` for `service_sending_token`. Add a new random value to it:
+
+  ```bash
+  python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" | gcloud secrets versions add "$SECRET" --data-file=- --project "$PROJECT_ID"
+  ```
+
+  Then write its hash in the field. This command prints the hash, which is not a secret:
 
   ```bash
   gcloud secrets versions access latest --secret="$SECRET" --project "$PROJECT_ID" | shasum -a 256
   ```
 
-  For the sending one, also run `./pipeline-deploy.sh dev ui-api`.
+  For the sending one, also run `./pipeline-deploy.sh dev ui-api`. Whatever already uses that service token (the podcast app for the feed one, the senders for the sending one) must get the new value.
 
 ## Rollout in `dev`
 
