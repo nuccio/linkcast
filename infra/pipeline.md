@@ -4,7 +4,7 @@ This runbook creates what the core workflow needs in the GCP project, deploys th
 
 **Where the commands run.** In a shell logged in with `gcloud` as the owner of the project: Cloud Shell, or the owner's own terminal (one where `AGENT_ROLE` is empty). It needs the Google Cloud SDK with `gcloud` (its `gcloud storage` commands replace `gsutil`) and `bq`, plus `jq`, and the variables of `gcp.env` and `config/dev.env` loaded. Cloud Shell has all of these tools. The deploy scripts need the checkout and run in Terminal.app on the Mac.
 
-It uses the variables of [setup.md](setup.md) and one more, `PIPELINE_BUCKET`: a globally unique bucket name you choose, added to your local `gcp.env` (see `gcp.example.env`). The names of the secrets and of the service accounts are variables of `config/<env>.env` (`API_SECRET_NAME`, `NOTION_TOKEN_SECRET`, `ENTRY_SA`, `WORKFLOW_SA`, `STEP_SA`, `DIGEST_SA`); the commands below use them, and the actual names are in that file. Three values are read from GCP into the shell and never written in a file: `ENTRY_URL`, `API_SECRET` and `EXECUTION`. Nothing real is written in this repository. In a new shell session:
+It uses the variables of [setup.md](setup.md) and one more, `PIPELINE_BUCKET`: a globally unique bucket name you choose, added to your local `gcp.env` (see `gcp.example.env`). The names of the secrets and of the service accounts are variables of `config/<env>.env` (`API_SECRET_NAME`, `ENTRY_SA`, `WORKFLOW_SA`, `STEP_SA`); the commands below use them, and the actual names are in that file. Three values are read from GCP into the shell and never written in a file: `ENTRY_URL`, `API_SECRET` and `EXECUTION`. Nothing real is written in this repository. In a new shell session:
 
 ```bash
 cd linkcast
