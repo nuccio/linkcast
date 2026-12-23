@@ -12,9 +12,10 @@
 # source, no printing), so a session never opens that file itself.
 #
 # Needs PROJECT_ID and REGION (load `gcp.env`, see infra/setup.md); reset also needs
-# PIPELINE_BUCKET, BUCKET_NAME and Application Default Credentials;
-# start, stop and status call gcloud; digest show and settings show|set need only
-# PROJECT_ID and Application Default Credentials. Runbook: infra/ctl.md.
+# PIPELINE_BUCKET and BUCKET_NAME; start, stop and status call gcloud; digest show,
+# settings show|set and watch need only PROJECT_ID. The login is the gcloud login of
+# the owner (a worker session: its impersonated Application Default Credentials).
+# Runbook: infra/ctl.md.
 set -euo pipefail
 
 cd "$(dirname "$0")"

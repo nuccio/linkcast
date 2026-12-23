@@ -258,7 +258,7 @@ def test_owners_setup_keeps_the_gcloud_login_in_a_separate_directory():
         '[ -z "$AGENT_ROLE" ] && export CLOUDSDK_CONFIG=',
         "`pipeline-deploy.sh`",
         "never log in or out",
-        "Application default credentials, which `linkcast-ctl` needs, are created only in the owner's configuration",
+        "In the owner's terminal `linkcast-ctl` uses that same `gcloud` login, so the owner creates no application default credentials.",
     ):
         assert required in step, f"point 6 does not mention {required!r}"
     assert "gcloud auth revoke --all" not in step
