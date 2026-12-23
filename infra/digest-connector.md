@@ -28,28 +28,10 @@ If your Claude account belongs to a Team or Enterprise organisation, an Owner ad
 - [ ] In a conversation, ask Claude to send one public article with the tool. Expected: `1 started <execution id>` and `started 1 of 1`, and the episode in the feed once the workflow ends.
 - [ ] Ask for the same link again. Expected: `1 duplicate`, no new execution. To send it again the same day, `./linkcast-ctl.sh reset limits --env dev` clears the records too.
 
-## Connector 4: Switch the digest over
-
-The reader and the connector must never send the same day, or every episode is made twice.
-
-- [ ] Pause the job of the reader:
-
-```bash
-gcloud scheduler jobs pause linkcast-digest-reader-dev --location="$REGION" --project="$PROJECT_ID"
-```
+## Connector 4: Add the step to the digest task
 
 - [ ] Add the last step to the prompt of the digest task: the text is in the description of the pull request of #200, and nowhere in the repository.
-- [ ] Trial of a few days: the episodes of the day are in the feed, and `./linkcast-ctl.sh digest show --env dev` finds no import for those days.
-
-## Connector 5: Go back to the reader
-
-At any time, with nothing to migrate: remove the last step from the prompt, then
-
-```bash
-gcloud scheduler jobs resume linkcast-digest-reader-dev --location="$REGION" --project="$PROJECT_ID"
-```
-
-A separate issue, after the trial, removes the reader.
+- [ ] Trial of a few days: the episodes of the day are in the feed.
 
 ## Revoking the token
 

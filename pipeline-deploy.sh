@@ -7,15 +7,13 @@
 # only, in agents' mode (set when AGENT_ROLE is set); see "Pipeline" in
 # infra/pipeline.md and "GCP access of the sessions" in
 # docs/maintainer-agent-workflow.md.
-# Usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [digest-reader] [ui-api] [ui] [step:<name>]...
-# With no part it deploys everything but the digest reader and the web page; with
-# parts, only those. The web page parts, ui-api (the backend, deployed first) and
-# ui, are deployed only when named, and only to dev. The script never turns IAP
-# on or off. The digest reader (#151) is deployed only when named, and only to dev
-# until its prod values are agreed; see infra/digest-reader.md.
+# Usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [ui-api] [ui] [step:<name>]...
+# With no part it deploys everything but the web page; with parts, only those. The
+# web page parts, ui-api (the backend, deployed first) and ui, are deployed only
+# when named, and only to dev. The script never turns IAP on or off.
 #
-# Agents' mode: dev only, never the digest reader; it refuses unless gcloud
-# impersonates AGENT_SA and holds only the agents' Google account; it asks for no typed confirmation; it needs a clean
+# Agents' mode: dev only; it refuses unless gcloud impersonates AGENT_SA and holds
+# only the agents' Google account; it asks for no typed confirmation; it needs a clean
 # checkout at origin/main (after a fetch, no switch and no pull); it never
 # enables, disables or lists APIs; builds run as AGENT_SA with their source and
 # logs under dev/build/ of the pipeline bucket, and the entry function's source
@@ -60,24 +58,19 @@ STEP_MAX_INSTANCES=""
 STEP_CONCURRENCY=""
 DAILY_EPISODE_LIMIT=""
 DIGEST_MAX_ITEMS=""
-NOTION_VERSION=""
 TTS_VOICE=""
 FEED_TOKEN_SECRET=""
 API_SECRET_NAME=""
-NOTION_TOKEN_SECRET=""
 AGENT_SA=""
 AGENT_GOOGLE_ACCOUNT=""
 FEED_SA=""
 STEP_SA=""
 WORKFLOW_SA=""
 ENTRY_SA=""
-DIGEST_SA=""
 UI_SA=""
 UI_API_SA=""
 P_NAME=""
 P_VALUE=""
-DIGEST_PARENT_PAGE_ID=""
-DIGEST_TITLE_PREFIX=""
 STEP_URL_EXTRACTION=""
 STEP_URL_REWRITE=""
 STEP_URL_AUDIO=""
@@ -86,12 +79,11 @@ STEP_URL_FEED=""
 BUILD_ARGS=()
 INVOKER_ARGS=()
 STEPS="extraction rewrite audio mp3 feed"
-USAGE="usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [digest-reader] [ui-api] [ui] [step:extraction|step:rewrite|step:audio|step:mp3|step:feed]..."
+USAGE="usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [ui-api] [ui] [step:extraction|step:rewrite|step:audio|step:mp3|step:feed]..."
 # What to deploy: everything unless parts are given (see parse_parts).
 SEL_STEPS=""
 DEPLOY_WORKFLOW=0
 DEPLOY_ENTRY=0
-DEPLOY_DIGEST=0
 DEPLOY_UI_API=0
 DEPLOY_UI=0
 # Cloud Build is needed to build the images and by the deploy from source.
@@ -214,11 +206,6 @@ parse_parts() {
     case $part in
       workflow) DEPLOY_WORKFLOW=1 ;;
       entry) DEPLOY_ENTRY=1 ;;
-      digest-reader)
-        (( ! AGENTS )) || die "agents' mode never deploys the digest reader"
-        [[ $env == "dev" ]] || die "the digest reader is deployed to dev only until the prod values are agreed (#151)"
-        DEPLOY_DIGEST=1
-        ;;
       ui-api | ui)
         [[ $env == "dev" ]] || die "the web page is deployed to dev only"
         if [[ $part == "ui" ]]; then DEPLOY_UI=1; else DEPLOY_UI_API=1; fi
@@ -236,12 +223,12 @@ parse_parts() {
     count=$((count + 1))
   done
   # Counter: the checks, the services (build and deploy each), the workflow, the
-  # entry function, the digest reader and its job, the services of the web page
+  # entry function, the services of the web page
   # (build and deploy each) and, when Cloud Build is used by the maintainer, enabling and cleanup. Agents' mode touches no API and
   # reads no project number.
-  PROGRESS_TOTAL=$((1 + 2 * count + DEPLOY_WORKFLOW + DEPLOY_ENTRY + 2 * DEPLOY_DIGEST + 2 * DEPLOY_UI_API + 2 * DEPLOY_UI))
+  PROGRESS_TOTAL=$((1 + 2 * count + DEPLOY_WORKFLOW + DEPLOY_ENTRY + 2 * DEPLOY_UI_API + 2 * DEPLOY_UI))
   if (( ! AGENTS )); then
-    if (( count > 0 || DEPLOY_ENTRY || DEPLOY_DIGEST || DEPLOY_UI_API || DEPLOY_UI )); then
+    if (( count > 0 || DEPLOY_ENTRY || DEPLOY_UI_API || DEPLOY_UI )); then
       NEED_BUILD_API=1
       PROGRESS_TOTAL=$((PROGRESS_TOTAL + 2))
     fi
@@ -270,9 +257,6 @@ step_confirm() {
   fi
   if (( DEPLOY_ENTRY )); then
       say "  - the entry function"
-  fi
-  if (( DEPLOY_DIGEST )); then
-      say "  - the digest reader function and its daily scheduler job"
   fi
   if (( DEPLOY_UI_API )); then
       say "  - the backend of the web page"
@@ -382,10 +366,8 @@ read_setup() {
       REGION) [[ $value =~ ^[a-z]+-[a-z]+[0-9]+$ ]] || die "REGION in $file has an invalid form"; REGION=$value ;;
       PIPELINE_BUCKET) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "PIPELINE_BUCKET in $file has an invalid form"; PIPELINE_BUCKET=$value ;;
       BUCKET_NAME) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "BUCKET_NAME in $file has an invalid form"; FEED_BUCKET=$value ;;
-      # The Notion page id, with or without dashes.
-      DIGEST_PARENT_PAGE_ID) value=${value//-/}; [[ $value =~ ^[0-9a-f]{32}$ ]] || die "DIGEST_PARENT_PAGE_ID in $file has an invalid form"; DIGEST_PARENT_PAGE_ID=$value ;;
-      # Passed with the @ delimiter of --set-env-vars, so it may not hold one.
-      DIGEST_TITLE_PREFIX) [[ -n $value && $value != *@* ]] || die "DIGEST_TITLE_PREFIX in $file is empty or holds @"; DIGEST_TITLE_PREFIX=$value ;;
+      # Values of the removed digest reader (#252): an old gcp.env may still hold them.
+      DIGEST_PARENT_PAGE_ID | DIGEST_TITLE_PREFIX) ;;
       # The runbook of the agents' access uses it; agents' mode compares it with the active gcloud account and never prints it.
       AGENT_GOOGLE_ACCOUNT) AGENT_GOOGLE_ACCOUNT=$value ;;
       *) die "line $number of $file sets $P_NAME, which is not a variable of gcp.example.env" ;;
@@ -395,10 +377,6 @@ read_setup() {
   [[ -n $REGION ]] || die "REGION is missing or empty in $file"
   [[ -n $PIPELINE_BUCKET ]] || die "PIPELINE_BUCKET is missing or empty in $file"
   [[ -n $FEED_BUCKET ]] || die "BUCKET_NAME is missing or empty in $file"
-  if (( DEPLOY_DIGEST )); then
-    [[ -n $DIGEST_PARENT_PAGE_ID ]] || die "DIGEST_PARENT_PAGE_ID is missing or empty in $file"
-    [[ -n $DIGEST_TITLE_PREFIX ]] || die "DIGEST_TITLE_PREFIX is missing or empty in $file"
-  fi
   IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast"
 }
 
@@ -417,18 +395,18 @@ read_config() {
     case $name in
       # The channel title belongs to the feed service: gcp-deploy.sh reads it.
       FEED_TITLE) [[ $value =~ ^[A-Za-z0-9\ ()_-]+$ ]] || die "FEED_TITLE in $file has an invalid form" ;;
-      ENVIRONMENT | MOCK_STEPS | STEP_MAX_RETRIES | STEP_TIMEOUT_SECONDS | STEP_RETRY_WAIT_SECONDS | STEP_MAX_INSTANCES | STEP_CONCURRENCY | DAILY_EPISODE_LIMIT | TTS_VOICE | DIGEST_MAX_ITEMS | NOTION_VERSION)
+      ENVIRONMENT | MOCK_STEPS | STEP_MAX_RETRIES | STEP_TIMEOUT_SECONDS | STEP_RETRY_WAIT_SECONDS | STEP_MAX_INSTANCES | STEP_CONCURRENCY | DAILY_EPISODE_LIMIT | TTS_VOICE | DIGEST_MAX_ITEMS)
         [[ $value =~ ^[A-Za-z0-9,_-]*$ ]] || die "$name in $file has an invalid form"
         printf -v "$name" '%s' "$value"
         ;;
       # A model id has dots: REWRITE_MODEL has a pattern of its own.
       REWRITE_MODEL) [[ $value =~ ^[a-z0-9][a-z0-9.-]{0,63}$ ]] || die "REWRITE_MODEL in $file has an invalid form"; REWRITE_MODEL=$value ;;
       # Names of secrets and service accounts (short names, no project id).
-      FEED_TOKEN_SECRET | API_SECRET_NAME | NOTION_TOKEN_SECRET)
+      FEED_TOKEN_SECRET | API_SECRET_NAME)
         [[ $value =~ $secret_pattern ]] || die "$name in $file has an invalid form (lower-case letters, digits and hyphens)"
         printf -v "$name" '%s' "$value"
         ;;
-      FEED_SA | STEP_SA | WORKFLOW_SA | ENTRY_SA | DIGEST_SA | UI_SA | UI_API_SA | AGENT_SA)
+      FEED_SA | STEP_SA | WORKFLOW_SA | ENTRY_SA | UI_SA | UI_API_SA | AGENT_SA)
         [[ $value =~ $account_pattern ]] || die "$name in $file has an invalid form (lower-case letters, digits and hyphens)"
         printf -v "$name" '%s' "$value"
         ;;
@@ -437,7 +415,7 @@ read_config() {
   done <"$file"
   [[ $ENVIRONMENT == "$1" ]] || die "ENVIRONMENT in $file is not $1"
   local required
-  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE REWRITE_MODEL DIGEST_MAX_ITEMS NOTION_VERSION API_SECRET_NAME NOTION_TOKEN_SECRET STEP_SA WORKFLOW_SA ENTRY_SA DIGEST_SA UI_SA UI_API_SA; do
+  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE REWRITE_MODEL DIGEST_MAX_ITEMS API_SECRET_NAME STEP_SA WORKFLOW_SA ENTRY_SA UI_SA UI_API_SA; do
     [[ -n ${!required} ]] || die "$required is missing in $file"
   done
   [[ $DAILY_EPISODE_LIMIT =~ ^[1-9][0-9]*$ ]] || die "DAILY_EPISODE_LIMIT in $file is not a positive integer"
@@ -691,50 +669,6 @@ step_deploy() {
     progress_done
   fi
 
-  if (( DEPLOY_DIGEST )); then
-    progress "Deploying the digest reader linkcast-digest-reader-${ENVIRONMENT} from source (usually 2-4 minutes)..."
-    say "log: $LOGDIR/deploy-digest-reader.log"
-    # Private (#151): only its own account, through the scheduler job, may call
-    # it (the run.invoker grant of infra/digest-reader.md). One run at a time.
-    # It reads the Notion token of its environment as NOTION_TOKEN.
-    gcloud run deploy "linkcast-digest-reader-${ENVIRONMENT}" \
-      --source "$SRC/src/linkcast/pipeline/digest_reader" --function digest_reader --base-image python313 \
-      --region="$REGION" --project "$PROJECT_ID" \
-      --service-account="${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-      --no-allow-unauthenticated \
-      --set-secrets="NOTION_TOKEN=${NOTION_TOKEN_SECRET}:latest" \
-      --set-env-vars="^@^WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT}@ENVIRONMENT=${ENVIRONMENT}@DIGEST_MAX_ITEMS=${DIGEST_MAX_ITEMS}@NOTION_VERSION=${NOTION_VERSION}@DIGEST_PARENT_PAGE_ID=${DIGEST_PARENT_PAGE_ID}@DIGEST_TITLE_PREFIX=${DIGEST_TITLE_PREFIX}" \
-      --timeout=300 \
-      --min-instances=0 --max-instances=1 --max=1 --concurrency=1 \
-      </dev/null >"$LOGDIR/deploy-digest-reader.log" 2>&1 || die "the deploy of the digest reader failed"
-    url=$(gcloud run services describe "linkcast-digest-reader-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
-      --format='value(status.url)' 2>/dev/null) || die "could not read the address of the digest reader"
-    [[ -n $url ]] || die "the address of the digest reader is empty"
-    check_live_maxima "linkcast-digest-reader-${ENVIRONMENT}" 1
-    progress_done
-
-    progress "Creating or updating the scheduler job linkcast-digest-reader-${ENVIRONMENT} (a few seconds)..."
-    say "log: $LOGDIR/scheduler-digest-reader.log"
-    # Every day at 08:30 in Rome (the digest is written at about 07:46), with an
-    # OIDC token of the reader's account and no retries: a missed day is run
-    # again by hand (infra/digest-reader.md).
-    local action
-    action=create
-    if gcloud scheduler jobs describe "linkcast-digest-reader-${ENVIRONMENT}" --location="$REGION" --project "$PROJECT_ID" \
-      >/dev/null 2>&1; then
-      action=update
-    fi
-    gcloud scheduler jobs "$action" http "linkcast-digest-reader-${ENVIRONMENT}" \
-      --location="$REGION" --project "$PROJECT_ID" \
-      --schedule="30 8 * * *" --time-zone="Europe/Rome" \
-      --uri="$url" --http-method=POST \
-      --oidc-service-account-email="${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-      --oidc-token-audience="$url" \
-      --max-retry-attempts=0 --attempt-deadline=320s \
-      </dev/null >"$LOGDIR/scheduler-digest-reader.log" 2>&1 || die "the $action of the scheduler job failed"
-    progress_done
-  fi
-
   # The backend goes first: the frontend reads its address.
   if (( DEPLOY_UI_API )); then
     local entry_url
@@ -773,16 +707,6 @@ step_checks() {
   elif (( DEPLOY_WORKFLOW )) || [[ $state != "unknown" ]]; then
     say "check FAILED: the workflow is $state"
     CHECK_FAILED=1
-  fi
-  if (( DEPLOY_DIGEST )); then
-    state=$(gcloud scheduler jobs describe "linkcast-digest-reader-${ENVIRONMENT}" --location="$REGION" --project "$PROJECT_ID" \
-      --format='value(state)' 2>/dev/null) || state="unknown"
-    if [[ $state == "ENABLED" ]]; then
-      say "check ok: the scheduler job of the digest reader is enabled"
-    else
-      say "check FAILED: the scheduler job of the digest reader is $state"
-      CHECK_FAILED=1
-    fi
   fi
   progress_done
   (( CHECK_FAILED == 0 )) || die "a check failed"

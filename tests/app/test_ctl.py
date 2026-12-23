@@ -14,7 +14,7 @@ import sys
 import types
 from pathlib import Path
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -363,7 +363,6 @@ EXPECTED_DELETED = {
         0,
     ),
     "history": ({}, {}, 3),
-    "digest": ({}, {"digest_imports": {"dev-2026-12-09", "dev-2026-12-10"}}, 0),
 }
 
 
@@ -390,7 +389,7 @@ def expected_after(parts):
 # --- the parts ---------------------------------------------------------------
 
 
-@pytest.mark.parametrize("part", ["limits", "work", "episodes", "history", "digest"])
+@pytest.mark.parametrize("part", ["limits", "work", "episodes", "history"])
 def test_each_part_deletes_exactly_its_dev_items(world, part, capsys):
     world.answers = ["dev"]
     assert world.main("reset", part, "--env", "dev") == 0
@@ -404,13 +403,13 @@ def test_all_deletes_every_dev_item_and_nothing_of_prod(world):
     world.answers = ["dev"]
     assert world.main("reset", "all", "--env", "dev") == 0
     objects, docs, rows = world.snapshot()
-    assert (objects, docs, rows) == expected_after(["episodes", "work", "history", "digest", "limits"])
+    assert (objects, docs, rows) == expected_after(["episodes", "work", "history", "limits"])
     assert {"prod/cover.png", "prod/test-episode.mp3", "prod/p1.mp3"} <= objects["feed-b"]
     assert {"prod/request/p1.txt", "prod/audio/p1.mp3"} <= objects["pipe-b"]
     assert docs["links"] == {"p1"}
     assert docs["daily_limits"] == {"prod-2026-12-10", "devx-2026-12-10"}
     assert docs["digest_links"] == {"prod-2026-12-10-cc03", "devx-2026-12-10-dd04"}
-    assert docs["digest_imports"] == {"prod-2026-12-10", "devx-2026-12-10"}
+    assert docs["digest_imports"] == DIGESTS  # the records of the removed reader (#252)
     assert rows == ["prod", "prod"]
 
 
@@ -423,11 +422,11 @@ def test_prod_reset_leaves_dev_untouched(world):
     assert docs["links"] == {"a1", "a2"}
     assert docs["daily_limits"] == LIMITS - {"prod-2026-12-10"}
     assert docs["digest_links"] == LINK_RECORDS - {"prod-2026-12-10-cc03"}
-    assert docs["digest_imports"] == DIGESTS - {"prod-2026-12-10"}
+    assert docs["digest_imports"] == DIGESTS
     assert rows == ["dev", "dev", "dev"]
 
 
-@pytest.mark.parametrize("part", ["limits", "work", "episodes", "history", "digest", "all"])
+@pytest.mark.parametrize("part", ["limits", "work", "episodes", "history", "all"])
 @pytest.mark.parametrize("env", ["dev", "prod"])
 def test_cover_and_test_episode_survive_every_part(world, part, env):
     world.answers = [env]
@@ -445,7 +444,7 @@ def test_cover_and_test_episode_survive_every_part(world, part, env):
         assert "prod/p1.vtt" in feed
 
 
-def test_all_runs_episodes_work_history_digest_limits_in_order(world):
+def test_all_runs_episodes_work_history_limits_in_order(world):
     world.answers = ["dev"]
     assert world.main("reset", "all", "--env", "dev") == 0
     kinds = []
@@ -453,12 +452,12 @@ def test_all_runs_episodes_work_history_digest_limits_in_order(world):
         if store == "gcs":
             kind = "episode files" if where == "feed-b" else "work"
         elif store == "firestore":
-            kind = {"links": "links", "digest_imports": "digest"}.get(where, "limits")
+            kind = {"links": "links"}.get(where, "limits")
         else:
             kind = "history"
         if not kinds or kinds[-1] != kind:
             kinds.append(kind)
-    assert kinds == ["episode files", "links", "work", "history", "digest", "limits"]
+    assert kinds == ["episode files", "links", "work", "history", "limits"]
 
 
 @pytest.fixture(autouse=True)
@@ -635,9 +634,9 @@ def test_every_part_that_needs_it_refuses_while_the_entry_is_open(world, part, c
     assert "linkcast-ctl stop --env dev" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("part", ["limits", "digest"])
+@pytest.mark.parametrize("part", ["limits"])
 @pytest.mark.parametrize("ingress", ["all", ""])
-def test_limits_and_digest_run_while_the_entry_is_open_without_reading_it(world, part, ingress):
+def test_limits_runs_while_the_entry_is_open_without_reading_it(world, part, ingress):
     world.ingress = ingress
     world.answers = ["dev"]
     assert world.main("reset", part, "--env", "dev") == 0
@@ -738,15 +737,12 @@ def test_other_failure_names_the_part(world, capsys):
         ["start", "--env", "test"],
         ["stop"],
         ["status", "--env", "dev", "--dry-run"],
-        ["digest", "--env", "dev"],
-        ["digest", "show"],
         ["settings", "--env", "dev"],
         ["settings", "show"],
         ["settings", "set", "rewrite_model", "--env", "dev"],
         ["settings", "set", "rewrite_model", "x"],
         ["settings", "set", "rewrite_model", "x", "--env", "test"],
         ["settings", "show", "--env", "dev", "--dry-run"],
-        ["digest", "show", "--env", "dev", "--date", "10-12-2026"],
         [],
     ],
 )
@@ -799,8 +795,7 @@ def test_wrapper_is_executable_and_runs_the_module():
     assert "python -m linkcast.ctl" in body
     assert '"$@"' in body
     assert "start|stop|status --env dev|prod" in body
-    assert "reset limits|work|episodes|history|digest|all" in body
-    assert "digest show --env dev|prod [--date YYYY-MM-DD]" in body
+    assert "reset limits|work|episodes|history|all" in body
 
 
 def test_ctl_group_holds_bigquery_and_firestore_is_a_default_dependency():
@@ -835,9 +830,6 @@ def test_runbook_covers_the_steps_and_has_no_identifiers():
         "gcp-deploy.sh",
         "pipeline-deploy.sh",
         "exactly `internal`",
-        "./linkcast-ctl.sh reset digest --env dev",
-        "./linkcast-ctl.sh digest show --env dev",
-        "does not pause the scheduler job",
     ):
         assert needle in body, needle
     assert "Until that command exists" not in body
@@ -1027,71 +1019,28 @@ def test_service_commands_name_missing_variables(world, command, missing, capsys
     assert world.gcloud_calls == []
 
 
-# --- the digest record (#151) ------------------------------------------------------
+# --- the removed digest reader (#252) ------------------------------------------------
 
-DIGEST_ENVIRON = {"PROJECT_ID": "proj-x"}
-RECORD = {
-    "page": "page-1",
-    "max_items": 5,
-    "items": [
-        {"url": "https://secret.example/1", "execution": "exec-aaa"},
-        {"url": None, "error": "invalid item"},
-        {"url": "https://secret.example/3", "execution": "exec-bbb"},
-        {"url": "https://secret.example/4", "error": "not sent: digest limit"},
-    ],
-}
+DATA_ENVIRON = {"PROJECT_ID": "proj-x"}
 
 
-def show(world, *extra, environ=DIGEST_ENVIRON, today=date(2026, 12, 10)):
-    return ctl.main(
-        ["digest", "show", "--env", "dev", *extra],
-        environ=environ,
-        build_clients=world.clients,
-        run=world.run,
-        ask=world.ask,
-        today=lambda: today,
-    )
-
-
-def test_digest_show_prints_counts_ids_and_errors_but_no_url(world, capsys):
-    world.firestore.docs["digest_imports"]["dev-2026-12-10"] = RECORD
-    assert show(world) == 0
-    out = capsys.readouterr().out
-    assert "digest_imports/dev-2026-12-10" in out
-    assert "page page-1" in out
-    assert "started 2 of 5" in out
-    for needle in ("exec-aaa", "exec-bbb", "invalid item", "not sent: digest limit"):
-        assert needle in out
-    assert "secret.example" not in out
-    assert world.gcloud_calls == [] and world.prompts == []
-
-
-def test_digest_show_reads_the_day_asked(world, capsys):
-    world.firestore.docs["digest_imports"]["dev-2026-12-09"] = RECORD
-    assert show(world, "--date", "2026-12-09") == 0
-    assert "digest_imports/dev-2026-12-09" in capsys.readouterr().out
-
-
-def test_digest_show_defaults_to_today_in_rome():
-    today = ctl.today_in_rome()
-    assert today == datetime.now(ZoneInfo("Europe/Rome")).date()
-
-
-def test_digest_show_without_a_record_says_so(world, capsys):
-    assert show(world, today=date(2026, 12, 1)) == 0
-    assert "no record for dev-2026-12-01" in capsys.readouterr().out
-
-
-def test_digest_show_needs_only_project_id(world, capsys):
-    assert show(world, environ={}) == 2
-    assert "PROJECT_ID" in capsys.readouterr().err
-    assert world.built == 0
+@pytest.mark.parametrize(
+    "argv, refused",
+    [(("reset", "digest"), "'digest'"), (("digest", "show"), "'digest'")],
+    ids=["reset digest", "digest show"],
+)
+def test_the_digest_commands_are_refused(world, argv, refused, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        world.main(*argv, "--env", "dev")
+    assert stopped.value.code == 2
+    assert f"invalid choice: {refused}" in capsys.readouterr().err
+    assert world.built == 0 and world.gcloud_calls == []
 
 
 # --- the run-time settings (#177) ---------------------------------------------------
 
 
-def settings_main(world, *argv, environ=DIGEST_ENVIRON):
+def settings_main(world, *argv, environ=DATA_ENVIRON):
     return world.main("settings", *argv, environ=environ)
 
 
@@ -1198,7 +1147,7 @@ def link(status, stage, outputs=(), error=None, environment="dev", **extra):
     return data
 
 
-def watch(world, *argv, environ=DIGEST_ENVIRON):
+def watch(world, *argv, environ=DATA_ENVIRON):
     def wait(stop):
         """Firestore delivers one snapshot at a time while the command waits, and none after it stopped.
         The test plays the maintainer's Ctrl-C when the command does not stop alone."""
@@ -1324,7 +1273,6 @@ COMMANDS_FOR_PROD = [
     ("start",),
     ("stop",),
     ("status",),
-    ("digest", "show"),
     ("settings", "show"),
     ("watch",),
 ]
@@ -1358,7 +1306,8 @@ def test_the_wrapper_reads_gcp_env_as_data_when_the_project_is_not_set(tmp_path)
     assert "echo" not in block and "printf" not in block
     (tmp_path / "gcp.env").write_text(
         'PROJECT_ID="proj-x"\nREGION=europe-west1\nPIPELINE_BUCKET=pipe-b\n'
-        'BUCKET_NAME="feed-b"\nDIGEST_TITLE_PREFIX="Digest of the day"\nEVIL=$(touch pwned)\n'
+        'BUCKET_NAME="feed-b"\nDIGEST_PARENT_PAGE_ID="not a page id"\n'
+        'DIGEST_TITLE_PREFIX=@ $(touch pwned)\nEVIL=$(touch pwned)\n'
         "export REGION=other\n",
         encoding="utf-8",
     )
@@ -1388,7 +1337,6 @@ def test_the_wrapper_falls_back_to_the_main_checkout_in_a_worktree():
 DATA_COMMANDS = [
     ("reset", "limits", "--dry-run"),
     ("reset", "all", "--dry-run"),
-    ("digest", "show"),
     ("settings", "show"),
     ("settings", "set", "rewrite_model", "m", "--dry-run"),
     ("watch",),
@@ -1457,7 +1405,7 @@ def test_a_failed_renewal_is_remembered(world):
         ("", "no error message"),
     ],
 )
-@pytest.mark.parametrize("command", [("reset", "all"), ("digest", "show"), ("watch",)], ids=command_id)
+@pytest.mark.parametrize("command", [("reset", "all"), ("watch",)], ids=command_id)
 def test_no_login_is_one_line_before_anything_else(world, command, stderr, reason, capsys):
     world.token_result = (1, "", stderr)
     world.ingress = "all"

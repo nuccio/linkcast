@@ -14,7 +14,7 @@ Nothing real is written in this repository, which is public. Every command uses 
 
 | File | Tracked | Holds |
 |---|---|---|
-| `config/dev.env`, `config/prod.env` | yes | The parameters of an environment and the names of its secrets and service accounts: `FEED_TOKEN_SECRET`, `API_SECRET_NAME`, `NOTION_TOKEN_SECRET`, `FEED_SA`, `STEP_SA`, `WORKFLOW_SA`, `ENTRY_SA`, `DIGEST_SA`. The service accounts are short names: the address is `<name>@<project id>.iam.gserviceaccount.com`. |
+| `config/dev.env`, `config/prod.env` | yes | The parameters of an environment and the names of its secrets and service accounts: `FEED_TOKEN_SECRET`, `API_SECRET_NAME`, `FEED_SA`, `STEP_SA`, `WORKFLOW_SA`, `ENTRY_SA`. The service accounts are short names: the address is `<name>@<project id>.iam.gserviceaccount.com`. |
 | `gcp.env` | no, ignored by git | The real values of your project, shared by both environments |
 | `gcp.example.env` | yes | The template of `gcp.env`, with placeholders |
 
@@ -26,7 +26,6 @@ The variables of `gcp.env`:
 | `REGION` | The region of every regional resource (`europe-west1`) |
 | `BUCKET_NAME` | A globally unique bucket name you choose (used in step 5) |
 | `PIPELINE_BUCKET` | The bucket of the pipeline, see [pipeline.md](pipeline.md) |
-| `DIGEST_PARENT_PAGE_ID`, `DIGEST_TITLE_PREFIX` | The Notion page of the digest, see [digest-reader.md](digest-reader.md) |
 
 Two more values are read from GCP into the shell and are never written in a file: `FEED_TOKEN` (step 7) and `SERVICE_URL` (step 10). The image of step 9 has no variable: its address is `${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1`.
 
@@ -424,10 +423,10 @@ PA16 outcome
 For a maintainer who has a local `setup.sh` from before #179. No session reads or converts that file; you do it by hand, in this order:
 
 1. In the checkout, run `git pull --ff-only` on `main` first, and only then create `gcp.env`. On an older `main` git does not ignore `gcp.env`, so the working tree would not be clean and the deploy scripts would refuse to run.
-2. Copy the template and fill it in: `cp gcp.example.env gcp.env`, then type into it the values of `PROJECT_ID`, `REGION`, `BUCKET_NAME`, `PIPELINE_BUCKET`, `DIGEST_PARENT_PAGE_ID` and `DIGEST_TITLE_PREFIX` from the old file. These lines stay; `export` goes, because `gcp.env` is a plain `NAME=value` list.
-3. These lines do not move: `SA` (the name of the service account is `FEED_SA` in `config/<env>.env`), `IMAGE` (the commands and the scripts compose the address from `REGION` and `PROJECT_ID`) and `NOTION_TOKEN_VALUE` (the runbook reads the token with `read -rs`, and no file holds it).
-4. Run the loading line and `git status --short`, which must print nothing. Then run `./gcp-deploy.sh dev`, `./pipeline-deploy.sh dev` and `./pipeline-deploy.sh dev digest-reader` (the last one deploys only the digest reader): a line that is not `NAME=value` stops them with its number, before anything changes.
-5. When all three ran, delete the old file with `rm setup.sh`.
+2. Copy the template and fill it in: `cp gcp.example.env gcp.env`, then type into it the values of `PROJECT_ID`, `REGION`, `BUCKET_NAME` and `PIPELINE_BUCKET` from the old file. These lines stay; `export` goes, because `gcp.env` is a plain `NAME=value` list.
+3. These lines do not move: `SA` (the name of the service account is `FEED_SA` in `config/<env>.env`), `IMAGE` (the commands and the scripts compose the address from `REGION` and `PROJECT_ID`) and `NOTION_TOKEN_VALUE`, `DIGEST_PARENT_PAGE_ID` and `DIGEST_TITLE_PREFIX` (values of the digest reader, removed by #252).
+4. Run the loading line and `git status --short`, which must print nothing. Then run `./gcp-deploy.sh dev` and `./pipeline-deploy.sh dev`: a line that is not `NAME=value` stops them with its number, before anything changes.
+5. When both ran, delete the old file with `rm setup.sh`.
 
 ## Updating the service
 

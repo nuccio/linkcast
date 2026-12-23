@@ -32,9 +32,8 @@ def test_internal_links_are_valid():
         assert (RUNBOOK.parent / target.partition("#")[0]).exists(), target
 
 
-def test_the_switch_over_pauses_the_reader_and_can_go_back():
+def test_the_runbook_deploys_the_entry_and_adds_the_step_to_the_task():
     body = text()
-    assert "gcloud scheduler jobs pause linkcast-digest-reader-dev" in body
-    assert "gcloud scheduler jobs resume linkcast-digest-reader-dev" in body
+    assert "linkcast-digest-reader" not in body and "digest show" not in body
     assert "./pipeline-deploy.sh dev entry" in body
     assert "Always allow" in body
