@@ -28,6 +28,9 @@ class Reference:
         self.store.reads.append((self.name, self.id))
         return Snapshot(self.store, self.name, self.id)
 
+    def taken(self):
+        return self.id in self.store.data.get(self.name, {})
+
     def create(self, data):
         documents = self.store.data.setdefault(self.name, {})
         if self.id in documents:
@@ -44,6 +47,22 @@ class Reference:
             raise FailedPrecondition("changed")
         documents[self.id].update(fields)
         self.store.changed(self.name, self.id)
+
+
+class Batch:
+    """An atomic write: all of the documents are created, or none."""
+
+    def __init__(self):
+        self.operations = []
+
+    def create(self, reference, data):
+        self.operations.append((reference, data))
+
+    def commit(self):
+        if any(reference.taken() for reference, _ in self.operations):
+            raise Conflict("exists")
+        for reference, data in self.operations:
+            reference.create(data)
 
 
 class Query:
@@ -93,6 +112,9 @@ class FakeFirestore:
         assert options.get("timeout") == users.TIMEOUT_SECONDS
         if self.down:
             raise RuntimeError("firestore down")
+
+    def batch(self):
+        return Batch()
 
     def collection(self, name):
         return Collection(self, name)

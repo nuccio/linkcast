@@ -106,14 +106,13 @@ def reference(client, environment: str, address: str):
     return client.collection(COLLECTION).document(user_id(environment, address))
 
 
-def create(client, environment: str, address: str, hashes: dict, now) -> None:
-    """Create the entry only if it does not exist: raises ``Conflict`` when it does.
+def entry(environment: str, address: str, hashes: dict, now) -> dict:
+    """The fields of a new entry; ``hashes`` holds the hashed tokens by field name.
 
-    ``hashes`` holds the hashed tokens by field name. No ``daily_limit`` is written:
-    the default of the environment applies.
+    No ``daily_limit`` is written: the default of the environment applies.
+    ``linkcast.welcome`` creates the entry.
     """
-    data = {"email": address, "environment": environment, "state": "active", "created": now, **hashes}
-    reference(client, environment, address).create(data)
+    return {"email": address, "environment": environment, "state": "active", "created": now, **hashes}
 
 
 def get(client, environment: str, entry_id) -> User | None:
@@ -128,22 +127,6 @@ def get(client, environment: str, entry_id) -> User | None:
     if data.get("environment") != environment or not data.get("email"):
         return None
     return User(entry_id, data, snapshot.update_time)
-
-
-def create_with_tokens(client, environment: str, address: str, now) -> dict[str, str] | None:
-    """Create the user with two new tokens and return them in clear, by kind.
-
-    None when the entry exists, whatever its state: of two creations one wins.
-    """
-    from google.api_core.exceptions import Conflict
-
-    tokens = {kind: new_token() for kind in KINDS}
-    hashes = {f"{kind}_token": hash_token(token) for kind, token in tokens.items()}
-    try:
-        create(client, environment, address, hashes, now)
-    except Conflict:
-        return None
-    return tokens
 
 
 def replace_token(client, user: User, kind: str) -> str:

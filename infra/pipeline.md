@@ -20,7 +20,7 @@ gcloud services enable workflows.googleapis.com bigquery.googleapis.com secretma
   texttospeech.googleapis.com aiplatform.googleapis.com
 ```
 
-Expected: `Operation "operations/..." finished successfully.` Cloud Run, Artifact Registry and Firestore are enabled by the runbook of #1. Text-to-Speech and Vertex AI (Gemini, the rewrite step) are for the real steps of `dev`; Text-to-Speech needs no IAM role. The deploy script enables Cloud Build when it is not enabled and leaves it enabled (agents' mode never touches the APIs).
+Expected: `Operation "operations/..." finished successfully.` Cloud Run, Artifact Registry and Firestore are enabled by the runbook of #1. Text-to-Speech and Vertex AI (Gemini, the rewrite step) are for the real steps of `dev`; Text-to-Speech, already enabled by step 10 of [setup.md](setup.md) for the welcome episode, needs no IAM role. The deploy script enables Cloud Build when it is not enabled and leaves it enabled (agents' mode never touches the APIs).
 
 ## Pipeline 2: Bucket
 

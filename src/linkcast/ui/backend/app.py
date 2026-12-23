@@ -8,7 +8,9 @@ validates and counts.
 Every request carries in ``X-LinkCast-Identity`` the assertion that IAP signed
 (``identity.py``), and this service alone decides from it who is signed in
 (#262): ``401`` without a valid one, ``403`` for a revoked user. A route reaches
-only the links of that user, and only ``POST /user`` creates one. To the entry it
+only the links of that user, and only ``POST /user`` creates one, with its welcome
+episode (``linkcast.welcome``, #267), whose link is the address of the page,
+``PAGE_URL``, when there is one. To the entry it
 proves its own identity (``X-LinkCast-Backend``) and names the user; it holds no
 secret. With Google's keys or Firestore unreadable the answer is ``503``.
 """
@@ -23,6 +25,7 @@ from flask import Response, g, jsonify, request
 from google.api_core import exceptions as google_exceptions
 from google.auth import exceptions as auth_exceptions
 
+from linkcast import welcome
 from linkcast.pipeline.entry import users
 from linkcast.storage import AudioStorage
 from linkcast.ui.backend import identity
@@ -40,6 +43,7 @@ class Config:
     entry_url: str
     iap_audience: str
     daily_limit: int
+    page_url: str = ""
 
     @classmethod
     def from_env(cls, environ=None) -> "Config":
@@ -56,6 +60,7 @@ class Config:
             environ["ENTRY_URL"].rstrip("/"),
             environ["IAP_AUDIENCE"].strip(),
             int(environ["DAILY_EPISODE_LIMIT"]),
+            environ.get("PAGE_URL", "").strip(),
         )
 
 
@@ -78,7 +83,7 @@ entry_token = functools.partial(metadata_token, format="full")
 
 def create_app(
     config: Config | None = None, links: Links | None = None, audio=None, http=None, database=None,
-    token=entry_token,
+    token=entry_token, feed_bucket=None,
 ):
     """The application; the tests inject the configuration and fake clients."""
     config = config or Config.from_env()
@@ -154,11 +159,16 @@ def create_app(
 
     @app.post("/user")
     def create_user():
-        tokens = None
-        if g.user is None:
-            now = datetime.now(timezone.utc)
-            tokens = users.create_with_tokens(database, config.environment, g.address, now)
-        if tokens is None:
+        if g.user is not None:
+            return _error("exists", 409)
+        tokens = {kind: users.new_token() for kind in users.KINDS}
+        hashes = {f"{kind}_token": users.hash_token(value) for kind, value in tokens.items()}
+        now = datetime.now(timezone.utc)
+        try:
+            welcome.create_user(
+                database, feed_bucket, config.environment, g.address, hashes, config.page_url, now
+            )
+        except google_exceptions.Conflict:  # of two creations one wins
             return _error("exists", 409)
         return secret_answer(tokens, 201)
 

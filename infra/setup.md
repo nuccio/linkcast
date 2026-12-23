@@ -93,7 +93,7 @@ gcloud services enable run.googleapis.com firestore.googleapis.com \
   secretmanager.googleapis.com artifactregistry.googleapis.com
 ```
 
-Expected: `Operation "operations/..." finished successfully.` Cloud Storage and Logging are already enabled. Do not enable Text-to-Speech or Vertex AI: they are not part of #1.
+Expected: `Operation "operations/..." finished successfully.` Cloud Storage and Logging are already enabled. Do not enable Text-to-Speech or Vertex AI here: step 10 enables Text-to-Speech for the welcome episode, and Vertex AI is enabled by the pipeline runbook ([pipeline.md](pipeline.md)).
 
 ## Step 3: Logging exclusion for the request log
 
@@ -331,6 +331,13 @@ Keep the address in a shell variable of the same session:
 SERVICE_URL=$(gcloud run services describe linkcast-feed-dev --region="$REGION" --format='value(status.url)')
 ```
 
+A new user starts with the welcome episode (#267), so publish its template first ([ctl.md](ctl.md#the-welcome-episode)). It needs Text-to-Speech:
+
+```bash
+gcloud services enable texttospeech.googleapis.com --project "$PROJECT_ID"
+printf 'Text file: '; read -r WELCOME_TEXT; ./linkcast-ctl.sh welcome publish "$WELCOME_TEXT"
+```
+
 Then create your user with the two service tokens ([users.md](users.md), "Tokens"). The command prints your feed address and your sending token once, writes the service tokens to the two secrets, and does not print them. Run it from your own terminal, at the root of the checkout:
 
 ```bash
@@ -380,7 +387,7 @@ Also check that the request log is not recording the token: in Logging, the log 
 
 Done on the iPhone. The full address is the feed address that `user add` printed, or `<SERVICE_URL>/feed/<FEED_TOKEN>/feed.xml`; send it to the phone by a private channel you trust and do not post it anywhere. Do not send it through apps that fetch link previews on their servers. If you print the address in a terminal on the Mac, the token stays in the scrollback, so close the window afterwards.
 
-The feed lists only the episodes of your links, so it is empty until the pipeline is set up ([pipeline.md](pipeline.md)): the test episode is served but listed nowhere. Set up the pipeline first, then send one real link with your sending token ([digest-sender.md](digest-sender.md)).
+The feed lists only the episodes of your links, so it holds only the welcome episode until the pipeline is set up ([pipeline.md](pipeline.md)): the test episode is served but listed nowhere. Set up the pipeline first, then send one real link with your sending token ([digest-sender.md](digest-sender.md)).
 
 1. **Subscribe with the token in the address.** In Castamatic add a podcast by address and paste the full address. Expected: the show "LinkCast (dev)" appears with the episode of your link and with its cover.
 2. **Download with the same token.** Download the episode and play it to the end. Expected: it downloads and plays; the service's log shows `episode` requests answered 200 or 206.
@@ -527,7 +534,7 @@ gcloud firestore databases delete --database='(default)'
 gcloud iam service-accounts delete "${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"
 ```
 
-Then in the console: delete the Logging exclusions `linkcast-request-log` and `linkcast-ui-address` from the `_Default` sink, delete the budget, and optionally disable the APIs enabled in step 2. The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.
+Then in the console: delete the Logging exclusions `linkcast-request-log` and `linkcast-ui-address` from the `_Default` sink, delete the budget, and optionally disable the APIs enabled in step 2 and step 10. The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.
 
 At the end, delete the local files that held the real values:
 

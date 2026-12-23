@@ -1,12 +1,12 @@
 # Runbook: the control tool (linkcast-ctl)
 
-`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl settings show|set` reads and writes the run-time settings in Firestore; `linkcast-ctl user add|limit` creates a user and sets their daily limit; `linkcast-ctl watch` follows the links of one environment step by step. **The maintainer runs it by hand**, from the checkout on the Mac. Worker sessions run it for `dev` only, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; `reset` asks first, and `--env prod` and every `user` command are refused when `AGENT_ROLE` is set.
+`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl settings show|set` reads and writes the run-time settings in Firestore; `linkcast-ctl user add|limit` creates a user and sets their daily limit; `linkcast-ctl welcome publish` writes the template of the welcome episode; `linkcast-ctl watch` follows the links of one environment step by step. **The maintainer runs it by hand**, from the checkout on the Mac. Worker sessions run it for `dev` only, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; `reset` asks first, and `--env prod`, every `user` command and `welcome` are refused when `AGENT_ROLE` is set.
 
 **Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards. The help needs no variables and touches nothing.
 
 **Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `gcp.env` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME` (the line is in "Loading the variables" of [setup.md](setup.md#loading-the-variables)).
 
-**One login.** Your `gcloud` login is enough (`gcloud auth login`): you need no Application Default Credentials. `start`, `stop` and `status` call `gcloud` and need only `PROJECT_ID` and `REGION`. `reset`, `settings show|set` and `watch` ask `gcloud` for a short-lived access token, keep it in memory, renew it when it expires and ignore any application default credentials file; `settings` and `watch` need only `PROJECT_ID`. Without a login they print one line that names `gcloud auth login` and change nothing. Your login lives in your own configuration: `CLOUDSDK_CONFIG` is set in that terminal (item 6 of the owner's set-up in [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)). A worker session uses the impersonated credentials of [agents-access.md](agents-access.md) instead.
+**One login.** Your `gcloud` login is enough (`gcloud auth login`): you need no Application Default Credentials. `start`, `stop` and `status` call `gcloud` and need only `PROJECT_ID` and `REGION`. `reset`, `settings show|set`, `user`, `welcome publish` and `watch` ask `gcloud` for a short-lived access token, keep it in memory, renew it when it expires and ignore any application default credentials file; `settings` and `watch` need only `PROJECT_ID`. Without a login they print one line that names `gcloud auth login` and change nothing. Your login lives in your own configuration: `CLOUDSDK_CONFIG` is set in that terminal (item 6 of the owner's set-up in [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)). A worker session uses the impersonated credentials of [agents-access.md](agents-access.md) instead.
 
 **The old credentials file.** Earlier versions of the tool needed `application-default` credentials. To remove the file they left, run once in your own terminal, where `CLOUDSDK_CONFIG` is set:
 
@@ -61,7 +61,23 @@ For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on on
 
 ## Users
 
-`./linkcast-ctl.sh user add <address> --env dev|prod [--service-tokens] [--dry-run]` creates a user and prints their feed address and sending token once. `./linkcast-ctl.sh user limit <address> <number|default> --env dev|prod` sets or removes their daily limit. Only the maintainer runs them; `user add` needs `PROJECT_ID` and `REGION`, `user limit` only `PROJECT_ID`. In `dev` a user is added by giving access to the page, and `user add` is no longer needed for it (#262): it stays for the maintainer and the service tokens of a new project, and for `prod`. The commands to copy and what each does are in [users.md](users.md).
+`./linkcast-ctl.sh user add <address> --env dev|prod [--service-tokens] [--dry-run]` creates a user and prints their feed address and sending token once. `./linkcast-ctl.sh user limit <address> <number|default> --env dev|prod` sets or removes their daily limit. Only the maintainer runs them; `user add` needs `PROJECT_ID`, `REGION` and `BUCKET_NAME`, `user limit` only `PROJECT_ID`. `user add` creates the user with the [welcome episode](#the-welcome-episode), whose title links to the service `linkcast-ui-<env>` when it exists; with no template, or when that service cannot be read, it creates nothing. In `dev` a user is added by giving access to the page, and `user add` is no longer needed for it (#262): it stays for the maintainer and the service tokens of a new project, and for `prod`. The commands to copy and what each does are in [users.md](users.md).
+
+## The welcome episode
+
+A new user starts with one episode (#267). Its template is in `welcome/` of the feed bucket, shared by the environments: the title, the text, the MP3 and the transcript. `./linkcast-ctl.sh welcome publish <file> [--dry-run]` writes it from a UTF-8 text file, whose first line is the title, with the `TTS_VOICE` of `config/dev.env`. It needs `PROJECT_ID` and `BUCKET_NAME`. Running it again replaces the template; the episodes users already have do not change. Keep the file outside the repository.
+
+The command asks for the path of the file. Check it first:
+
+```bash
+printf 'Text file: '; read -r WELCOME_TEXT; ./linkcast-ctl.sh welcome publish "$WELCOME_TEXT" --dry-run
+```
+
+```bash
+printf 'Text file: '; read -r WELCOME_TEXT; ./linkcast-ctl.sh welcome publish "$WELCOME_TEXT"
+```
+
+`reset` never touches `welcome/`: it deletes only under `<env>/`. `reset all` deletes the welcome episodes of the users with their others, and they do not get them again.
 
 ## What each part deletes
 
@@ -73,7 +89,7 @@ For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on on
 | `history` | the BigQuery rows of `linkcast.step_runs` with `environment = <env>` |
 | `all` | `episodes`, `work`, `history`, `limits`, in this order |
 
-It never deletes the users (Firestore `users`), the cover, `test-episode.mp3`, any object outside `<env>/`, or anything of the other environment. Every part is idempotent: after a failure, run the same command again to finish the job. The few `.txt` transcripts published by #182 are not selected: delete them by hand, once.
+It never deletes the users (Firestore `users`), the cover, `test-episode.mp3`, any object outside `<env>/` (the template in `welcome/` included), or anything of the other environment. Every part is idempotent: after a failure, run the same command again to finish the job. The few `.txt` transcripts published by #182 are not selected: delete them by hand, once.
 
 ## Before you start: the entry must be closed (all but `limits`)
 

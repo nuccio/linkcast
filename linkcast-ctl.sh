@@ -7,16 +7,17 @@
 #        ./linkcast-ctl.sh settings set rewrite_model <model id> --env dev|prod [--dry-run]
 #        ./linkcast-ctl.sh user add <address> --env dev|prod [--service-tokens] [--dry-run]
 #        ./linkcast-ctl.sh user limit <address> <number|default> --env dev|prod
+#        ./linkcast-ctl.sh welcome publish <file> [--dry-run]
 #
 # Worker sessions (AGENT_ROLE set) may use --env dev only; the tool refuses prod,
-# and refuses `user` for dev too.
+# and refuses `user` for dev too, and `welcome`.
 # When PROJECT_ID is not set, the names it needs are read from gcp.env as data (no
 # source, no printing), so a session never opens that file itself.
 #
 # Needs PROJECT_ID and REGION (load `gcp.env`, see infra/setup.md); reset also needs
 # PIPELINE_BUCKET and BUCKET_NAME; start, stop and status call gcloud; settings
-# show|set, watch and user limit need only PROJECT_ID; user add needs PROJECT_ID and
-# REGION. The login is the gcloud login of
+# show|set, watch and user limit need only PROJECT_ID; user add needs PROJECT_ID,
+# REGION and BUCKET_NAME; welcome publish needs PROJECT_ID and BUCKET_NAME. The login is the gcloud login of
 # the owner (a worker session: its impersonated Application Default Credentials).
 # Runbook: infra/ctl.md.
 set -euo pipefail

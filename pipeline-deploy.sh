@@ -694,13 +694,18 @@ step_deploy() {
 
   # The backend goes first: the frontend reads its address.
   if (( DEPLOY_UI_API )); then
-    local entry_url audience
+    local entry_url audience page_url
     entry_url=$(service_url "linkcast-entry-${ENVIRONMENT}")
     audience=$(iap_audience)
+    # The welcome episode links to the page (#267). At the very first deploy there
+    # is none yet, and the list is empty: no link until the backend is deployed again.
+    page_url=$(gcloud run services list --region "$REGION" --project "$PROJECT_ID" \
+      --filter="metadata.name=linkcast-ui-${ENVIRONMENT}" --format='value(status.url)' 2>/dev/null) \
+      || die "could not read the address of linkcast-ui-${ENVIRONMENT}"
     # It receives no secret, and the one of an earlier revision is removed (#262).
     deploy_ui_service ui-api "$UI_API_SA" /links \
       --clear-secrets \
-      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@ENTRY_URL=${entry_url}@IAP_AUDIENCE=${audience}@DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}"
+      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@ENTRY_URL=${entry_url}@IAP_AUDIENCE=${audience}@PAGE_URL=${page_url}@DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}"
   fi
   if (( DEPLOY_UI )); then
     local api_url feed_url entry_url description

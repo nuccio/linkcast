@@ -781,6 +781,17 @@ def test_the_backend_loses_its_secret_and_gets_the_audience_of_iap():
     assert "@ENTRY_URL=${entry_url}@" in backend
 
 
+def test_the_backend_gets_the_address_of_the_page_empty_only_when_there_is_no_page():
+    deploy = function("step_deploy")
+    backend = deploy[deploy.index("if (( DEPLOY_UI_API )); then") : deploy.index("if (( DEPLOY_UI )); then")]
+    assert "@PAGE_URL=${page_url}@" in backend
+    # A list with no match is empty and succeeds; any other error of gcloud stops the deploy.
+    read = command(backend, "page_url=$(gcloud run services list")
+    assert '--filter="metadata.name=linkcast-ui-${ENVIRONMENT}"' in read and "--format='value(status.url)'" in read
+    assert "|| die" in read
+    assert backend.index("page_url=$(") < backend.index("deploy_ui_service ui-api")
+
+
 def test_the_entry_knows_the_account_of_the_backend():
     deploy = command(script_code(), 'gcloud run deploy "linkcast-entry-')
     assert "BACKEND_ACCOUNT=${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" in deploy
