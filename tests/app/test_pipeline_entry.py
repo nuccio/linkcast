@@ -587,6 +587,11 @@ def test_a_wrong_identity_of_the_backend_is_401_and_starts_nothing(keys, started
     assert started == [] and counters == {}
 
 
+@pytest.mark.parametrize("issued, status", [(20, 202), (60, 401)], ids=["inside", "outside"])
+def test_the_identity_of_the_backend_has_30_seconds_of_clock_tolerance(keys, started, counters, issued, status):
+    assert from_backend(backend_token(keys, issued=issued), {**GOOD, "user_id": UID})[1] == status
+
+
 def test_a_token_signed_with_another_key_is_401(keys, started, counters):
     token = backend_token(keys, key=keys.other_google)
     assert from_backend(token, {**GOOD, "user_id": UID}) == UNAUTHORIZED

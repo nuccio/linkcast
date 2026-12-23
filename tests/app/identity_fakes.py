@@ -38,19 +38,19 @@ class Keys:
         self.other_google = _pems(rsa.generate_private_key(public_exponent=65537, key_size=2048))
         self.requests, self.down = [], False
 
-    def assertion(self, email, key=None, audience=IAP_AUDIENCE, issuer="https://cloud.google.com/iap", life=600, **claims):
+    def assertion(self, email, key=None, audience=IAP_AUDIENCE, issuer="https://cloud.google.com/iap", life=600, issued=-60, **claims):
         now = int(time.time())
-        payload = {"email": email, "aud": audience, "iss": issuer, "iat": now - 60, "exp": now + life, **claims}
+        payload = {"email": email, "aud": audience, "iss": issuer, "iat": now + issued, "exp": now + life, **claims}
         if email is None:
             del payload["email"]
         signer = es.EsSigner.from_string((key or self.iap)[0], "iap-key")
         return jwt.encode(signer, payload).decode()
 
-    def id_token(self, email, audience, key=None, issuer="https://accounts.google.com", life=600, verified=True):
+    def id_token(self, email, audience, key=None, issuer="https://accounts.google.com", life=600, verified=True, issued=-60):
         now = int(time.time())
         payload = {
             "email": email, "email_verified": verified, "aud": audience, "iss": issuer,
-            "iat": now - 60, "exp": now + life,
+            "iat": now + issued, "exp": now + life,
         }
         signer = crypt.RSASigner.from_string((key or self.google)[0], "google-key")
         return jwt.encode(signer, payload).decode()

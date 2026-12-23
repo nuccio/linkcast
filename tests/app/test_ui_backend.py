@@ -557,7 +557,33 @@ def test_a_token_of_the_backend_that_cannot_be_had_is_503(monkeypatch):
     assert world.entry.calls == []
 
 
+def test_the_id_token_of_the_backend_is_asked_in_the_full_format(monkeypatch):
+    """Without it the token holds no address, and the entry refuses it."""
+    asked = []
+
+    def metadata(url, params, **options):
+        asked.append(params)
+        return httpx.Response(200, text="id-token", request=httpx.Request("GET", url))
+
+    monkeypatch.setattr("linkcast.ui.web.httpx.get", metadata)
+    world = World()
+    app = backend.create_app(
+        backend.Config("dev", "p", "f", "https://entry.example", IAP_AUDIENCE, 50),
+        Links(world.store, world.pipeline, world.feed, "dev"),
+        AudioStorage(world.feed, "dev/"), world.entry, world.store,
+    )
+    client = Client(app.test_client(), KEYS, ALICE)
+    assert client.post("/links", json={"url": "https://secret.example/a"}).status_code == 202
+    assert asked == [{"audience": "linkcast-entry-dev", "format": "full"}]
+
+
 # ------------------------------------------------------ who is signed in (#262)
+
+
+@pytest.mark.parametrize("issued, status", [(20, 200), (60, 401)], ids=["inside", "outside"])
+def test_the_identity_of_iap_has_30_seconds_of_clock_tolerance(signed, issued, status):
+    headers = {"X-LinkCast-Identity": signed.assertion(ALICE, issued=issued)}
+    assert World().app.get("/links", headers=headers).status_code == status
 
 
 ROUTES = [("get", "/links"), ("post", "/links"), ("post", f"/links/{link_id(1)}/retry"),

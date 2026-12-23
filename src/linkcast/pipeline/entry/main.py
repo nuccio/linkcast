@@ -65,6 +65,8 @@ UNCHECKED = {"error": "could not check the token"}, 503
 UNAUTHORIZED = {"error": "unauthorized"}, 401
 # The wait for Google's public keys.
 KEYS_TIMEOUT_SECONDS = 10
+# The clocks of the caller and of the entry may differ slightly.
+CLOCK_SKEW_SECONDS = 30
 
 
 def settings(environ) -> tuple[str, int]:
@@ -136,7 +138,9 @@ def is_backend(token: str, environment: str) -> bool:
         return False
     transport = functools.partial(requests.Request(), timeout=KEYS_TIMEOUT_SECONDS)
     try:
-        claims = id_token.verify_oauth2_token(token, transport, f"linkcast-entry-{environment}")
+        claims = id_token.verify_oauth2_token(
+            token, transport, f"linkcast-entry-{environment}", clock_skew_in_seconds=CLOCK_SKEW_SECONDS
+        )
     except exceptions.TransportError:
         raise
     except (ValueError, exceptions.GoogleAuthError):
