@@ -64,7 +64,6 @@ def test_with_no_web_page_the_title_has_no_link(database, bucket):
 
 def test_the_episode_is_in_the_feed_of_that_user_only(database, bucket):
     create(database, bucket)
-    users.entry  # a second user with no episode
     database.data["users"][users.user_id("dev", "bob@example.com")] = users.entry(
         "dev", "bob@example.com", {"feed_token": users.hash_token("bob-feed")}, NOW
     )

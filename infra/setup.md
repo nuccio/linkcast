@@ -93,7 +93,7 @@ gcloud services enable run.googleapis.com firestore.googleapis.com \
   secretmanager.googleapis.com artifactregistry.googleapis.com
 ```
 
-Expected: `Operation "operations/..." finished successfully.` Cloud Storage and Logging are already enabled. Do not enable Text-to-Speech or Vertex AI: they are not part of #1.
+Expected: `Operation "operations/..." finished successfully.` Cloud Storage and Logging are already enabled. Do not enable Text-to-Speech or Vertex AI here: step 10 enables Text-to-Speech for the welcome episode, and Vertex AI is enabled by the pipeline runbook ([pipeline.md](pipeline.md)).
 
 ## Step 3: Logging exclusion for the request log
 
@@ -534,7 +534,7 @@ gcloud firestore databases delete --database='(default)'
 gcloud iam service-accounts delete "${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"
 ```
 
-Then in the console: delete the Logging exclusions `linkcast-request-log` and `linkcast-ui-address` from the `_Default` sink, delete the budget, and optionally disable the APIs enabled in step 2. The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.
+Then in the console: delete the Logging exclusions `linkcast-request-log` and `linkcast-ui-address` from the `_Default` sink, delete the budget, and optionally disable the APIs enabled in step 2 and step 10. The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.
 
 At the end, delete the local files that held the real values:
 

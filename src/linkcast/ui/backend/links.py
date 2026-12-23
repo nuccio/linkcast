@@ -1,6 +1,6 @@
 """The links of one user in one environment: the list, the state of a row, the deletion.
 
-The list is read from Firestore alone. The backend creates and updates no
+The list is read from Firestore alone. This module creates and updates no
 document: it only deletes one, after its files.
 """
 
