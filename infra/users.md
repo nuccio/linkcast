@@ -20,11 +20,23 @@ A feed token never sends links, and a sending token never reads a feed. Firestor
 
 ## A new user
 
+In `dev`, give their Google account access to the page. Type the address when asked, then send them the address of the page:
+
+```bash
+printf 'Address: '; read -r NEW_USER; gcloud iap web add-iam-policy-binding --project "$PROJECT_ID" --region="$REGION" --resource-type=cloud-run --service=linkcast-ui-dev --member="user:$NEW_USER" --role=roles/iap.httpsResourceAccessor
+```
+
+Nothing else is needed (#262): the first sign-in creates the user and shows the feed address and the sending token once, in "Connections", with the setup guides. The sign-in screen of the project can stay in "Testing": an app that asks only for name and address [needs no list of test users](https://support.google.com/cloud/answer/15549945). From that sign-in the account can use up to `DAILY_EPISODE_LIMIT` links a day, at your cost: see [The limit of a user](#the-limit-of-a-user), once the user exists.
+
+### With `user add`
+
+For the maintainer and the service tokens of a new project, and for `prod`, which has no page:
+
 ```bash
 printf 'Address: '; read -r NEW_USER; ./linkcast-ctl.sh user add "$NEW_USER" --env dev
 ```
 
-Type the address of their Google account. The command prints the feed address and the sending token once: give both to the user by a private channel. It refuses a user that exists. `--dry-run` only checks. The user works at once, with an empty feed and no deploy.
+The command prints the feed address and the sending token once: give both to the user by a private channel. It refuses a user that exists. `--dry-run` only checks. The user works at once, with an empty feed and no deploy.
 
 ## The limit of a user
 
@@ -42,11 +54,7 @@ It applies at the next link. The most the environment can process in a day is th
 
 ## A leaked token
 
-- **An own token:** in the Firestore console, delete its field (`feed_token` or `sending_token`) from the entry of the user. It stops at once, and no command gives a new one until #262. Until then the maintainer uses the service token in its place: for the podcast app, the address that `scripts/feed-url.sh` copies; for the senders, the value of the secret `API_SECRET_NAME`, which this copies without printing it. A second user gets a new token with #262.
-
-  ```bash
-  gcloud secrets versions access latest --secret="$API_SECRET_NAME" --project "$PROJECT_ID" | pbcopy
-  ```
+- **An own token:** its user regenerates it in "Connections" of the page. The old one stops at once, with no deploy. To stop one without them, delete its field (`feed_token` or `sending_token`) from their entry in the Firestore console.
 
 - **A service token:** delete its field (`service_feed_token` or `service_sending_token`). Set `SECRET` to the name of its secret: `$FEED_TOKEN_SECRET` for `service_feed_token`, `$API_SECRET_NAME` for `service_sending_token`. Add a new random value to it:
 
@@ -60,7 +68,7 @@ It applies at the next link. The most the environment can process in a day is th
   gcloud secrets versions access latest --secret="$SECRET" --project "$PROJECT_ID" | shasum -a 256
   ```
 
-  For the sending one, also run `./pipeline-deploy.sh dev ui-api`. Whatever already uses that service token (the podcast app for the feed one, the senders for the sending one) must get the new value.
+  No deploy is needed. Whatever already uses that service token (the podcast app for the feed one, the senders for the sending one) must get the new value.
 
 ## Rollout in `dev`
 
@@ -76,7 +84,9 @@ One time, after the merge. `dev` does not work for its users from step 1 to step
 | 5. Real run | M, then W reads the logs | `./gcp-deploy.sh dev`, which checks with the service token, then [block C](#block-c-a-second-user) | two users, two feeds |
 | 6. Close what is not needed | M | [block D](#block-d-close-old-access) | the page still opens the list, and the podcast app the feed |
 
-**Why this order.** The new secret values come before the deploys, so that the page backend starts with the right one. The data is deleted after the new entry, so that no link without a user arrives meanwhile. The deploys run with the services open: their checks call them from outside.
+This rollout was of #260; since #262 the page reads no secret.
+
+**Why this order.** The new secret values come before the deploys, so that the page backend of that time starts with the right one. The data is deleted after the new entry, so that no link without a user arrives meanwhile. The deploys run with the services open: their checks call them from outside.
 
 **If something fails**, fix it and deploy again. To return to the old code, revert the PR and deploy: until step 6 it starts, and accepts the service tokens as its single tokens. The deleted data does not come back.
 
@@ -123,17 +133,13 @@ If BigQuery refuses the rows of the last 30 minutes, wait and run it again befor
 | Podcast app | the new feed address | remove the old podcast, subscribe to the new address |
 | Chrome extension, options page | the sending token | type it in place of the old one |
 | Digest connector, in the settings of Claude | the sending token | remove the connector and add it again; set `send_links` to "Always allow" again ([digest-connector.md](digest-connector.md)) |
-| `~/.config/linkcast/api-secret-dev` | the sending token | copy it, then run the command below |
-
-```bash
-pbpaste > "$HOME/.config/linkcast/api-secret-dev"
-```
+| `~/.config/linkcast/api-secret-dev` | the sending service token | [ui.md](ui.md#block-b-the-service-token), once |
 
 The web page, its bookmark, the iPhone shortcut and `scripts/feed-url.sh` need no change.
 
 ### Block C: a second user
 
-Add the second user ([above](#a-new-user)). Subscribe to the printed feed address: the feed is empty. Copy the printed sending token and save it from the clipboard:
+Add the second user with [`user add`](#with-user-add). Subscribe to the printed feed address: the feed is empty. Copy the printed sending token and save it from the clipboard:
 
 ```bash
 ( umask 077; pbpaste > "$HOME/.config/linkcast/second-user-token" )
@@ -175,4 +181,4 @@ gcloud secrets remove-iam-policy-binding "$API_SECRET_NAME" --project "$PROJECT_
 ## `prod` and a new project
 
 - `prod`: before its next deploy run block A, and after it block D, with `config/prod.env` loaded and `prod` in the commands.
-- A new project: [setup.md](setup.md) and [pipeline.md](pipeline.md) create the two secrets empty and deploy the feed service, then `user add --service-tokens` writes the first versions. Deploy the page backend after it.
+- A new project: [setup.md](setup.md) and [pipeline.md](pipeline.md) create the two secrets empty and deploy the feed service, then `user add --service-tokens` writes the first versions.

@@ -143,13 +143,13 @@ Expected: the service deleted, the project policy without the Cloud Translation 
 
 ## Pipeline 5: The API secret (#3)
 
-The entry is public and checks the token of the user by its hash in Firestore ([users.md](users.md)): it reads no secret. The secret `API_SECRET_NAME`, one per environment, holds the maintainer's sending service token, which the page backend still reads (the access grant is in [ui.md](ui.md)). Create it empty: `./linkcast-ctl.sh user add --service-tokens` writes its first version (the API is enabled in "Pipeline 1"):
+The entry is public and checks the token of the user by its hash in Firestore ([users.md](users.md)): it reads no secret. The secret `API_SECRET_NAME`, one per environment, holds the maintainer's sending service token, which no service reads: the local file of `send-link.sh` holds its value ([digest-sender.md](digest-sender.md)). Create it empty: `./linkcast-ctl.sh user add --service-tokens` writes its first version (the API is enabled in "Pipeline 1"):
 
 ```bash
 gcloud secrets create "$API_SECRET_NAME" --replication-policy=automatic
 ```
 
-For `prod`, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then the same command. Expected: `Created secret [...]`. The secret only lets a caller add and retry links of the maintainer. Its value is never written in the repository and never printed; the local file of the script of #131 holds the maintainer's own sending token, not this value ([digest-sender.md](digest-sender.md)). Deploy the page backend only after `user add` has written the value.
+For `prod`, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then the same command. Expected: `Created secret [...]`. The secret only lets a caller add and retry links of the maintainer. Its value is never written in the repository and never printed.
 
 ## Pipeline 6: Deploy the environment
 
@@ -343,7 +343,7 @@ Expected: the service deleted. Nothing calls it any more, and leaving it costs n
 
 ## Sending links from the digest
 
-`scripts/send-link.sh` sends a link to the entry by hand; it needs your sending token and the address of the entry on the Mac. [digest-sender.md](digest-sender.md) sets it up. The entry has a second route, `POST /mcp` (#200), behind the same token check: the tool `send_links` of the digest connector, which takes at most `DIGEST_MAX_ITEMS` links per call (a variable of the entry, set by `pipeline-deploy.sh`) and counts them against the same daily limit of the user. [digest-connector.md](digest-connector.md) sets it up and switches the digest task over to it.
+`scripts/send-link.sh` sends a link to the entry by hand; it needs your sending service token and the address of the entry on the Mac. [digest-sender.md](digest-sender.md) sets it up. The entry has a second route, `POST /mcp` (#200), behind the same token check: the tool `send_links` of the digest connector, which takes at most `DIGEST_MAX_ITEMS` links per call (a variable of the entry, set by `pipeline-deploy.sh`) and counts them against the same daily limit of the user. [digest-connector.md](digest-connector.md) sets it up and switches the digest task over to it.
 
 ## Pipeline teardown
 
