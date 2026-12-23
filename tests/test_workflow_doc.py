@@ -229,8 +229,7 @@ DEPLOY_RULES = {
         "and no session runs them for `prod`, and sessions never read or write `setup.sh`"
     ),
     "CLAUDE.md": (
-        "A worker session runs them only for `dev`, in agents' mode, from `origin/main`, never with the part "
-        "`digest-reader`. Rule: sessions never read or write `setup.sh`"
+        "A worker session runs them only for `dev`, in agents' mode, from `origin/main`. Rule: sessions never read or write `setup.sh`"
     ),
 }
 

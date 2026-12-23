@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PIPELINE = REPO_ROOT / "src" / "linkcast" / "pipeline"
 WORKFLOW = PIPELINE / "workflow.yaml"
@@ -137,10 +139,10 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
     names = [
         "ENVIRONMENT", "MOCK_STEPS", "STEP_MAX_RETRIES", "STEP_TIMEOUT_SECONDS",
         "STEP_RETRY_WAIT_SECONDS", "STEP_MAX_INSTANCES", "STEP_CONCURRENCY",
-        "DAILY_EPISODE_LIMIT", "TTS_VOICE", "REWRITE_MODEL", "FEED_TITLE", "DIGEST_MAX_ITEMS", "NOTION_VERSION",
+        "DAILY_EPISODE_LIMIT", "TTS_VOICE", "REWRITE_MODEL", "FEED_TITLE", "DIGEST_MAX_ITEMS",
         # The names of the secrets and of the service accounts (#179).
-        "FEED_TOKEN_SECRET", "API_SECRET_NAME", "NOTION_TOKEN_SECRET",
-        "FEED_SA", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "DIGEST_SA", "UI_SA", "UI_API_SA",
+        "FEED_TOKEN_SECRET", "API_SECRET_NAME",
+        "FEED_SA", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "UI_SA", "UI_API_SA",
     ]
     limits = {"dev": "50", "prod": "20"}  # decided by the maintainer on #14
     for env in ("dev", "prod"):
@@ -411,7 +413,6 @@ def test_deploy_uses_the_accounts_of_the_environment():
         ('gcloud run deploy "linkcast-step-', "STEP_SA", "linkcast-step"),
         ('gcloud run deploy "linkcast-entry-', "ENTRY_SA", "linkcast-entry"),
         ('gcloud workflows deploy "linkcast-episode-', "WORKFLOW_SA", "linkcast-workflow"),
-        ('gcloud run deploy "linkcast-digest-reader-', "DIGEST_SA", "linkcast-digest"),
     ):
         expected = f'--service-account="${{{variable}}}@${{PROJECT_ID}}.iam.gserviceaccount.com"'
         assert expected in command(code, start), account
@@ -497,105 +498,40 @@ def test_deploy_script_accepts_the_title_line_of_the_config_files():
         assert re.fullmatch(r"[A-Za-z0-9 ()_-]+", config_values(env)["FEED_TITLE"])
 
 
-# --- the digest reader (#151) ------------------------------------------------------
-
-
 def parse_parts_body() -> str:
     code = script_code()
     parse = code.index("parse_parts() {")
     return code[parse : code.index("\n}\n", parse)]
 
 
-def test_digest_reader_is_a_part_on_request_only():
+@pytest.mark.parametrize("env", ["dev", "prod"])
+@pytest.mark.parametrize("agents", [0, 1])
+def test_the_removed_digest_reader_is_an_unknown_part_before_any_gcloud_call(env, agents):
+    """#252: no case of its own, so it gets the usage, and nothing else runs."""
     code = script_code()
     usage = re.search(r'^USAGE="(.*)"$', code, flags=re.MULTILINE).group(1)
-    assert "[digest-reader]" in usage
-    body = parse_parts_body()
-    default = body[body.index("if (( $# == 0 )); then") : body.index("fi", body.index("if (( $# == 0 )); then"))]
-    assert "DEPLOY_DIGEST" not in default
-    assert "digest-reader)" in body and "DEPLOY_DIGEST=1" in body
-    assert "if (( count > 0 || DEPLOY_ENTRY || DEPLOY_DIGEST || DEPLOY_UI_API || DEPLOY_UI )); then" in body
+    program = "\n".join([
+        'die() { printf "%s\\n" "$*" >&2; exit 1; }',
+        "gcloud() { echo called-gcloud; }",
+        f'USAGE="{usage}"',
+        f"AGENTS={agents}",
+        parse_parts_body() + "\n}",
+        f"parse_parts {env} digest-reader",
+        "echo accepted",
+    ])
+    result = subprocess.run(["bash", "-c", program], capture_output=True, text=True, check=False)
+    assert result.returncode == 1
+    assert result.stderr == usage + "\n" and result.stdout == ""
+    assert "digest" not in usage
 
 
-def test_digest_reader_is_refused_in_prod_before_any_gcloud_call():
-    body = parse_parts_body()
-    part = body[body.index("digest-reader)") : body.index(";;", body.index("digest-reader)"))]
-    assert '[[ $env == "dev" ]] || die' in part
-    assert "until the prod values are agreed" in part
-    assert "gcloud" not in body
-
-
-def test_digest_reader_is_private_with_its_account_and_secret():
-    deploy = command(script_code(), 'gcloud run deploy "linkcast-digest-reader-')
-    assert '--source "$SRC/src/linkcast/pipeline/digest_reader" --function digest_reader' in deploy
-    assert "--image" not in deploy
-    assert "--no-allow-unauthenticated" in deploy and "--allow-unauthenticated" not in deploy.replace("--no-allow", "")
-    assert '--service-account="${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in deploy
-    assert deploy.count("--set-secrets") == 1
-    assert '--set-secrets="NOTION_TOKEN=${NOTION_TOKEN_SECRET}:latest"' in deploy
-    for env in ("dev", "prod"):
-        assert config_values(env)["NOTION_TOKEN_SECRET"] == f"linkcast-notion-token-{env}"
-    assert "--max-instances=1 --max=1" in deploy and "--concurrency=1" in deploy
-    env_vars = re.search(r'--set-env-vars="\^@\^([^"]*)"', deploy).group(1).split("@")
-    assert [v.split("=", 1)[0] for v in env_vars] == [
-        "WORKFLOW", "ENVIRONMENT", "DIGEST_MAX_ITEMS", "NOTION_VERSION",
-        "DIGEST_PARENT_PAGE_ID", "DIGEST_TITLE_PREFIX",
-    ]
-    assert "workflows/linkcast-episode-${ENVIRONMENT}" in env_vars[0]
-    assert not (PIPELINE / "digest_reader" / "Dockerfile").exists()
-    requirements = (PIPELINE / "digest_reader" / "requirements.txt").read_text(encoding="utf-8")
-    for name in ("functions-framework", "google-cloud-workflows", "google-cloud-firestore", "httpx", "tzdata"):
-        assert name in requirements
-
-
-def test_scheduler_job_runs_daily_at_0830_rome_with_oidc_and_no_retries():
-    code = script_code()
-    job = command(code, 'gcloud scheduler jobs "$action" http "linkcast-digest-reader-')
-    for expected in (
-        '--schedule="30 8 * * *"',
-        '--time-zone="Europe/Rome"',
-        '--uri="$url"',
-        "--http-method=POST",
-        '--oidc-service-account-email="${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com"',
-        '--oidc-token-audience="$url"',
-        "--max-retry-attempts=0",
-    ):
-        assert expected in job, expected
-    describe = code.index('gcloud scheduler jobs describe "linkcast-digest-reader-')
-    assert code.index("action=create") < describe < code.index("action=update")
-    checks = code[code.index("step_checks() {") : code.index("step_result() {")]
-    assert "gcloud scheduler jobs describe" in checks and "ENABLED" in checks
-
-
-def test_digest_values_come_from_setup_only_when_the_part_is_deployed():
-    code = script_code()
-    read_setup = code[code.index("read_setup() {") : code.index("read_config() {")]
-    assert "DIGEST_PARENT_PAGE_ID)" in read_setup and "DIGEST_TITLE_PREFIX)" in read_setup
-    assert "^[0-9a-f]{32}$" in read_setup
-    assert "*@*" in read_setup
-    tail = read_setup[read_setup.index("if (( DEPLOY_DIGEST )); then") :]
-    assert "DIGEST_PARENT_PAGE_ID is missing" in tail and "DIGEST_TITLE_PREFIX is missing" in tail
-
-
-def test_deploy_script_requires_the_digest_settings_of_the_config():
-    code = script_code()
-    read_config = code[code.index("read_config() {") : code.index("step_account() {")]
-    for name in ("DIGEST_MAX_ITEMS", "NOTION_VERSION"):
-        assert name in read_config.split("parse_assignment")[1].split("esac")[0]
-        assert name in read_config[read_config.index("for required in") :]
-    assert '[[ $DIGEST_MAX_ITEMS =~ ^[1-9][0-9]*$ ]]' in read_config
-
-
-def test_confirmation_names_the_digest_reader():
-    code = script_code()
-    confirm = code[code.index("step_confirm() {") : code.index("step_checkout() {")]
-    assert "the digest reader function and its daily scheduler job" in confirm
-
-
-def test_digest_cap_is_higher_in_dev_than_in_prod():
+def test_digest_max_items_is_the_cap_of_one_mcp_call_and_is_required():
     assert config_values("dev")["DIGEST_MAX_ITEMS"] == "20"
     assert config_values("prod")["DIGEST_MAX_ITEMS"] == "5"
-    assert config_values("dev")["NOTION_VERSION"] == config_values("prod")["NOTION_VERSION"] == "2022-06-28"
+    code = script_code()
+    read_config = code[code.index("read_config() {") : code.index("step_account() {")]
+    assert "DIGEST_MAX_ITEMS" in read_config[read_config.index("for required in") :]
+    assert '[[ $DIGEST_MAX_ITEMS =~ ^[1-9][0-9]*$ ]]' in read_config
 
 
 def test_prod_mocks_the_five_steps():
@@ -620,8 +556,7 @@ def test_deploy_script_reads_the_model_with_dots_and_hands_it_to_the_workflow():
 
 def test_every_service_has_its_live_maxima_checked_at_both_levels():
     # #174: the revision maximum (--max-instances) and the service maximum
-    # (--max) are read back after the deploy, for the steps, the entry and the
-    # digest reader.
+    # (--max) are read back after the deploy, for the steps and the entry.
     code_text = script_code()
     helper = code_text.split("check_live_maxima() {", 1)[1].split("\n}\n", 1)[0]
     assert 'autoscaling.knative.dev/maxScale' in helper
@@ -630,7 +565,6 @@ def test_every_service_has_its_live_maxima_checked_at_both_levels():
     assert '[[ $service_max == "$want" ]]' in helper
     assert 'check_live_maxima "linkcast-step-${step}-${ENVIRONMENT}" "$STEP_MAX_INSTANCES"' in code_text
     assert 'check_live_maxima "linkcast-entry-${ENVIRONMENT}" 1' in code_text
-    assert 'check_live_maxima "linkcast-digest-reader-${ENVIRONMENT}" 1' in code_text
 
 
 # ------------------------------------------------ agents' mode (#233)
@@ -695,15 +629,10 @@ def test_agents_mode_never_touches_apis_buckets_or_invoker_policy():
     assert '"projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in function("step_deploy")
     # NEED_BUILD_API and the project number are the owner's (parse_parts sets the first).
     assert "if { [[ -n $SEL_STEPS ]] || (( DEPLOY_UI_API || DEPLOY_UI )); } && (( ! AGENTS )); then" in build
-    assert "if (( ! AGENTS )); then\n    if (( count > 0 || DEPLOY_ENTRY || DEPLOY_DIGEST || DEPLOY_UI_API || DEPLOY_UI )); then" in function("parse_parts")
+    assert "if (( ! AGENTS )); then\n    if (( count > 0 || DEPLOY_ENTRY || DEPLOY_UI_API || DEPLOY_UI )); then" in function("parse_parts")
 
 
-def test_agents_mode_refuses_the_digest_reader_and_prod():
-    body = parse_parts_body()
-    part = body[body.index("digest-reader)") : body.index(";;", body.index("digest-reader)"))]
-    assert '(( ! AGENTS )) || die "agents\' mode never deploys the digest reader"' in part
-    assert part.index("(( ! AGENTS ))") < part.index("DEPLOY_DIGEST=1")
-    assert "gcloud" not in body
+def test_agents_mode_refuses_prod_before_the_parts_are_read():
     assert '[[ $1 == "dev" ]] || die "agents\' mode deploys dev only"' in function("step_terminal")
     assert function("step_terminal").index("agents' mode deploys dev only") < function("step_terminal").index("parse_parts")
 

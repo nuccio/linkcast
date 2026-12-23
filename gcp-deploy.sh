@@ -278,6 +278,7 @@ read_setup() {
       REGION) [[ $value =~ ^[a-z]+-[a-z]+[0-9]+$ ]] || die "REGION in $file has an invalid form"; REGION=$value ;;
       BUCKET_NAME) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "BUCKET_NAME in $file has an invalid form"; BUCKET_NAME=$value ;;
       PIPELINE_BUCKET) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "PIPELINE_BUCKET in $file has an invalid form"; PIPELINE_BUCKET=$value ;;
+      # Values of the removed digest reader (#252): an old gcp.env may still hold them.
       DIGEST_PARENT_PAGE_ID | DIGEST_TITLE_PREFIX) ;;
       # Agents' mode compares it with the active gcloud account; it is never printed.
       AGENT_GOOGLE_ACCOUNT) AGENT_GOOGLE_ACCOUNT=$value ;;

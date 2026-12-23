@@ -1,12 +1,12 @@
 # Runbook: the control tool (linkcast-ctl)
 
-`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl digest show` shows what the digest reader did on one day; `linkcast-ctl settings show|set` reads and writes the run-time settings in Firestore; `linkcast-ctl watch` follows the links of one environment step by step. **The maintainer runs it by hand**, from the checkout on the Mac. Worker sessions run it for `dev` only, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; `reset` asks first, and `--env prod` is refused when `AGENT_ROLE` is set.
+`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl settings show|set` reads and writes the run-time settings in Firestore; `linkcast-ctl watch` follows the links of one environment step by step. **The maintainer runs it by hand**, from the checkout on the Mac. Worker sessions run it for `dev` only, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; `reset` asks first, and `--env prod` is refused when `AGENT_ROLE` is set.
 
-**Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards; `./linkcast-ctl.sh digest show --help` explains the record of the digest reader. The help needs no variables and touches nothing.
+**Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards. The help needs no variables and touches nothing.
 
 **Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `gcp.env` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME` (the line is in "Loading the variables" of [setup.md](setup.md#loading-the-variables)).
 
-**One login.** Your `gcloud` login is enough (`gcloud auth login`): you need no Application Default Credentials. `start`, `stop` and `status` call `gcloud` and need only `PROJECT_ID` and `REGION`. `reset`, `digest show`, `settings show|set` and `watch` ask `gcloud` for a short-lived access token, keep it in memory, renew it when it expires and ignore any application default credentials file; `digest show`, `settings` and `watch` need only `PROJECT_ID`. Without a login they print one line that names `gcloud auth login` and change nothing. Your login lives in your own configuration: `CLOUDSDK_CONFIG` is set in that terminal (item 6 of the owner's set-up in [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)). A worker session uses the impersonated credentials of [agents-access.md](agents-access.md) instead.
+**One login.** Your `gcloud` login is enough (`gcloud auth login`): you need no Application Default Credentials. `start`, `stop` and `status` call `gcloud` and need only `PROJECT_ID` and `REGION`. `reset`, `settings show|set` and `watch` ask `gcloud` for a short-lived access token, keep it in memory, renew it when it expires and ignore any application default credentials file; `settings` and `watch` need only `PROJECT_ID`. Without a login they print one line that names `gcloud auth login` and change nothing. Your login lives in your own configuration: `CLOUDSDK_CONFIG` is set in that terminal (item 6 of the owner's set-up in [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)). A worker session uses the impersonated credentials of [agents-access.md](agents-access.md) instead.
 
 **The old credentials file.** Earlier versions of the tool needed `application-default` credentials. To remove the file they left, run once in your own terminal, where `CLOUDSDK_CONFIG` is set:
 
@@ -55,8 +55,6 @@ A service is **closed** only when its ingress is exactly `internal`. Any other v
 
 For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on one service, the tool names it, still tries the other one and ends with an error: run `status`, then the same command again.
 
-`stop` does not pause the scheduler job of the digest reader: the reader is private and starts executions directly, not through the entry (see [digest-reader.md](digest-reader.md)).
-
 **Deploys.** Run `start` before a deploy with `gcp-deploy.sh` or `pipeline-deploy.sh`: their checks call the public URLs. A redeploy may also set the ingress back to what the deploy command says, so after a deploy run `status`, and `stop` again if you want the services closed.
 
 **Check (acceptance run on `dev`).** After `stop`, from outside the project the feed URL and `POST /links` of the entry are refused, and `status` says `closed` for both; after `start`, both answer again.
@@ -69,16 +67,15 @@ For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on on
 | `work` | every object under `gs://$PIPELINE_BUCKET/<env>/` |
 | `episodes` | every `.mp3` under `gs://$BUCKET_NAME/<env>/` except `test-episode.mp3`, every `.vtt` transcript (#188) directly under `gs://$BUCKET_NAME/<env>/`, also one whose MP3 is already gone, then the Firestore `links` documents with `environment == <env>`; always together, files first. The dry run lists the transcripts on a line of their own |
 | `history` | the BigQuery rows of `linkcast.step_runs` with `environment = <env>` |
-| `digest` | Firestore documents `digest_imports/<env>-*` (the records of the digest reader, #151) |
-| `all` | `episodes`, `work`, `history`, `digest`, `limits`, in this order |
+| `all` | `episodes`, `work`, `history`, `limits`, in this order |
 
 It never deletes the cover, `test-episode.mp3`, any object outside `<env>/`, or anything of the other environment. Every part is idempotent: after a failure, run the same command again to finish the job. The few `.txt` transcripts published by #182 are not selected: delete them by hand, once.
 
-## Before you start: the entry must be closed (all but `limits` and `digest`)
+## Before you start: the entry must be closed (all but `limits`)
 
 `reset work`, `episodes`, `history` and `all` read the ingress of the entry function `linkcast-entry-<env>` with `gcloud run services describe`, and refuse to delete anything unless it is `internal`: while the entry accepts external traffic, a new link could be written during the reset and leave its work files, episode or history rows behind. An ingress that cannot be read counts as open. Close the entry first with `linkcast-ctl stop --env <env>` (see above), and open it again with `linkcast-ctl start --env <env>` when the reset is done. The dry run works while the entry is open and says that a real run would be refused.
 
-`reset limits` and `reset digest` need no `stop` and never read the ingress (#211). The rule was introduced by #144 for the parts that delete what a link leaves behind. It does not hold for these two: the daily counters are only a number the entry increments, so a link accepted during the reset is counted in the fresh counter or not at all (the day's cap restarts, as a reset of the counters means), and no file or document is left behind; the digest records are written by the digest reader, which `stop` does not pause (it is private and starts executions directly), so the rule never protected them.
+`reset limits` needs no `stop` and never reads the ingress (#211). The rule was introduced by #144 for the parts that delete what a link leaves behind. It does not hold for the daily counters: they are only a number the entry increments, so a link accepted during the reset is counted in the fresh counter or not at all (the day's cap restarts, as a reset of the counters means), and no file or document is left behind.
 
 ## Reset steps
 
@@ -107,7 +104,7 @@ It never deletes the cover, `test-episode.mp3`, any object outside `<env>/`, or 
 
    It prints the same list and asks you to type the environment name. Type `dev` to delete; anything else prints `Aborted: nothing deleted.` Expected: one `<part>: done` line per part.
 
-   One part only: replace `all` with `limits`, `work`, `episodes`, `history` or `digest`. For `prod`, use `--env prod` and type `prod`.
+   One part only: replace `all` with `limits`, `work`, `episodes` or `history`. For `prod`, use `--env prod` and type `prod`.
 
 ## The run-time settings
 
@@ -147,27 +144,6 @@ It follows every link created in `dev` after it started, until Ctrl-C. To follow
 ```
 
 It does not show the retries and attempts of a step (they are in the BigQuery table `step_runs`).
-
-## The digest reader's cap
-
-The digest reader starts at most `DIGEST_MAX_ITEMS` executions per environment and day (`config/<env>.env`: 20 in `dev`, 5 in `prod`), and keeps what it did in `digest_imports/<env>-<YYYY-MM-DD>`. To change the cap, change the value in `config/<env>.env` and deploy again with `./pipeline-deploy.sh <env> digest-reader`; the tool never changes it.
-
-1. See the record of a day (default: today in Europe/Rome); it shows the page id, `started N of CAP` and, per item, its execution id or its error, never a URL:
-
-   ```bash
-   ./linkcast-ctl.sh digest show --env dev
-   ./linkcast-ctl.sh digest show --env dev --date 2026-12-10
-   ```
-
-   With no record it says so: the reader did not run that day, or found no page.
-
-2. Start over (tests in `dev`): delete the records, so the next run of the reader starts today's items again, up to the cap, even those already started:
-
-   ```bash
-   ./linkcast-ctl.sh reset digest --env dev
-   ```
-
-   It asks you to type the environment name, as every reset does, and refuses while the entry is open (see above).
 
 ## The streaming buffer
 

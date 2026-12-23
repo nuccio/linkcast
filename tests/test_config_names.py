@@ -25,12 +25,10 @@ ENVIRONMENTS = ("dev", "prod")
 NAMES = {
     "FEED_TOKEN_SECRET": "feed-token-{env}",
     "API_SECRET_NAME": "linkcast-api-secret-{env}",
-    "NOTION_TOKEN_SECRET": "linkcast-notion-token-{env}",
     "FEED_SA": "linkcast-feed-{env}",
     "STEP_SA": "linkcast-step-{env}",
     "WORKFLOW_SA": "linkcast-workflow-{env}",
     "ENTRY_SA": "linkcast-entry-{env}",
-    "DIGEST_SA": "linkcast-digest-{env}",
     "UI_SA": "linkcast-ui-{env}",
     "UI_API_SA": "linkcast-ui-api-{env}",
 }
@@ -41,16 +39,14 @@ GCP_VARIABLES = [
     "REGION",
     "BUCKET_NAME",
     "PIPELINE_BUCKET",
-    "DIGEST_PARENT_PAGE_ID",
-    "DIGEST_TITLE_PREFIX",
     "AGENT_GOOGLE_ACCOUNT",
 ]
 VALID_GCP_ENV = (
     'PROJECT_ID=my-project-1\nREGION=europe-west1\nBUCKET_NAME=my-feed-bucket\n'
     'PIPELINE_BUCKET=my-pipeline-bucket\n'
-    'DIGEST_PARENT_PAGE_ID="0123456789abcdef0123456789abcdef"\n'
-    'DIGEST_TITLE_PREFIX="Digest of the day"\n'
 )
+# The values of the removed digest reader (#252), odd on purpose: an old gcp.env may hold them.
+OLD_GCP_LINES = 'DIGEST_PARENT_PAGE_ID="not a page id"\nDIGEST_TITLE_PREFIX=@\n'
 
 
 def read(path: Path) -> str:
@@ -99,11 +95,11 @@ def test_names_have_no_environment_suffix_and_no_project_id():
             assert re.fullmatch(r"[a-z][a-z0-9-]+[a-z0-9]", config(env)[name])
 
 
-def test_gcp_example_has_exactly_the_seven_variables_with_placeholders():
+def test_gcp_example_has_exactly_the_five_variables_with_placeholders():
     body = read(EXAMPLE)
     assert list(env_values(EXAMPLE)) == GCP_VARIABLES
     values = env_values(EXAMPLE)
-    for name in ("PROJECT_ID", "BUCKET_NAME", "PIPELINE_BUCKET", "DIGEST_PARENT_PAGE_ID", "DIGEST_TITLE_PREFIX", "AGENT_GOOGLE_ACCOUNT"):
+    for name in ("PROJECT_ID", "BUCKET_NAME", "PIPELINE_BUCKET", "AGENT_GOOGLE_ACCOUNT"):
         assert values[name] == f"<{name}>"
     assert values["REGION"] == "europe-west1"
     assert not re.search(r"^\s*export\b", body, flags=re.MULTILINE)
@@ -257,7 +253,7 @@ def test_the_loading_line_is_the_same_everywhere():
     assert setup.count(line) >= 3
     assert "set -a; source gcp.env; source config/prod.env; set +a" in setup
     assert "run the line again every time you change environment" in setup.lower()
-    for name in ("pipeline", "digest-reader", "digest-sender", "ctl"):
+    for name in ("pipeline", "digest-sender", "ctl"):
         assert line in read(REPO_ROOT / "infra" / f"{name}.md"), name
     for path in (REPO_ROOT / "infra").glob("*.md"):
         for block in re.findall(r"```bash\n(.*?)```", read(path), flags=re.DOTALL):
@@ -280,7 +276,7 @@ def assigned_in(body: str) -> set[str]:
     return names
 
 
-@pytest.mark.parametrize("name", ["setup", "pipeline", "digest-reader", "digest-sender", "digest-connector", "ctl", "agents-access", "ui"])
+@pytest.mark.parametrize("name", ["setup", "pipeline", "digest-sender", "digest-connector", "ctl", "agents-access", "ui"])
 def test_every_variable_a_runbook_uses_is_defined(name):
     body = read(REPO_ROOT / "infra" / f"{name}.md")
     blocks = re.findall(r"```bash\n(.*?)```", body, flags=re.DOTALL)
@@ -321,10 +317,7 @@ def test_scripts_use_the_variables_and_the_config_holds_the_old_names():
     assert '--service-account="${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
     assert '--service-account="${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
     assert '--service-account="${ENTRY_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
-    assert '--service-account="${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
-    assert '--oidc-service-account-email="${DIGEST_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
     assert '--set-secrets="API_SECRET=${API_SECRET_NAME}:latest"' in pipeline
-    assert '--set-secrets="NOTION_TOKEN=${NOTION_TOKEN_SECRET}:latest"' in pipeline
     assert '"projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
     gcp = read(GCP_DEPLOY)
     assert '--service-account="${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in gcp
@@ -391,7 +384,7 @@ PARSE_CASES = [
     ('NAME="unbalanced', None, None, False),
     ("NAME=unbalanced\"", None, None, False),
     ("NAME='mixed\"", None, None, False),
-    ('DIGEST_TITLE_PREFIX="L\'uomo e l\'IA"', "DIGEST_TITLE_PREFIX", "L'uomo e l'IA", True),
+    ('FEED_TITLE="L\'uomo e l\'IA"', "FEED_TITLE", "L'uomo e l'IA", True),
     ("NAME='it\\'s'", None, None, False),
     ('NAME="', None, None, False),
     ('NAME="a"b"', None, None, False),
@@ -435,7 +428,7 @@ def pipeline_config(tmp_path: Path, env: str, text: str, extra_env=None):
     return run_bash(
         PIPELINE_DEPLOY, ["parse_assignment", "read_config"], f"read_config {env}", tmp_path,
         ["ENVIRONMENT", "MOCK_STEPS", "TTS_VOICE", "REWRITE_MODEL", "DAILY_EPISODE_LIMIT",
-         "API_SECRET_NAME", "NOTION_TOKEN_SECRET", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "DIGEST_SA",
+         "API_SECRET_NAME", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA",
          "FEED_SA", "FEED_TOKEN_SECRET", "UI_SA", "UI_API_SA"],
         extra_env,
     )
@@ -485,7 +478,6 @@ def test_pipeline_deploy_is_not_fooled_by_a_value_inherited_from_the_shell(tmp_p
         ("STEP_SA=Step_Account", "STEP_SA"),
         ("WORKFLOW_SA=a", "WORKFLOW_SA"),
         ("API_SECRET_NAME=linkcast-api-secret-dev@x", "API_SECRET_NAME"),
-        ("NOTION_TOKEN_SECRET=UPPER-case", "NOTION_TOKEN_SECRET"),
         ("FEED_TOKEN_SECRET=feed_token", "FEED_TOKEN_SECRET"),
         ("export ENVIRONMENT=dev", "line"),
         ('FEED_TITLE="LinkCast (dev)', "line"),
@@ -510,21 +502,20 @@ def test_pipeline_deploy_accepts_optional_quotes_and_never_passes_them_on(tmp_pa
     assert values["TTS_VOICE"] == "it-IT-Chirp3-HD-Sadachbia"
 
 
-def pipeline_setup(tmp_path: Path, text: str, digest: int = 0):
+def pipeline_setup(tmp_path: Path, text: str):
     (tmp_path / "gcp.env").write_text(text, encoding="utf-8")
     return run_bash(
-        PIPELINE_DEPLOY, ["parse_assignment", "read_setup"], f"DEPLOY_DIGEST={digest}; read_setup", tmp_path,
-        ["PROJECT_ID", "REGION", "PIPELINE_BUCKET", "FEED_BUCKET", "DIGEST_PARENT_PAGE_ID", "DIGEST_TITLE_PREFIX", "IMAGE_REPO"],
+        PIPELINE_DEPLOY, ["parse_assignment", "read_setup"], "read_setup", tmp_path,
+        ["PROJECT_ID", "REGION", "PIPELINE_BUCKET", "FEED_BUCKET", "IMAGE_REPO"],
     )
 
 
 def test_pipeline_deploy_reads_gcp_env(tmp_path):
-    result = pipeline_setup(tmp_path, VALID_GCP_ENV, digest=1)
+    result = pipeline_setup(tmp_path, VALID_GCP_ENV)
     assert result.returncode == 0, result.stderr
     values = output_values(result)
     assert values["PROJECT_ID"] == "my-project-1"
     assert values["FEED_BUCKET"] == "my-feed-bucket"
-    assert values["DIGEST_TITLE_PREFIX"] == "Digest of the day"
     assert values["IMAGE_REPO"] == "europe-west1-docker.pkg.dev/my-project-1/linkcast"
 
 
@@ -546,11 +537,12 @@ def test_pipeline_deploy_stops_on_a_bad_gcp_env(text, named, tmp_path):
     assert named in result.stderr and "gcp.env" in result.stderr
 
 
-def test_pipeline_deploy_requires_the_digest_values_only_for_the_digest_part(tmp_path):
-    text = "".join(line + "\n" for line in VALID_GCP_ENV.splitlines() if not line.startswith("DIGEST_"))
-    assert pipeline_setup(tmp_path, text, digest=0).returncode == 0
-    result = pipeline_setup(tmp_path, text, digest=1)
-    assert result.returncode == 1 and "DIGEST_PARENT_PAGE_ID" in result.stderr
+@pytest.mark.parametrize("setup", ["pipeline", "gcp"])
+def test_an_old_gcp_env_with_the_digest_reader_values_is_accepted(setup, tmp_path):
+    read_it = {"pipeline": pipeline_setup, "gcp": lambda path, text: gcp_setup(path, text)}[setup]
+    result = read_it(tmp_path, VALID_GCP_ENV + OLD_GCP_LINES)
+    assert result.returncode == 0, result.stderr
+    assert output_values(result)["PROJECT_ID"] == "my-project-1"
 
 
 # --------------------------------------- gcp-deploy.sh reads the files
@@ -655,7 +647,7 @@ def test_pipeline_deploy_uses_the_file_of_its_argument_not_the_shell(env, tmp_pa
 
 
 @pytest.mark.parametrize("env", ENVIRONMENTS)
-@pytest.mark.parametrize("name", ["ENTRY_SA", "API_SECRET_NAME", "NOTION_TOKEN_SECRET", "TTS_VOICE", "ENVIRONMENT"])
+@pytest.mark.parametrize("name", ["ENTRY_SA", "API_SECRET_NAME", "TTS_VOICE", "ENVIRONMENT"])
 def test_pipeline_deploy_stops_when_the_file_lacks_what_the_shell_exports(env, name, tmp_path):
     result = pipeline_config(tmp_path, env, without_line(env, name), exported_by_the_other_environment(env))
     assert result.returncode == 1
@@ -716,7 +708,7 @@ def test_the_account_column_and_the_docs_use_the_variables_not_the_names():
     # Service names (linkcast-entry-<env>, ...) stay; only the accounts are variables.
     table = read(REPO_ROOT / "docs" / "core-workflow.md")
     rows = re.findall(r"^\| `([^`]+)` \| `roles/", table, flags=re.MULTILINE)
-    assert set(rows) == {"ENTRY_SA", "DIGEST_SA", "WORKFLOW_SA", "STEP_SA", "FEED_SA", "UI_SA", "UI_API_SA", "allUsers"}
+    assert set(rows) == {"ENTRY_SA", "WORKFLOW_SA", "STEP_SA", "FEED_SA", "UI_SA", "UI_API_SA", "allUsers"}
     gcp = read(REPO_ROOT / "docs" / "gcp-project.md")
     assert not re.search(r"(?:[Ss]ervice accounts?|IAM roles of) [^\n]{0,12}`linkcast-", gcp)
     assert "`FEED_SA`" in gcp and "`ENTRY_SA`" in gcp

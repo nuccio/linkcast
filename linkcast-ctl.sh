@@ -1,9 +1,8 @@
 #!/bin/bash
 # The maintainer's control tool for one LinkCast environment.
 #
-# Usage: ./linkcast-ctl.sh reset limits|work|episodes|history|digest|all --env dev|prod [--dry-run]
+# Usage: ./linkcast-ctl.sh reset limits|work|episodes|history|all --env dev|prod [--dry-run]
 #        ./linkcast-ctl.sh start|stop|status --env dev|prod
-#        ./linkcast-ctl.sh digest show --env dev|prod [--date YYYY-MM-DD]
 #        ./linkcast-ctl.sh settings show --env dev|prod
 #        ./linkcast-ctl.sh settings set rewrite_model <model id> --env dev|prod [--dry-run]
 #
@@ -12,8 +11,8 @@
 # source, no printing), so a session never opens that file itself.
 #
 # Needs PROJECT_ID and REGION (load `gcp.env`, see infra/setup.md); reset also needs
-# PIPELINE_BUCKET and BUCKET_NAME; start, stop and status call gcloud; digest show,
-# settings show|set and watch need only PROJECT_ID. The login is the gcloud login of
+# PIPELINE_BUCKET and BUCKET_NAME; start, stop and status call gcloud; settings
+# show|set and watch need only PROJECT_ID. The login is the gcloud login of
 # the owner (a worker session: its impersonated Application Default Credentials).
 # Runbook: infra/ctl.md.
 set -euo pipefail

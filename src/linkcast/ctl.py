@@ -1,8 +1,7 @@
 """The maintainer's control tool for one LinkCast environment.
 
 ``python -m linkcast.ctl reset <part> --env dev|prod [--dry-run]``,
-``python -m linkcast.ctl start|stop|status --env dev|prod`` and
-``python -m linkcast.ctl digest show --env dev|prod [--date YYYY-MM-DD]``,
+``python -m linkcast.ctl start|stop|status --env dev|prod``,
 ``python -m linkcast.ctl settings show|set ... --env dev|prod`` and
 ``python -m linkcast.ctl watch --env dev|prod [link_id]`` (follows the links step by step).
 
@@ -16,21 +15,18 @@
   ``test-episode.mp3``, every ``.vtt`` transcript (#188) directly under it, with
   or without its MP3, then the Firestore ``links`` with ``environment == <env>``;
 - ``history``: the BigQuery rows of ``linkcast.step_runs`` with ``environment = <env>``;
-- ``digest``: the Firestore documents ``digest_imports/<env>-*``, the records
-  of the digest reader (#151), one per day: without it the reader treats that
-  day as never read and, if it runs again that same day, sends its links again;
-- ``all``: ``episodes``, ``work``, ``history``, ``digest``, ``limits``, in this order.
+- ``all``: ``episodes``, ``work``, ``history``, ``limits``, in this order.
 
 It prints what it will delete, then asks the maintainer to type the environment
 name; ``--dry-run`` prints and stops. ``work``, ``episodes``, ``history`` and
 ``all`` refuse to delete while the entry function ``linkcast-entry-<env>``
 accepts external traffic (a link accepted during the reset would leave its work
-files, episode or history rows behind); ``limits`` and ``digest`` do not need it
-closed (#211). It reads
+files, episode or history rows behind); ``limits`` does not need it closed
+(#211). It reads
 ``PROJECT_ID``, ``REGION``, ``PIPELINE_BUCKET`` and ``BUCKET_NAME`` from the
 environment. Runbook: ``infra/ctl.md``.
 
-The commands that read or write data (``reset``, ``digest show``, ``settings``,
+The commands that read or write data (``reset``, ``settings``,
 ``watch``) use the ``gcloud`` login in the owner's terminal (``AGENT_ROLE``
 empty, #158): a short-lived token from ``gcloud``, kept in memory and never
 printed. In a worker session the Google libraries find the impersonated
@@ -52,11 +48,6 @@ the steps or the workflow, and need only ``PROJECT_ID`` and ``REGION``. Open or
 closed comes from one rule, ``is_open``, which ``reset`` uses too: closed only
 when the ingress is exactly ``internal``.
 
-``digest show`` prints the record of one day of the digest reader (default:
-today in Europe/Rome): the page id, how many executions were started out of
-the cap, and per item its execution id or its error; never a URL. It needs
-only ``PROJECT_ID``.
-
 ``settings show`` prints the run-time settings of the environment, the fields
 of the Firestore document ``settings/<env>``, each with its value and ``(set)``
 when the document holds it or ``(default)`` when the value is the one of
@@ -74,9 +65,8 @@ import argparse
 import functools
 import os
 import re
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 from pathlib import Path
-from zoneinfo import ZoneInfo
 import subprocess
 import sys
 import threading
@@ -84,16 +74,15 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 ENVIRONMENTS = ("dev", "prod")
-PARTS = ("limits", "work", "episodes", "history", "digest")
-ALL_ORDER = ("episodes", "work", "history", "digest", "limits")
+PARTS = ("limits", "work", "episodes", "history")
+ALL_ORDER = ("episodes", "work", "history", "limits")
 # The parts that need the entry closed: a link accepted during the reset would leave its
-# files, episode or history rows behind. The counters and the digest records do not.
+# files, episode or history rows behind. The counters do not.
 NEEDS_CLOSED_ENTRY = ("work", "episodes", "history")
 VARIABLES = ("PROJECT_ID", "REGION", "PIPELINE_BUCKET", "BUCKET_NAME")
 SERVICE_VARIABLES = ("PROJECT_ID", "REGION")
 SERVICE_COMMANDS = ("start", "stop", "status")
-DIGEST_VARIABLES = ("PROJECT_ID",)
-DIGEST_IMPORTS = "digest_imports"
+DATA_VARIABLES = ("PROJECT_ID",)
 DIGEST_LINKS = "digest_links"
 SETTINGS = "settings"
 # The one run-time setting: its name in Firestore, the line of config/<env>.env that
@@ -102,7 +91,6 @@ SETTING_KEY = "rewrite_model"
 SETTING_DEFAULT_NAME = "REWRITE_MODEL"
 MODEL_ID = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
-ROME = ZoneInfo("Europe/Rome")
 INGRESS_ANNOTATION = "run.googleapis.com/ingress"
 TEST_EPISODE = "test-episode.mp3"
 SHOWN = 20
@@ -116,11 +104,6 @@ PART_HELP = {
         "every .vtt transcript directly under it, then the Firestore links with environment <env>"
     ),
     "history": "the run history: the BigQuery rows of linkcast.step_runs with environment <env>",
-    "digest": (
-        "what the daily digest reader has already imported: one Firestore document "
-        "digest_imports/<env>-YYYY-MM-DD per day; without it, the reader treats that day "
-        "as never read and, on its next run that day, sends its links to the pipeline again"
-    ),
     "all": "every part above, in this order: " + ", ".join(ALL_ORDER),
 }
 
@@ -129,7 +112,7 @@ Safeguards:
   - `work`, `episodes`, `history` and `all` are refused while
     linkcast-entry-<env> accepts external traffic: run
     `linkcast-ctl stop --env <env>` first, and `start` when the reset is done.
-    `limits` and `digest` need no stop.
+    `limits` needs no stop.
   - It prints what it would delete, then asks you to type the environment name.
   - --dry-run prints the list and stops; it works while the entry is open.
   - Every part is idempotent: after a failure, run the same command again.
@@ -431,16 +414,6 @@ def plan_limits(env: str, config: Config, clients: Clients) -> Plan:
     return Plan("limits", rows, delete_all(refs))
 
 
-def plan_digest(env: str, config: Config, clients: Clients) -> Plan:
-    refs = [
-        ref
-        for ref in clients.firestore.collection(DIGEST_IMPORTS).list_documents()
-        if ref.id.startswith(f"{env}-")
-    ]
-    names = [ref.id for ref in refs]
-    return Plan("digest", [(f"Firestore documents of {DIGEST_IMPORTS}", len(names), names)], delete_all(refs))
-
-
 def plan_work(env: str, config: Config, clients: Clients) -> Plan:
     prefix = f"{env}/"
     blobs = [
@@ -504,7 +477,6 @@ PLANNERS = {
     "work": plan_work,
     "episodes": plan_episodes,
     "history": plan_history,
-    "digest": plan_digest,
 }
 
 
@@ -554,27 +526,6 @@ def parse_args(argv):
     ):
         command = commands.add_parser(name, help=help_text)
         command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
-    digest = commands.add_parser(
-        "digest",
-        help="what the daily digest reader did (digest show)",
-        description=(
-            "The digest reader is the scheduled job that reads the day's digest page from Notion "
-            "and sends its links to the pipeline. It records each day in Firestore "
-            "digest_imports/<env>-YYYY-MM-DD."
-        ),
-    )
-    digest_commands = digest.add_subparsers(dest="digest_command", required=True)
-    show = digest_commands.add_parser(
-        "show",
-        help="show the record of one day: the Notion page, how many links were sent, per link its execution or error",
-        description=(
-            "Show the record of one day of the digest reader: the Notion page it read, how many "
-            "links it sent to the pipeline out of the daily cap, and per link the workflow "
-            "execution it started or its error. It never prints a URL."
-        ),
-    )
-    show.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
-    show.add_argument("--date", type=date.fromisoformat, help="the day, YYYY-MM-DD (default: today in Rome)")
     watch_command = commands.add_parser(
         "watch",
         help="follow the links of an environment step by step (the stage each one is in)",
@@ -598,31 +549,6 @@ def parse_args(argv):
     set_command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
     set_command.add_argument("--dry-run", action="store_true", help="print what would be written and stop")
     return parser.parse_args(argv)
-
-
-def today_in_rome() -> date:
-    return datetime.now(ROME).date()
-
-
-def digest_show(args, config: Config, build_clients, today) -> int:
-    document = f"{args.env}-{(args.date or today()):%Y-%m-%d}"
-    clients = build_clients(config)
-    snapshot = clients.firestore.collection(DIGEST_IMPORTS).document(document).get()
-    if not snapshot.exists:
-        print(f"{DIGEST_IMPORTS}: no record for {document} (the reader did not run that day, or found no page).")
-        return 0
-    record = snapshot.to_dict()
-    items = record.get("items") or []
-    started = sum(1 for item in items if item.get("execution"))
-    print(f"{DIGEST_IMPORTS}/{document}: page {record.get('page')}, "
-          f"started {started} of {record.get('max_items')}")
-    # Only the execution id or the error of each item: never its URL.
-    for number, item in enumerate(items, 1):
-        if item.get("execution"):
-            print(f"  item {number}: execution {item['execution']}")
-        else:
-            print(f"  item {number}: {item.get('error') or 'no outcome'}")
-    return 0
 
 
 FINAL_STATUSES = ("processed", "failed", "rejected")
@@ -810,7 +736,6 @@ def main(
     build_clients=build_real_clients,
     run=subprocess.run,
     ask=input,
-    today=today_in_rome,
     wait=wait_for_stop,
     now=lambda: datetime.now(timezone.utc),
 ) -> int:
@@ -819,8 +744,8 @@ def main(
     if variables.get("AGENT_ROLE") and args.env == "prod":
         print("linkcast-ctl: worker sessions never use --env prod", file=sys.stderr)
         return 2
-    if args.command in ("digest", "settings", "watch"):
-        names = DIGEST_VARIABLES
+    if args.command in ("settings", "watch"):
+        names = DATA_VARIABLES
     else:
         names = SERVICE_VARIABLES if args.command in SERVICE_COMMANDS else VARIABLES
     try:
@@ -841,8 +766,6 @@ def main(
         if login:
             # Asked before anything else: a missing login is never reported as something else.
             build_clients = functools.partial(build_clients, credentials=login.credentials(config.project))
-        if args.command == "digest":
-            return digest_show(args, config, build_clients, today)
         if args.command == "watch":
             return watch(args, config, build_clients, wait, now, login)
         if args.command == "settings":

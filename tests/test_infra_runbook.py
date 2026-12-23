@@ -25,12 +25,12 @@ PLACEHOLDERS = {
 
 GCP_VARIABLES = {
     "PROJECT_ID", "REGION", "BUCKET_NAME", "PIPELINE_BUCKET",
-    "DIGEST_PARENT_PAGE_ID", "DIGEST_TITLE_PREFIX", "AGENT_GOOGLE_ACCOUNT",
+    "AGENT_GOOGLE_ACCOUNT",
 }
 # The names of the secrets and of the service accounts, in config/<env>.env.
 NAME_VARIABLES = {
-    "FEED_TOKEN_SECRET", "API_SECRET_NAME", "NOTION_TOKEN_SECRET",
-    "FEED_SA", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "DIGEST_SA", "AGENT_SA", "UI_SA", "UI_API_SA",
+    "FEED_TOKEN_SECRET", "API_SECRET_NAME",
+    "FEED_SA", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "AGENT_SA", "UI_SA", "UI_API_SA",
 }
 VARIABLES = GCP_VARIABLES | NAME_VARIABLES
 READ_VALUES = {"FEED_TOKEN", "SERVICE_URL", "HOME"}
@@ -109,8 +109,6 @@ def test_gcp_example_has_the_variables_and_placeholders_only():
     assert values["PROJECT_ID"] == "<PROJECT_ID>"
     assert values["BUCKET_NAME"] == "<BUCKET_NAME>"
     assert values["PIPELINE_BUCKET"] == "<PIPELINE_BUCKET>"
-    assert values["DIGEST_PARENT_PAGE_ID"] == "<DIGEST_PARENT_PAGE_ID>"
-    assert values["DIGEST_TITLE_PREFIX"] == "<DIGEST_TITLE_PREFIX>"
     assert "export" not in re.sub(r"#.*", "", body)
     assert "FEED_TOKEN" not in re.sub(r"#.*", "", body)
     assert "SERVICE_URL" not in re.sub(r"#.*", "", body)
