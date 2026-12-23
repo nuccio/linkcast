@@ -20,7 +20,7 @@ The maintainer creates these resources by hand, following [`infra/setup.md`](../
 | Resource | Purpose |
 |---|---|
 | Budget, $5 per month | Alerts at 50%, 90%, 100% of actual and 100% of forecast spending; it only warns |
-| APIs: Cloud Run, Firestore, Secret Manager, Artifact Registry | Needed by the resources below. Cloud Trace is enabled because Cloud Scheduler depends on it; see [SECURITY.md](../SECURITY.md) for the accepted risk |
+| APIs: Cloud Run, Firestore, Secret Manager, Artifact Registry | Needed by the resources below |
 | Logging exclusion `linkcast-request-log` for the request log of `linkcast-feed-dev` and `linkcast-feed-prod` | Keeps the feed token out of the logs |
 | Logging exclusion `linkcast-ui-address` for the requests of `linkcast-ui-dev` that carry an address | Keeps the addresses of the articles sent by the bookmark or the iPhone shortcut out of the request log |
 | Service account `FEED_SA` (name in `config/<env>.env`) | The only identity of the feed service of an environment |
