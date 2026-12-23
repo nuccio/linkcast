@@ -13,7 +13,7 @@
 # The whole file is read first: a file with no item, or an item without a URL
 # or a brief, stops the script before anything is sent. With --dry-run it lists
 # the items and sends nothing. After a failed link it goes on with the next
-# one, but it stops at once on 401 (wrong secret), 429 (daily limit reached)
+# one, but it stops at once on 401 (wrong token), 429 (daily limit reached)
 # and on a local error of send-link.sh (secret file, address, tools), because
 # every next link would fail the same way. It never retries.
 #

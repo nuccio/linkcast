@@ -27,7 +27,7 @@ The variables of `gcp.env`:
 | `BUCKET_NAME` | A globally unique bucket name you choose (used in step 5) |
 | `PIPELINE_BUCKET` | The bucket of the pipeline, see [pipeline.md](pipeline.md) |
 
-Two more values are read from GCP into the shell and are never written in a file: `FEED_TOKEN` (step 7) and `SERVICE_URL` (step 10). The image of step 9 has no variable: its address is `${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1`.
+Two more values are read from GCP into the shell and are never written in a file: `FEED_TOKEN` and `SERVICE_URL` (both in step 10). The image of step 9 has no variable: its address is `${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1`.
 
 ### Loading the variables
 
@@ -50,8 +50,8 @@ Every deployed resource of an environment ends in `-dev` or `-prod`, and its fil
 
 - Region: `europe-west1` (Belgium) for every regional resource. The location of the bucket and of Firestore cannot be changed afterwards.
 - Budget: **$5 per month**, with alerts at 50%, 90% and 100% of actual spending and at 100% of forecast spending.
-- One service account for the feed service of each environment, `FEED_SA` in `config/<env>.env`. It gets no `roles/datastore.user` until a feed reads Firestore (#13).
-- The feed token is one secret for each environment, named by `FEED_TOKEN_SECRET` in `config/<env>.env`, with its own value.
+- One service account for the feed service of each environment, `FEED_SA` in `config/<env>.env`. It reads Firestore with the read-only `roles/datastore.viewer`: the users and the links (#260).
+- Every user has a feed token of their own, stored as a hash in Firestore ([users.md](users.md)). The secret `FEED_TOKEN_SECRET` holds only the maintainer's service token, which the service does not read.
 - Cloud Run: minimum 0 and maximum 1 instance, 512 MiB, 1 vCPU, CPU only during requests.
 - Cloud Build is a fallback of step 9 for the first setup, used when Docker cannot push the image, and the build of every run of `gcp-deploy.sh` ("Updating the service"). Only the resources and IAM roles named here and in [agents-access.md](agents-access.md) are created, with one temporary exception: the bucket of Cloud Build, removed again within step 9 or within each run of the script by the maintainer. The Cloud Build API stays enabled once [agents-access.md](agents-access.md) has been run (its step 3). No service account key is ever created.
 
@@ -118,7 +118,7 @@ printf '%s\n' 'resource.type="cloud_run_revision"' 'resource.labels.service_name
 
 An equivalent form of the last line is `log_id("run.googleapis.com/requests")`.
 
-Expected: the exclusion is listed on the `_Default` sink, enabled. The service's own one-line logs (route, status, size, user agent; never the path) are in a different log and are not excluded. If this step is missed and the service has already been used, the token is in the logs: regenerate it (see "Regenerating the token").
+Expected: the exclusion is listed on the `_Default` sink, enabled. The service's own one-line logs (route, status, size, user agent; never the path) are in a different log and are not excluded. If this step is missed and the service has already been used, the token is in the logs: delete it ([users.md](users.md), "A leaked token").
 
 ### Addresses sent to the web page
 
@@ -175,40 +175,31 @@ What the condition allows, exactly. Cloud Storage checks `storage.objects.list` 
 gcloud firestore databases create --location="$REGION" --type=firestore-native
 ```
 
-Expected: the `(default)` database is created in Native mode and stays empty. The feed service gets no `roles/datastore.user` until a feed reads Firestore (#13). The database is shared by the environments, kept apart by the `environment` field of the documents; IAM does not limit it per environment.
+Expected: the `(default)` database is created in Native mode and stays empty. The database is shared by the environments, kept apart by the `environment` field of the documents; IAM does not limit it per environment.
 
-## Step 7: Secret with the feed token
-
-Make the token in the shell and store it directly, without printing it. **The replication policy of a secret cannot be changed after the secret is created: choose now.** The default is automatic replication (what the first setup used):
+The feed service reads the users and the links of Firestore, and never writes:
 
 ```bash
-python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" \
-  | gcloud secrets create "$FEED_TOKEN_SECRET" --data-file=-
+gcloud projects add-iam-policy-binding "$PROJECT_ID" \
+  --member="serviceAccount:${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
+  --role="roles/datastore.viewer" --condition=None
+```
+
+## Step 7: Secret of the maintainer's feed token
+
+The secret is created empty: its first version is written by `user add` in step 10. No account of the services reads it. **The replication policy of a secret cannot be changed after the secret is created: choose now.** The default is automatic replication (what the first setup used):
+
+```bash
+gcloud secrets create "$FEED_TOKEN_SECRET" --replication-policy=automatic
 ```
 
 To keep the secret in the region only, run this command instead of the one above:
 
 ```bash
-python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" \
-  | gcloud secrets create "$FEED_TOKEN_SECRET" --data-file=- \
-    --replication-policy=user-managed --locations="$REGION"
+gcloud secrets create "$FEED_TOKEN_SECRET" --replication-policy=user-managed --locations="$REGION"
 ```
 
-Then give the service account access:
-
-```bash
-gcloud secrets add-iam-policy-binding "$FEED_TOKEN_SECRET" \
-  --member="serviceAccount:${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/secretmanager.secretAccessor"
-```
-
-Expected: `Created secret [...].`, `Created version [1] of the secret [...].`, with the name `FEED_TOKEN_SECRET`, then the policy listing the binding. To use the token in steps 11 and 12 read it into a shell variable of the same shell session, never into a file or a message:
-
-```bash
-FEED_TOKEN=$(gcloud secrets versions access latest --secret="$FEED_TOKEN_SECRET")
-```
-
-Never write the token in the repository, on GitHub or in a chat.
+Expected: `Created secret [...].`, with the name `FEED_TOKEN_SECRET`. Create the second secret, `API_SECRET_NAME`, too ([pipeline.md](pipeline.md), "Pipeline 5").
 
 ## Step 8: Upload the test episode and the cover
 
@@ -310,13 +301,12 @@ gcloud run deploy linkcast-feed-dev \
   --region="$REGION" \
   --service-account="${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
   --set-env-vars="AUDIO_BUCKET=$BUCKET_NAME,AUDIO_PREFIX=dev/,FEED_TITLE=LinkCast (dev)" \
-  --set-secrets="FEED_TOKEN=${FEED_TOKEN_SECRET}:latest" \
   --min-instances=0 --max-instances=1 --max=1 \
   --memory=512Mi --cpu=1 --cpu-throttling \
   --allow-unauthenticated
 ```
 
-Expected: `Service [linkcast-feed-dev] revision [linkcast-feed-dev-00001-...] has been deployed and is serving 100 percent of traffic.` and a line `Service URL: ...`. Public access (`roles/run.invoker` for `allUsers` on this service only) is needed because a podcast app cannot log in; the token is the protection. If the command asks to enable an API or to create a repository, answer no and stop: it means a step above was missed.
+Expected: `Service [linkcast-feed-dev] revision [linkcast-feed-dev-00001-...] has been deployed and is serving 100 percent of traffic.` and a line `Service URL: ...`. Public access (`roles/run.invoker` for `allUsers` on this service only) is needed because a podcast app cannot log in; the token of the user is the protection. If the command asks to enable an API or to create a repository, answer no and stop: it means a step above was missed.
 
 **`--max-instances=1` and `--max=1` must be in the command.** Without them Cloud Run applies its own default maximum (the first setup ended up with 20), and the cost ceiling of the design is lost. `--max-instances` is the maximum of the revision; `--max` is the maximum of the service, which would apply if several revisions served traffic at once. Check both values of the live service; the expected output is `1` for each:
 
@@ -340,6 +330,15 @@ Keep the address in a shell variable of the same session:
 ```bash
 SERVICE_URL=$(gcloud run services describe linkcast-feed-dev --region="$REGION" --format='value(status.url)')
 ```
+
+Then create your user with the two service tokens ([users.md](users.md), "Tokens"). The command prints your feed address and your sending token once, writes the service tokens to the two secrets, and does not print them. Run it from your own terminal, at the root of the checkout:
+
+```bash
+./linkcast-ctl.sh user add "$(gcloud config get account)" --env dev --service-tokens
+FEED_TOKEN=$(gcloud secrets versions access latest --secret="$FEED_TOKEN_SECRET")
+```
+
+`FEED_TOKEN` is the maintainer's feed service token, for steps 11 and 12. Read it into the shell variable only, never into a file or a message.
 
 ## Step 11: Checks from the shell
 
@@ -379,21 +378,13 @@ Also check that the request log is not recording the token: in Logging, the log 
 
 ## Step 12: Castamatic test (PA16)
 
-Done on the iPhone. The full address is `<SERVICE_URL>/feed/<FEED_TOKEN>/feed.xml`; send it to the phone by a private channel you trust and do not post it anywhere. Do not send it through apps that fetch link previews on their servers. If you print the address in a terminal on the Mac, the token stays in the scrollback, so close the window afterwards.
+Done on the iPhone. The full address is the feed address that `user add` printed, or `<SERVICE_URL>/feed/<FEED_TOKEN>/feed.xml`; send it to the phone by a private channel you trust and do not post it anywhere. Do not send it through apps that fetch link previews on their servers. If you print the address in a terminal on the Mac, the token stays in the scrollback, so close the window afterwards.
 
-1. **Subscribe with the token in the address.** In Castamatic add a podcast by address and paste the full address. Expected: the show "LinkCast (dev)" appears with one episode and with its cover.
-2. **Download with the same token.** Download the test episode and play it to the end. Expected: it downloads and plays; the service's log shows `episode` requests answered 200 or 206.
-3. **Refresh in the background.** In the shell upload a second copy under another name, without deploying:
+The feed lists only the episodes of your links, so it is empty until the pipeline is set up ([pipeline.md](pipeline.md)): the test episode is served but listed nowhere. Set up the pipeline first, then send one real link with your sending token ([digest-sender.md](digest-sender.md)).
 
-   ```bash
-   gcloud storage cp "gs://$BUCKET_NAME/dev/test-episode.mp3" "gs://$BUCKET_NAME/dev/test-episode-2.mp3"
-   ```
-
-   Do not open Castamatic. Expected: within a few hours it shows the second episode (notification or badge). Then delete the second copy:
-
-   ```bash
-   gcloud storage rm "gs://$BUCKET_NAME/dev/test-episode-2.mp3"
-   ```
+1. **Subscribe with the token in the address.** In Castamatic add a podcast by address and paste the full address. Expected: the show "LinkCast (dev)" appears with the episode of your link and with its cover.
+2. **Download with the same token.** Download the episode and play it to the end. Expected: it downloads and plays; the service's log shows `episode` requests answered 200 or 206.
+3. **Refresh in the background.** Send a second link and do not open Castamatic. Expected: within a few hours it shows the second episode (notification or badge).
 
 4. **The token is required.** From Safari on the iPhone or from the shell, the feed and the MP3 with a wrong token and without a token answer 404 (the checks of step 11).
 5. **Who fetches the feed.** The user agents in the service's own log, for the `feed` requests and for the `file` requests of the cover, tell whether the refresh and the artwork come from the iPhone or from Castamatic's own servers (an app may fetch the artwork from its own servers). If it comes from their servers, the token leaves your devices: record this and decide whether it is acceptable.
@@ -438,7 +429,7 @@ Run it from your own terminal, logged in with `gcloud` there. The script never l
 ./gcp-deploy.sh dev
 ```
 
-The argument is the environment, `dev` or `prod`; anything else is refused. The script deploys `linkcast-feed-<env>` with `AUDIO_PREFIX=<env>/`, the `FEED_TITLE` of `config/<env>.env`, the secret `FEED_TOKEN_SECRET` and the account `FEED_SA` of `config/<env>.env`, and its checks read `<env>/test-episode.mp3`, so that file and the cover must be in the folder. It does not make a new service public: the first deploy of an environment is step 10.
+The argument is the environment, `dev` or `prod`; anything else is refused. The script deploys `linkcast-feed-<env>` with `AUDIO_PREFIX=<env>/`, the `FEED_TITLE` of `config/<env>.env`, the account `FEED_SA` of `config/<env>.env` and no secret, and its checks read `<env>/test-episode.mp3`, so that file and the cover must be in the folder. It does not make a new service public: the first deploy of an environment is step 10.
 
 What it needs:
 
@@ -466,7 +457,7 @@ If it fails:
 
 ## The feed URL
 
-To subscribe in a podcast app, or to check the feed, the URL is `<service address>/feed/<feed token>/feed.xml`. `scripts/feed-url.sh` builds it and puts it in the clipboard (#172), for `dev` by default:
+To subscribe in a podcast app, or to check the feed, the URL is `<service address>/feed/<feed token>/feed.xml`. `scripts/feed-url.sh` builds the maintainer's one, with the feed service token: it gives their episodes only. It builds it and puts it in the clipboard (#172), for `dev` by default:
 
 ```bash
 set -a; source gcp.env; source config/dev.env; set +a
@@ -477,17 +468,20 @@ It reads the address of `linkcast-feed-<env>` from Cloud Run and the secret `FEE
 
 ## Regenerating the token
 
-Add a new version and deploy a new revision. The old address stops working and Castamatic must be subscribed again.
+This replaces the maintainer's feed service token. For a user's own token see [users.md](users.md), "A leaked token". Add a new random version of the secret:
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" \
   | gcloud secrets versions add "$FEED_TOKEN_SECRET" --data-file=-
-
-gcloud run services update linkcast-feed-dev --region="$REGION" \
-  --set-secrets="FEED_TOKEN=${FEED_TOKEN_SECRET}:latest"
 ```
 
-Expected: `Created version [2] of the secret [...].` and a new revision serving 100 percent of traffic. Before running the checks of step 11 again, read the new token into the shell variable (the old value no longer works):
+Then write its hash in the field `service_feed_token` of your entry, in the Firestore console:
+
+```bash
+gcloud secrets versions access latest --secret="$FEED_TOKEN_SECRET" | shasum -a 256
+```
+
+The old service token stops working at once, with no deploy. Before running the checks of step 11 again, read the new token into the shell variable:
 
 ```bash
 FEED_TOKEN=$(gcloud secrets versions access latest --secret="$FEED_TOKEN_SECRET")
@@ -527,6 +521,7 @@ Then, in this order (if `prod` was set up, first run the loading line with `conf
 gcloud run services delete linkcast-feed-dev --region="$REGION"
 gcloud artifacts repositories delete linkcast --location="$REGION"
 gcloud secrets delete "$FEED_TOKEN_SECRET"
+gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/datastore.viewer --condition=None
 gcloud storage rm --recursive "gs://${BUCKET_NAME:?}"
 gcloud firestore databases delete --database='(default)'
 gcloud iam service-accounts delete "${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"

@@ -1,6 +1,6 @@
 # Runbook: the control tool (linkcast-ctl)
 
-`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl settings show|set` reads and writes the run-time settings in Firestore; `linkcast-ctl watch` follows the links of one environment step by step. **The maintainer runs it by hand**, from the checkout on the Mac. Worker sessions run it for `dev` only, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; `reset` asks first, and `--env prod` is refused when `AGENT_ROLE` is set.
+`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl settings show|set` reads and writes the run-time settings in Firestore; `linkcast-ctl user add|limit` creates a user and sets their daily limit; `linkcast-ctl watch` follows the links of one environment step by step. **The maintainer runs it by hand**, from the checkout on the Mac. Worker sessions run it for `dev` only, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; `reset` asks first, and `--env prod` and every `user` command are refused when `AGENT_ROLE` is set.
 
 **Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards. The help needs no variables and touches nothing.
 
@@ -59,6 +59,10 @@ For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on on
 
 **Check (acceptance run on `dev`).** After `stop`, from outside the project the feed URL and `POST /links` of the entry are refused, and `status` says `closed` for both; after `start`, both answer again.
 
+## Users
+
+`./linkcast-ctl.sh user add <address> --env dev|prod [--service-tokens] [--dry-run]` creates a user and prints their feed address and sending token once. `./linkcast-ctl.sh user limit <address> <number|default> --env dev|prod` sets or removes their daily limit. Only the maintainer runs them; `user add` needs `PROJECT_ID` and `REGION`, `user limit` only `PROJECT_ID`. The commands to copy and what each does are in [users.md](users.md).
+
 ## What each part deletes
 
 | Part | Deletes |
@@ -69,7 +73,7 @@ For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on on
 | `history` | the BigQuery rows of `linkcast.step_runs` with `environment = <env>` |
 | `all` | `episodes`, `work`, `history`, `limits`, in this order |
 
-It never deletes the cover, `test-episode.mp3`, any object outside `<env>/`, or anything of the other environment. Every part is idempotent: after a failure, run the same command again to finish the job. The few `.txt` transcripts published by #182 are not selected: delete them by hand, once.
+It never deletes the users (Firestore `users`), the cover, `test-episode.mp3`, any object outside `<env>/`, or anything of the other environment. Every part is idempotent: after a failure, run the same command again to finish the job. The few `.txt` transcripts published by #182 are not selected: delete them by hand, once.
 
 ## Before you start: the entry must be closed (all but `limits`)
 

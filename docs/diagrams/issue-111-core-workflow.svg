@@ -67,7 +67,7 @@
 <text x="368" y="223.0" font-size="14" fill="#202124" text-anchor="start" font-weight="bold">linkcast-entry-&lt;env&gt;</text>
 <text x="368" y="239.0" font-size="12.5" fill="#5f6368" text-anchor="start">API: /links, /retry</text>
 <text x="368" y="255.0" font-size="12.5" fill="#5f6368" text-anchor="start">MCP server: /mcp, send_links</text>
-<text x="368" y="271.0" font-size="12.5" fill="#5f6368" text-anchor="start">one API token, one daily limit</text>
+<text x="368" y="271.0" font-size="12.5" fill="#5f6368" text-anchor="start">token and daily limit of each user</text>
 <rect class="card" x="320" y="350" width="300" height="58" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.3"/>
 <use href="#workflows" x="330" y="364.0" width="30" height="30"/>
 <text x="368" y="376.0" font-size="14" fill="#202124" text-anchor="start" font-weight="bold">linkcast-episode-&lt;env&gt;</text>
@@ -116,7 +116,7 @@
 <rect class="card" x="232" y="656" width="176" height="58" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.3"/>
 <use href="#firestore" x="242" y="670.0" width="30" height="30"/>
 <text x="280" y="682.0" font-size="14" fill="#202124" text-anchor="start" font-weight="bold">Firestore</text>
-<text x="280" y="698.0" font-size="12.5" fill="#5f6368" text-anchor="start">links, limits</text>
+<text x="280" y="698.0" font-size="12.5" fill="#5f6368" text-anchor="start">users, links, limits</text>
 <rect class="card" x="416" y="656" width="206" height="58" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.3"/>
 <use href="#storage" x="426" y="670.0" width="30" height="30"/>
 <text x="464" y="682.0" font-size="14" fill="#202124" text-anchor="start" font-weight="bold">Pipeline bucket</text>
@@ -131,13 +131,15 @@
 <rect class="card" x="540" y="782" width="296" height="58" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.3"/>
 <use href="#run" x="550" y="796.0" width="30" height="30"/>
 <text x="588" y="808.0" font-size="14" fill="#202124" text-anchor="start" font-weight="bold">linkcast-feed-&lt;env&gt;</text>
-<text x="588" y="824.0" font-size="12.5" fill="#5f6368" text-anchor="start">RSS and episodes, feed token</text>
+<text x="588" y="824.0" font-size="12.5" fill="#5f6368" text-anchor="start">one user's feed, by token</text>
 <polyline points="740,714 740,780" fill="none" stroke="#5f6368" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <polyline points="740,840 740,956" fill="none" stroke="#5f6368" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arrow)"/>
 <rect class="card" x="620" y="958" width="228" height="58" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.3"/>
 <use href="#phones" x="630" y="972.0" width="30" height="30"/>
 <text x="668" y="984.0" font-size="14" fill="#202124" text-anchor="start" font-weight="bold">Podcast app</text>
 <text x="668" y="1000.0" font-size="12.5" fill="#5f6368" text-anchor="start">listens to the episodes</text>
+<polyline points="320,714 320,811 538,811" fill="none" stroke="#5f6368" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arrow)"/>
+<text x="332" y="803" font-size="12.5" fill="#5f6368" text-anchor="start">reads users, links</text>
 <rect class="card" x="884" y="656" width="268" height="58" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.3"/>
 <use href="#run" x="894" y="670.0" width="30" height="30"/>
 <text x="932" y="682.0" font-size="14" fill="#202124" text-anchor="start" font-weight="bold">linkcast-ui-api-&lt;env&gt;</text>

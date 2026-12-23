@@ -1,4 +1,4 @@
-"""The links of one environment: the list, the state of a row, the deletion.
+"""The links of one user in one environment: the list, the state of a row, the deletion.
 
 The list is read from Firestore alone. The backend creates and updates no
 document: it only deletes one, after its files.
@@ -63,8 +63,8 @@ class Links:
         self._feed = feed_bucket
         self._environment = environment
 
-    def page(self, number: int) -> tuple[int, int, list[dict], list[dict]]:
-        """Page ``number`` of the list: the page shown, the pages, in progress, the rows.
+    def page(self, number: int, user: str) -> tuple[int, int, list[dict], list[dict]]:
+        """Page ``number`` of the list of ``user``: the page shown, the pages, in progress, the rows.
 
         Both lists are newest first. The links in progress are all returned, and
         are not in the pages. A page past the end is the last one.
@@ -73,8 +73,10 @@ class Links:
         order with its automatic index, so the page is counted from the end.
         """
         now = datetime.now(timezone.utc)
-        running = self._running(now)
+        running = self._running(now, user)
+        # Two equalities and the order by id: no composite index.
         query = self._links.where(filter=FieldFilter("environment", "==", self._environment))
+        query = query.where(filter=FieldFilter("user", "==", user))
         total = int(query.count().get()[0][0].value) - len(running)
         pages = max(1, -(-total // PER_PAGE))
         number = min(max(number, 1), pages)
@@ -92,22 +94,25 @@ class Links:
         rows = [row(s.id, s.to_dict(), now) for s in listed]
         return number, pages, in_progress, rows[::-1]
 
-    def _running(self, now: datetime) -> dict[str, dict]:
-        """The links of the environment in progress, by id."""
-        # One field alone needs no composite index: the environment is checked here.
+    def _running(self, now: datetime, user: str) -> dict[str, dict]:
+        """The links of the user in progress in the environment, by id."""
+        # One field alone needs no composite index: environment and user are checked here.
         query = self._links.where(filter=FieldFilter("status", "in", ["pending", "running"]))
         found = ((s.id, s.to_dict()) for s in query.stream())
         return {
             i: data for i, data in found
-            if data.get("environment") == self._environment and state(data, now)[0] == "in_progress"
+            if data.get("environment") == self._environment
+            and data.get("user") == user
+            and state(data, now)[0] == "in_progress"
         }
 
-    def get(self, link_id: str):
-        """The snapshot of a link of this environment, or None."""
+    def get(self, link_id: str, user: str):
+        """The snapshot of a link of this user in this environment, or None."""
         if not LINK_ID.fullmatch(link_id):
             return None
         snapshot = self._links.document(link_id).get()
-        if not snapshot.exists or snapshot.to_dict().get("environment") != self._environment:
+        data = snapshot.to_dict() if snapshot.exists else {}
+        if data.get("environment") != self._environment or data.get("user") != user:
             return None
         return snapshot
 

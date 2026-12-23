@@ -322,16 +322,19 @@ def test_entry_is_deployed_one_request_at_a_time_with_the_daily_limit():
     assert "DIGEST_MAX_ITEMS=${DIGEST_MAX_ITEMS}" in deploy  # the most links of one MCP call (#200)
 
 
-def test_entry_is_public_and_reads_only_the_api_secret_of_its_environment():
+def test_entry_is_public_and_receives_no_secret():
     deploy = command(script_code(), 'gcloud run deploy "linkcast-entry-')
     assert "${entry_invoker_args[@]" in deploy
     assert 'entry_invoker_args=("--allow-unauthenticated")' in script_code()
-    assert '--set-secrets="API_SECRET=${API_SECRET_NAME}:latest"' in deploy
+    # #260: the entry checks the hash in Firestore, and the secret of an earlier
+    # revision is removed.
+    assert "--clear-secrets" in deploy and "--set-secrets" not in deploy
     for env in ("dev", "prod"):
         assert config_values(env)["API_SECRET_NAME"] == f"linkcast-api-secret-{env}"
-    assert deploy.count("--set-secrets") == 1
-    # The secret is never a plain variable, in the script or in the config files.
-    assert "API_SECRET=" not in deploy.replace('--set-secrets="API_SECRET=', "")
+    # The one secret the script gives to a service is the backend's, never as a plain variable.
+    code = script_code()
+    assert code.count("--set-secrets") == 1
+    assert "API_SECRET=" not in code.replace('--set-secrets="API_SECRET=', "")
     for name in ("dev", "prod"):
         # Only the name of the secret (API_SECRET_NAME) is there, never the token.
         assert not re.search(r"^API_SECRET=", (REPO_ROOT / "config" / f"{name}.env").read_text(encoding="utf-8"), flags=re.MULTILINE)
@@ -686,8 +689,10 @@ def test_a_new_link_is_unchanged_and_a_retry_creates_no_document():
     assert "next: read_link" in workflow_step("which_run")
     assert '"link_id" in args' in workflow_step("init")
     assert "next: check_link" in workflow_step("has_document")
-    for needle in ("args.url", "args.brief", "uuid.generate", "next: prepare"):
+    for needle in ("args.url", "args.brief", "uuid.generate"):
         assert needle in workflow_step("new_link"), needle
+    # #260: the address of the user is read on the way to `prepare`.
+    assert "next: prepare" in workflow_step("has_user") and "next: prepare" in workflow_step("set_user")
 
 
 def test_metadata_is_saved_by_key():
@@ -738,3 +743,29 @@ def test_the_web_page_has_one_recipe_and_two_images():
     assert "SERVICE=${_SERVICE}" in (folder / "cloudbuild.yaml").read_text(encoding="utf-8")
     for part, service in (("ui-api", "backend"), ("ui", "frontend")):
         assert f"linkcast-{part}:${{COMMIT}},_SERVICE={service}" in script_code()
+
+
+def test_the_workflow_reads_only_the_address_of_the_user_and_passes_it_to_nothing():
+    # #260: the argument holds the id of the user; the address is read with a field
+    # mask and reaches the document of the link only, never a step, row or file.
+    text = WORKFLOW.read_text(encoding="utf-8")
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    assert 'mask: {fieldPaths: [email]}' in code
+    assert code.count("documents/users/") == 1
+    assert code.count("user_document") == 2  # the result and the one read of it
+    assert code.count(".email") == 1 and 'link_fields["user"]: {stringValue: \'${user_document.fields.email.stringValue}\'}' in code
+    assert code.count('link_fields["user"]') == 1
+    # A run with no user_id still creates the link, with no user.
+    assert '\'${not("user_id" in args)}\'' in code
+    assert "fields: '${link_fields}'" in code
+    # The detailed execution history would record the variables.
+    assert "call_log_level" not in code and "LOG_ALL_CALLS" not in code
+    assert "execution-history" not in script_code() and "--call-log-level" not in script_code()
+
+
+def test_the_entry_is_checked_with_a_wrong_token_that_must_get_401():
+    deploy = function("step_deploy")
+    assert 'check_wrong_token "linkcast-entry-${ENVIRONMENT}"' in deploy
+    body = function("check_wrong_token")
+    assert '"Authorization: Bearer wrong-token"' in body and '$code == "401"' in body
+    assert "/links" in body and "API_SECRET" not in body

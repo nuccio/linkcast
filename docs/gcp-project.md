@@ -9,7 +9,7 @@
 
 - Every deployed resource of an environment ends in `-dev` or `-prod`.
 - Every object path in the pipeline bucket and in the feed bucket starts with `dev/` or `prod/`.
-- The Firestore collections (`links`, `daily_limits`, `digest_links`, `settings`), the BigQuery table `linkcast.step_runs`, the two buckets and the Artifact Registry images are shared, kept apart by the `environment` field, the `<env>-` prefix of the daily counter and the folder.
+- The Firestore collections (`users`, `links`, `daily_limits`, `digest_links`, `settings`), the BigQuery table `linkcast.step_runs`, the two buckets and the Artifact Registry images are shared, kept apart by the `environment` field, the `<env>-` prefix of the user id and the folder.
 
 Storage permissions are limited to the folder of the environment by IAM conditions. Firestore and BigQuery permissions are not limited per environment.
 
@@ -25,13 +25,13 @@ The maintainer creates these resources by hand, following [`infra/setup.md`](../
 | Logging exclusion `linkcast-ui-address` for the requests of `linkcast-ui-dev` that carry an address | Keeps the addresses of the articles sent by the bookmark or the iPhone shortcut out of the request log |
 | Service account `FEED_SA` (name in `config/<env>.env`) | The only identity of the feed service of an environment |
 | Private Cloud Storage bucket (shared) | Holds the episodes, the test MP3 and the cover under `dev/` or `prod/` |
-| Firestore `(default)` database, Native mode (shared) | Not read by the feed service |
-| Secret `FEED_TOKEN_SECRET` (name in `config/<env>.env`) in Secret Manager | The feed token of an environment, read by its service at start |
+| Firestore `(default)` database, Native mode (shared) | The users and the links, read by the feed service |
+| Secret `FEED_TOKEN_SECRET` (name in `config/<env>.env`) in Secret Manager | The maintainer's feed service token of an environment; no service reads it |
 | Artifact Registry repository `linkcast`, keeping the last 2 images (shared) | Holds the container image |
 | Cloud Run service `linkcast-feed-<env>` | Serves the feed and the MP3 files of its folder, only with the right token. Its channel title is `LinkCast (dev)` or `LinkCast` |
 | Cloud Build API | Stays enabled ([`infra/agents-access.md`](../infra/agents-access.md), step 3): the deploy scripts and the fallback of step 9 use it. Its bucket (`<project id>_cloudbuild` or `<project id>_<region>_cloudbuild`) is temporary: the maintainer's runs of the deploy scripts delete it at the end. The image tag is the commit for every deploy made with the script |
 
-IAM roles of `FEED_SA`: `roles/storage.objectViewer` on the feed bucket with a condition (it lists the whole bucket, so it sees the names and metadata of every object, and reads the contents under `<env>/` only) and `roles/secretmanager.secretAccessor` on `FEED_TOKEN_SECRET`. It has no Firestore role until a feed reads Firestore (#13). `roles/run.invoker` for `allUsers` is on `linkcast-feed-<env>` and `linkcast-entry-<env>` only. No service account key is created.
+IAM roles of `FEED_SA`: `roles/storage.objectViewer` on the feed bucket with a condition (it lists the whole bucket, so it sees the names and metadata of every object, and reads the contents under `<env>/` only) and `roles/datastore.viewer` on the project (read-only: `users` and `links`). It reads no secret. The secret `API_SECRET_NAME` of an environment is read by `UI_API_SA` only. `roles/run.invoker` for `allUsers` is on `linkcast-feed-<env>` and `linkcast-entry-<env>` only. No service account key is created.
 
 The runbook takes the project id, the region and the bucket names from shell variables, and the names of the secrets and of the service accounts from `config/<env>.env`. The maintainer copies [`gcp.example.env`](../gcp.example.env) to a local `gcp.env`, fills it in and loads it with the line of "Loading the variables" in the runbook. Git ignores `gcp.env`; it holds the real values and is never committed.
 

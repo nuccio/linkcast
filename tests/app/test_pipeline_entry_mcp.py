@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 
 from linkcast.pipeline.entry import main as entry_main
+from linkcast.pipeline.entry import users
+from user_fakes import FakeFirestore, add_user
 from linkcast.pipeline.entry.mcp import ICON_FILE, ICONS
 
 WORKFLOW = "projects/p/locations/l/workflows/linkcast-episode-dev"
@@ -19,6 +21,9 @@ TOMORROW = datetime(2026, 11, 30, 11, 0, tzinfo=timezone.utc)
 SECRET = "test-secret-value"
 BEARER = f"Bearer {SECRET}"
 MAX_ITEMS = 5
+ALICE, BOB = "alice@example.com", "bob@example.com"
+UID, BOB_UID = users.user_id("dev", ALICE), users.user_id("dev", BOB)
+DAY, NEXT_DAY = f"{UID}-2026-11-29", f"{UID}-2026-11-30"
 COVER_128 = Path(__file__).parents[2] / "assets" / "cover-art" / "linkcast-cover-128.png"
 
 
@@ -36,6 +41,11 @@ def world(monkeypatch):
 
     w = World()
     w.counts, w.records, w.started = {}, set(), []
+    w.store = FakeFirestore()
+    add_user(w.store, ALICE, sending_token="alice-own", service_sending_token=SECRET)
+    add_user(w.store, BOB, sending_token="bob-own")
+    # The client is faked, so find_user of the entry runs as it is.
+    monkeypatch.setattr("google.cloud.firestore.Client", lambda: w.store)
 
     def count_link(document, limit, record=None):
         w.counter_calls += 1
@@ -64,7 +74,7 @@ def world(monkeypatch):
 
 def rpc(body, authorization=BEARER, method="POST", now=NOON, limit=50, max_items=MAX_ITEMS):
     return entry_main.handle(
-        method, "/mcp", body, WORKFLOW, "dev", limit, now, authorization, SECRET, max_items
+        method, "/mcp", body, WORKFLOW, "dev", limit, now, authorization, max_items
     )
 
 
@@ -212,10 +222,10 @@ def test_valid_links_are_started_with_the_brief(world):
     assert result["isError"] is False
     assert lines(result) == ["1 started exec-1", "2 started exec-2", "started 2 of 2"]
     assert world.started == [
-        (WORKFLOW, {"url": "https://example.com/a1", "brief": "One"}),
-        (WORKFLOW, {"url": "https://example.com/a2", "brief": ""}),
+        (WORKFLOW, {"url": "https://example.com/a1", "brief": "One", "user_id": UID}),
+        (WORKFLOW, {"url": "https://example.com/a2", "brief": "", "user_id": UID}),
     ]
-    assert world.counts == {"dev-2026-11-29": 2}
+    assert world.counts == {DAY: 2}
     assert "structuredContent" not in result
 
 
@@ -267,7 +277,7 @@ def test_the_limit_in_the_middle_gives_limit_reached_for_the_rest(world):
 
 
 def test_the_counter_is_shared_with_post_links(world):
-    world.counts["dev-2026-11-29"] = 49
+    world.counts[DAY] = 49
     result = call([link(1), link(2)], limit=50)
     assert lines(result)[:2] == ["1 started exec-1", "2 limit_reached"]
 
@@ -277,14 +287,14 @@ def test_the_same_url_twice_the_same_day_is_a_duplicate_and_not_counted(world):
     result = call([link(1)])
     assert lines(result) == ["1 duplicate", "started 0 of 1"]
     assert result["isError"] is False
-    assert len(world.started) == 1 and world.counts == {"dev-2026-11-29": 1}
+    assert len(world.started) == 1 and world.counts == {DAY: 1}
 
 
 def test_the_next_day_starts_the_same_url_again(world):
     call([link(1)])
     result = call([link(1)], now=TOMORROW)
     assert lines(result)[0] == "1 started exec-2"
-    assert world.counts == {"dev-2026-11-29": 1, "dev-2026-11-30": 1}
+    assert world.counts == {DAY: 1, NEXT_DAY: 1}
 
 
 def test_a_failed_start_keeps_the_slot_and_frees_the_url(world):
@@ -292,7 +302,7 @@ def test_a_failed_start_keeps_the_slot_and_frees_the_url(world):
     result = call([link(1)])
     assert lines(result) == ["1 error", "started 0 of 1"]
     assert result["isError"] is False
-    assert world.counts == {"dev-2026-11-29": 1} and world.records == set()
+    assert world.counts == {DAY: 1} and world.records == set()
     world.start_error = False
     assert lines(call([link(1)]))[0] == "1 started exec-1"
 
@@ -315,7 +325,7 @@ def test_post_links_does_not_use_the_record(world, monkeypatch):
     body = {"url": "https://example.com/a"}
     for _ in range(2):
         answer, status = entry_main.handle(
-            "POST", "/links", body, WORKFLOW, "dev", 50, NOON, BEARER, SECRET
+            "POST", "/links", body, WORKFLOW, "dev", 50, NOON, BEARER
         )
         assert status == 202
     assert seen == [None, None]
@@ -323,8 +333,8 @@ def test_post_links_does_not_use_the_record(world, monkeypatch):
 
 def test_the_record_id_is_the_day_and_a_hash_never_the_url():
     url = "https://example.com/secret-article?id=1"
-    record = entry_main.link_record_id("dev", NOON, url)
-    assert record == "dev-2026-11-29-" + hashlib.sha256(url.encode()).hexdigest()[:32]
+    record = entry_main.link_record_id(UID, NOON, url)
+    assert record == DAY + "-" + hashlib.sha256(url.encode()).hexdigest()[:32]
     assert "example" not in record
 
 
@@ -435,7 +445,6 @@ def test_the_function_answers_mcp_through_flask(world, monkeypatch):
     from flask import Flask, request
 
     monkeypatch.setenv("WORKFLOW", WORKFLOW)
-    monkeypatch.setattr(entry_main, "API_SECRET", SECRET)
     body = {"jsonrpc": "2.0", "id": 1, "method": "ping"}
     app = Flask("t")
     with app.test_request_context("/mcp", method="POST", json=body, headers={"Authorization": BEARER}):
@@ -456,7 +465,7 @@ def test_one_summary_line_and_no_token_url_or_brief_in_logs_or_answers(world, ca
         "mcp send_links: items=1 started=0 duplicate=0 rejected=0 limit=0 error=1",
     ]
     everything = caplog.text + json.dumps(result) + json.dumps(result2)
-    for secret in (SECRET, url, brief, "private-article"):
+    for secret in (SECRET, url, brief, "private-article", ALICE, UID):
         assert secret not in everything
 
 
@@ -464,3 +473,32 @@ def test_a_wrong_token_logs_nothing(world, caplog):
     caplog.set_level(logging.DEBUG)
     rpc({"jsonrpc": "2.0", "id": 1, "method": "ping"}, authorization="Bearer wrong-secret")
     assert caplog.text == ""
+
+
+# --- users (#260) -----------------------------------------------------------
+
+
+def test_the_same_url_is_accepted_once_for_each_user_and_counted_apart(world):
+    assert lines(call([link(1)], limit=1))[0] == "1 started exec-1"
+    assert lines(call([link(2)], limit=1))[0] == "1 limit_reached"
+    result = call([link(1)], limit=1, authorization="Bearer bob-own")
+    assert lines(result)[0] == "1 started exec-2"
+    assert [a["user_id"] for _, a in world.started] == [UID, BOB_UID]
+    assert world.counts == {DAY: 1, f"{BOB_UID}-2026-11-29": 1}
+
+
+def test_a_user_in_the_tool_arguments_is_ignored(world):
+    call([{**link(1), "user": BOB, "user_id": BOB_UID}])
+    assert world.started[0][1]["user_id"] == UID
+
+
+def test_the_limit_of_the_user_applies_to_the_tool(world):
+    world.store.data["users"][UID]["daily_limit"] = 2
+    result = call([link(1), link(2), link(3)], limit=50)
+    assert lines(result)[-2:] == ["3 limit_reached", "started 2 of 3"]
+
+
+def test_firestore_down_on_mcp_is_503(world):
+    world.store.down = True
+    assert rpc({"jsonrpc": "2.0", "id": 1, "method": "ping"}) == ({"error": "could not check the token"}, 503)
+    assert world.counter_calls == 0

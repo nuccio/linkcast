@@ -101,7 +101,7 @@ gcloud projects add-iam-policy-binding "$PROJECT_ID" \
   --role="roles/datastore.viewer" --condition=None
 ```
 
-Expected: the updated policies list each binding, the storage ones with their condition. The entry needs `roles/datastore.user` for the daily counter of #14 (`daily_limits/<environment>-<YYYY-MM-DD>` in Firestore) and, for the MCP route of #200, the records of `digest_links` in the same database (no new role). `$BUCKET_NAME` is the feed bucket of `gcp.env`: its last storage grant lets the feed step write the episode and its transcript under `dev/` of the feed bucket, without listing it; `pipeline-deploy.sh` reads the name as data and passes it to the steps as `FEED_BUCKET`. `roles/aiplatform.user` lets the rewrite step call Gemini, and the read-only `roles/datastore.viewer` lets it read the document `settings/<env>` with the model name, never write. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
+Expected: the updated policies list each binding, the storage ones with their condition. The entry needs `roles/datastore.user` for the users, the links and the daily counter of each user (`daily_limits/<user id>-<YYYY-MM-DD>` in Firestore) and, for the MCP route of #200, the records of `digest_links` in the same database (no new role). `$BUCKET_NAME` is the feed bucket of `gcp.env`: its last storage grant lets the feed step write the episode and its transcript under `dev/` of the feed bucket, without listing it; `pipeline-deploy.sh` reads the name as data and passes it to the steps as `FEED_BUCKET`. `roles/aiplatform.user` lets the rewrite step call Gemini, and the read-only `roles/datastore.viewer` lets it read the document `settings/<env>` with the model name, never write. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
 
 What the storage condition allows: reading, writing and deleting the objects under `dev/`, nothing else. It gives no listing of the bucket (Cloud Storage checks `storage.objects.list` on the bucket, which the expression does not match): the steps and the workflow never list, and the check that a file `exists()` is a read of that object.
 
@@ -143,16 +143,13 @@ Expected: the service deleted, the project policy without the Cloud Translation 
 
 ## Pipeline 5: The API secret (#3)
 
-The entry is public and checks a token itself (D19). One secret per environment, named by `API_SECRET_NAME` in `config/<env>.env`, in Secret Manager. Generate it in the shell without printing it, and do this before the deploy, which reads it (the API is enabled in "Pipeline 1"):
+The entry is public and checks the token of the user by its hash in Firestore ([users.md](users.md)): it reads no secret. The secret `API_SECRET_NAME`, one per environment, holds the maintainer's sending service token, which the page backend still reads (the access grant is in [ui.md](ui.md)). Create it empty: `./linkcast-ctl.sh user add --service-tokens` writes its first version (the API is enabled in "Pipeline 1"):
 
 ```bash
-openssl rand -base64 32 | tr -d '\n' | gcloud secrets create "$API_SECRET_NAME" --data-file=- --replication-policy=automatic
-gcloud secrets add-iam-policy-binding "$API_SECRET_NAME" \
-  --member="serviceAccount:${ENTRY_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/secretmanager.secretAccessor"
+gcloud secrets create "$API_SECRET_NAME" --replication-policy=automatic
 ```
 
-For `prod`, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then the same commands with `prod` in place of `dev` in the names. Expected: `Created version [1] of the secret` and the updated policy of the secret. The role is granted on the secret, never on the project, so the entry of an environment reads only its own secret. The secret only lets a caller add links: the entry has no route that reads, lists or deletes anything. Its value is never written in the repository and never printed; the script of #131 reads it into a local file.
+For `prod`, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then the same command. Expected: `Created secret [...]`. The secret only lets a caller add and retry links of the maintainer. Its value is never written in the repository and never printed; the local file of the script of #131 holds the maintainer's own sending token, not this value ([digest-sender.md](digest-sender.md)). Deploy the page backend only after `user add` has written the value.
 
 ## Pipeline 6: Deploy the environment
 
@@ -188,7 +185,7 @@ gcloud run services add-iam-policy-binding linkcast-entry-dev \
   --region="$REGION" --member="allUsers" --role="roles/run.invoker"
 ```
 
-Expected: the updated policy with `allUsers` as `roles/run.invoker`. Without the token the function answers `401`, so a public address alone starts nothing.
+Expected: the updated policy with `allUsers` as `roles/run.invoker`. Without the token of an active user the function answers `401`, so a public address alone starts nothing.
 
 ## Pipeline 8: Checks of the real steps
 
@@ -257,13 +254,13 @@ Checks of the mock run:
   done
   ```
 
-- [ ] The daily limit: the entry accepts `DAILY_EPISODE_LIMIT` links per calendar day in Rome (`20` in `config/prod.env`), counting the ones already sent today, and answers `429` with `{"error":"daily limit of 20 links reached"}` to the next, with no new execution. Send links until the first `429`:
+- [ ] The daily limit: the entry accepts `DAILY_EPISODE_LIMIT` links per calendar day in Rome (`20` in `config/prod.env`), counting the ones already sent today, and answers `429` with `{"error":"daily limit of 20 links reached"}` (for a user with no limit of their own, [users.md](users.md)) to the next, with no new execution. Send links until the first `429`:
 
   ```bash
   for n in $(seq 1 21); do curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $API_SECRET" -H "Content-Type: application/json" -d '{"url":"https://example.com/limit","brief":"Limit test"}' "$ENTRY_URL/links"; done
   ```
 
-  Expected: `202` lines, then `429` from the twenty-first link of the day on. In the console, the Firestore document `daily_limits/prod-<today>` has `count` `20`. The counter restarts the next day; to clear it earlier, run `./linkcast-ctl.sh reset limits --env prod` ([ctl.md](ctl.md)).
+  Expected: `202` lines, then `429` from the twenty-first link of the day on. In the console, the Firestore document `daily_limits/<user id>-<today>` has `count` `20`. The counter restarts the next day; to clear it earlier, run `./linkcast-ctl.sh reset limits --env prod` ([ctl.md](ctl.md)).
 - [ ] The entry runs one request at a time on one instance:
 
   ```bash
@@ -278,20 +275,8 @@ Checks of the mock run:
   curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer wrong" -H "Content-Type: application/json" -d '{"url":"https://example.com/token","brief":"Wrong token"}' "$ENTRY_URL/links"
   ```
 
-  Expected: `401` twice. The `daily_limits/prod-<today>` counter does not change.
-- [ ] Revocation. Add a new version of the secret, disable the old one, redeploy the entry, and check that the old value is rejected and the new one accepted:
-
-  ```bash
-  OLD_SECRET=$API_SECRET
-  openssl rand -base64 32 | tr -d '\n' | gcloud secrets versions add "$API_SECRET_NAME" --data-file=-
-  gcloud secrets versions disable 1 --secret="$API_SECRET_NAME"
-  ./pipeline-deploy.sh prod entry
-  API_SECRET=$(gcloud secrets versions access latest --secret="$API_SECRET_NAME")
-  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $OLD_SECRET" -H "Content-Type: application/json" -d '{"url":"https://example.com/token","brief":"Old token"}' "$ENTRY_URL/links"
-  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $API_SECRET" -H "Content-Type: application/json" -d '{"url":"https://example.com/token","brief":"New token"}' "$ENTRY_URL/links"
-  ```
-
-  Expected: `401`, then `202`. Run the deploy from Terminal.app on the Mac; `1` is the number of the version you disable. The entry reads the secret at start, so a redeploy is what makes it take the new version.
+  Expected: `401` twice. The daily counter of the user does not change.
+- [ ] Revocation: replace the sending service token as in [users.md](users.md), "A leaked token". The old value answers `401` and the new one `202`, with no deploy of the entry.
 - [ ] The budget with alerts of step 1 of [setup.md](setup.md#step-1-budget-with-alerts) exists (V4): it is the second safety net behind the daily limit.
 - [ ] Three links sent at once all end as `processed`. Some step rows may show a transient `failed` (`429`, step busy) followed by a `done`.
 - [ ] A link with `?mock_fail=audio:transient` has, for `audio`, a `started` and a `failed` (transient) row for attempt 1, then `started` and `done` for attempt 2. The run ends as `processed`.
@@ -358,7 +343,7 @@ Expected: the service deleted. Nothing calls it any more, and leaving it costs n
 
 ## Sending links from the digest
 
-`scripts/send-link.sh` sends a link to the entry by hand; it needs the API secret and the address of the entry on the Mac. [digest-sender.md](digest-sender.md) sets it up. The entry has a second route, `POST /mcp` (#200), behind the same token check: the tool `send_links` of the digest connector, which takes at most `DIGEST_MAX_ITEMS` links per call (a variable of the entry, set by `pipeline-deploy.sh`) and counts them against the same daily limit. [digest-connector.md](digest-connector.md) sets it up and switches the digest task over to it.
+`scripts/send-link.sh` sends a link to the entry by hand; it needs your sending token and the address of the entry on the Mac. [digest-sender.md](digest-sender.md) sets it up. The entry has a second route, `POST /mcp` (#200), behind the same token check: the tool `send_links` of the digest connector, which takes at most `DIGEST_MAX_ITEMS` links per call (a variable of the entry, set by `pipeline-deploy.sh`) and counts them against the same daily limit of the user. [digest-connector.md](digest-connector.md) sets it up and switches the digest task over to it.
 
 ## Pipeline teardown
 

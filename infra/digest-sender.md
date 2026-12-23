@@ -2,7 +2,7 @@
 
 **Since #200 the digest task no longer uses this sender** ([digest-connector.md](digest-connector.md)): it hands its links to the MCP tool of the entry. `scripts/send-link.sh` and `scripts/send-digest.sh` stay as manual tools, for example to resend an older day.
 
-The daily digest is produced by the scheduled Claude task "Digest agenti AI (feriali)", which runs in the Claude desktop app on the maintainer's Mac and writes a Notion page: a list of links, each with a brief. `scripts/send-link.sh` sends each link to `POST /links` of `linkcast-entry-<env>`, with the API secret. **The maintainer runs this runbook by hand** on the Mac, from their own terminal. Sessions never run it, and never read the secret file: `.claude/settings.json` denies `Read(~/.config/linkcast/**)` to every session.
+The daily digest is produced by the scheduled Claude task "Digest agenti AI (feriali)", which runs in the Claude desktop app on the maintainer's Mac and writes a Notion page: a list of links, each with a brief. `scripts/send-link.sh` sends each link to `POST /links` of `linkcast-entry-<env>`, with your sending token. **The maintainer runs this runbook by hand** on the Mac, from their own terminal. Sessions never run it, and never read the secret file: `.claude/settings.json` denies `Read(~/.config/linkcast/**)` to every session.
 
 The commands are for `dev`, where all the steps are still mocks and the daily limit is 50. For `prod` (limit 20), first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then run the same commands with `prod` in place of `dev` in the names and `LINKCAST_ENV=prod` for the script. Nothing real is written in this repository: the secret and the address of the entry live only in `~/.config/linkcast/`.
 
@@ -10,22 +10,24 @@ The script takes `url` and, optionally, `brief` (the brief is not spoken: it goe
 
 ## Digest 1: Preconditions
 
-- [ ] #3 is merged and the entry of the chosen environment is redeployed with the secret (see [pipeline.md](pipeline.md)).
-- [ ] The secret exists in Secret Manager under the name `API_SECRET_NAME` of `config/dev.env`.
+- [ ] The entry of the chosen environment is deployed ([pipeline.md](pipeline.md)) and you have a user in it ([users.md](users.md)).
+- [ ] You have the sending token that `user add` printed once.
 - [ ] `gcloud` on the Mac is logged in as the owner.
-- [ ] The variables are loaded, so that `PROJECT_ID`, `REGION` and `API_SECRET_NAME` are set: from the repository root, run `set -a; source gcp.env; source config/dev.env; set +a`.
+- [ ] The variables are loaded, so that `PROJECT_ID` and `REGION` are set: from the repository root, run `set -a; source gcp.env; source config/dev.env; set +a`.
 - [ ] `curl` and `jq` are installed: `curl --version` and `jq --version`.
 - [ ] `.claude/settings.json` still denies `Read(~/.config/linkcast/**)`.
 
 ## Digest 2: Secret file
 
-The value is written without printing it:
+The file holds your own sending token, not the value of the secret. Copy the token, then write it from the clipboard without printing it:
 
 ```bash
 umask 077 && mkdir -p ~/.config/linkcast
-gcloud secrets versions access latest --secret="$API_SECRET_NAME" --project="$PROJECT_ID" > ~/.config/linkcast/api-secret-dev
+pbpaste > ~/.config/linkcast/api-secret-dev
 chmod 600 ~/.config/linkcast/api-secret-dev
 ```
+
+For a lost or leaked sending token, see [users.md](users.md), "A leaked token": you delete it, and the maintainer then uses the value of the secret `API_SECRET_NAME` in its place.
 
 ## Digest 3: Entry address file
 
@@ -52,7 +54,7 @@ scripts/send-link.sh "https://example.com/digest-test" "Test of the digest sende
 
 The brief is optional: `scripts/send-link.sh "https://example.com/digest-test"` sends the link alone.
 
-Expected: `202 execution=<id>`. A `401` means the secret file and the entry do not hold the same version (repeat the Secret file step, then redeploy the entry); a `429` means the daily limit is reached.
+Expected: `202 execution=<id>`. A `401` means the token in the file is not the sending token of an active user (repeat the Secret file step); a `429` means the daily limit is reached.
 
 ## Digest 6: Scheduled task
 
@@ -74,11 +76,11 @@ The task needs permission to run `scripts/send-link.sh` and nothing else in the 
 
 ## Digest 7: Accepted risk
 
-The digest task reads untrusted web pages and has write access to the local checkout, so a prompt injection could make it alter the script. The impact is bounded: the script can only add links to the entry within the daily limit of #14. If the secret leaks, it is revoked as described in #3, then Rotation below is repeated.
+The digest task reads untrusted web pages and has write access to the local checkout, so a prompt injection could make it alter the script. The impact is bounded: the script can only add links to the entry within the daily limit of #14. If the token leaks, delete it ([users.md](users.md), "A leaked token"), then follow Rotation below.
 
 ## Digest 8: Rotation
 
-After a new version of the secret (#3), repeat the Secret file step. The old value then gets `401`. If the Chrome extension is installed, give it the new token too: [chrome-extension.md](chrome-extension.md#extension-5-rotation).
+After your sending token is deleted ([users.md](users.md), "A leaked token"), it gets `401`. The maintainer then uses the value of the secret `API_SECRET_NAME` in its place: repeat the Secret file step with it. If the Chrome extension is installed, give it that value too: [chrome-extension.md](chrome-extension.md#extension-5-rotation).
 
 ## Digest 9: Removal
 

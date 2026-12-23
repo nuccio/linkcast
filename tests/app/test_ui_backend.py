@@ -11,6 +11,8 @@ from proto.datetime_helpers import DatetimeWithNanoseconds
 
 from conftest import FakeBlob, FakeBucket
 from linkcast.pipeline.entry.main import UPDATE_TIME
+from linkcast.pipeline.entry import users
+from user_fakes import FakeFirestore, add_user
 from linkcast.storage import AudioStorage
 from linkcast.ui.backend import app as backend
 from linkcast.ui.backend.links import Links
@@ -18,6 +20,7 @@ from linkcast.ui.backend.links import Links
 NOW = datetime.now(timezone.utc)
 SECRET = "test-secret-value"
 AUDIO = b"0123456789"
+ALICE, BOB = "alice@example.com", "bob@example.com"
 
 
 def at(**ago) -> DatetimeWithNanoseconds:
@@ -31,7 +34,7 @@ def link_id(n: int) -> str:
 
 def document(status="processed", env="dev", url="https://secret.example/a", **fields) -> dict:
     return {
-        "environment": env, "url": url, "status": status, "stage": "feed",
+        "environment": env, "url": url, "status": status, "stage": "feed", "user": ALICE,
         "created": at(hours=3), "updated": at(minutes=1), **fields,
     }
 
@@ -64,33 +67,45 @@ class Reference:
 
 
 class Query:
-    def __init__(self, store, env, start=0, size=None):
-        self.store, self.env, self.start, self.size = store, env, start, size
+    def __init__(self, store, equal, start=0, size=None):
+        self.store, self.equal, self.start, self.size = store, equal, start, size
+
+    def where(self, filter):
+        assert filter.op_string == "=="
+        return Query(self.store, {**self.equal, filter.field_path: filter.value}, self.start, self.size)
 
     def _ids(self):
-        return sorted(k for k, v in self.store.documents.items() if v["environment"] == self.env)
+        return sorted(
+            k for k, v in self.store.documents.items()
+            if all(v.get(f) == value for f, value in self.equal.items())
+        )
 
     def count(self):
         value = type("R", (), {"value": len(self._ids())})()
         return type("Q", (), {"get": lambda _: [[value]]})()
 
     def offset(self, start):
-        return Query(self.store, self.env, start, self.size)
+        return Query(self.store, self.equal, start, self.size)
 
     def limit(self, size):
-        return Query(self.store, self.env, self.start, size)
+        return Query(self.store, self.equal, self.start, size)
 
     def stream(self):
         return [Snapshot(self.store, k) for k in self._ids()[self.start : self.start + self.size]]
 
 
 class Store:
-    """The Firestore client: the collection ``links``."""
+    """The Firestore client: the collection ``links``, and ``users`` in ``people``."""
 
     def __init__(self, documents):
         self.documents, self.changed, self.log = documents, False, []
+        self.people = FakeFirestore()
+        add_user(self.people, ALICE, service_sending_token=SECRET)
+        add_user(self.people, BOB, sending_token="bob-own")
 
     def collection(self, name):
+        if name == "users":
+            return self.people.collection(name)
         assert name == "links"
         return self
 
@@ -100,7 +115,7 @@ class Store:
             found = [Snapshot(self, k) for k, v in self.documents.items() if v["status"] in filter.value]
             return type("Q", (), {"stream": lambda _: found})()
         assert (filter.field_path, filter.op_string) == ("environment", "==")
-        return Query(self, filter.value)
+        return Query(self, {filter.field_path: filter.value})
 
     def document(self, id):
         return Reference(self, id)
@@ -153,7 +168,7 @@ class World:
         self.entry = entry or Entry()
         config = backend.Config("dev", "p", "f", "https://entry.example", SECRET, 50)
         links = Links(self.store, self.pipeline, self.feed, "dev")
-        app = backend.create_app(config, links, AudioStorage(self.feed, "dev/"), self.entry)
+        app = backend.create_app(config, links, AudioStorage(self.feed, "dev/"), self.entry, self.store)
         self.client = app.test_client()
 
 
@@ -358,7 +373,7 @@ def test_a_link_of_another_environment_is_left_alone():
 
 
 def test_the_audio_of_an_episode_whole_and_by_range():
-    world = World(feed=files()[0])
+    world = World({link_id(1): document()}, feed=files()[0])
     whole = world.client.get(f"/links/{link_id(1)}/audio")
     assert (whole.status_code, whole.data, whole.headers["Content-Length"]) == (200, AUDIO, "10")
     part = world.client.get(f"/links/{link_id(1)}/audio", headers={"Range": "bytes=2-4"})
@@ -389,3 +404,77 @@ def test_no_log_line_holds_a_url_a_title_or_an_exception_message(caplog):
 def test_it_refuses_to_start_without_its_configuration():
     with pytest.raises(RuntimeError, match="ENTRY_URL"):
         backend.Config.from_env({"ENVIRONMENT": "dev"})
+
+
+# ------------------------------------------- the maintainer's page only (#260)
+
+
+def two_users():
+    documents = {
+        link_id(1): document(), link_id(2): document(user=BOB), link_id(3): document("running", user=BOB),
+        link_id(4): document("failed", user=BOB), link_id(5): document(user=None), link_id(6): document("running"),
+    }
+    feed = [name for n in range(1, 7) for name in files(n)[0]]
+    return World(documents, feed=feed)
+
+
+def test_the_list_and_the_links_in_progress_hold_only_the_maintainers():
+    body = two_users().client.get("/links").get_json()
+    assert [r["id"] for r in body["in_progress"]] == [link_id(6)]
+    assert [r["id"] for r in body["links"]] == [link_id(1)]
+    assert (body["page"], body["pages"]) == (1, 1)
+
+
+def test_the_pages_skip_the_links_of_another_user():
+    documents = {link_id(n): document(user=ALICE if n % 2 else BOB) for n in range(30)}
+    world = World(documents)
+    pages = [world.client.get(f"/links?page={n}").get_json() for n in (1, 2)]
+    assert [r["id"] for p in pages for r in p["links"]] == [link_id(n) for n in range(29, 0, -2)]
+    assert pages[0]["pages"] == 2
+
+
+@pytest.mark.parametrize("n", [2, 4, 5, 9])
+def test_a_link_of_another_user_is_as_one_that_does_not_exist(n):
+    world = two_users()
+    assert world.client.get(f"/links/{link_id(n)}/audio").status_code == 404
+    assert world.client.post(f"/links/{link_id(n)}/retry").status_code == 404
+    assert world.client.delete(f"/links/{link_id(n)}").status_code == 204
+    assert world.entry.calls == [] and world.store.log == []
+
+
+def test_the_audio_of_an_own_link_is_played():
+    assert two_users().client.get(f"/links/{link_id(1)}/audio").data == AUDIO
+
+
+def test_a_404_of_the_entry_on_a_retry_is_not_found():
+    world = World({link_id(1): document("failed")}, entry=Entry(404, {"error": "link not found"}))
+    response = world.client.post(f"/links/{link_id(1)}/retry")
+    assert (response.status_code, response.get_json()) == (404, {"error": "not_found"})
+
+
+def test_the_limit_is_the_one_of_the_maintainer():
+    world = two_users()
+    world.store.people.data["users"][users.user_id("dev", ALICE)]["daily_limit"] = 7
+    assert world.client.get("/links").get_json()["daily_limit"] == 7
+    world.entry = None
+    world = World(entry=Entry(429, {"error": "daily limit of 7 links reached"}))
+    assert world.client.post("/links", json={"url": "https://secret.example/a"}).get_json() == {"error": "daily_limit"}
+
+
+ROUTES = [("get", "/links"), ("post", "/links"), ("post", f"/links/{link_id(1)}/retry"),
+          ("delete", f"/links/{link_id(1)}"), ("get", f"/links/{link_id(1)}/audio")]
+
+
+@pytest.mark.parametrize("method, path", ROUTES)
+@pytest.mark.parametrize("broken", ["revoked", "down"])
+def test_without_the_maintainer_every_route_is_503_and_does_nothing(method, path, broken, caplog):
+    caplog.set_level(logging.DEBUG, logger="linkcast.ui")
+    world = two_users()
+    if broken == "down":
+        world.store.people.down = True
+    else:
+        world.store.people.data["users"][users.user_id("dev", ALICE)]["state"] = "revoked"
+    response = getattr(world.client, method)(path, json={"url": "https://secret.example/a"})
+    assert (response.status_code, response.get_json()) == (503, {"error": "unavailable"})
+    assert world.entry.calls == [] and world.store.log == []
+    assert SECRET not in caplog.text and ALICE not in caplog.text

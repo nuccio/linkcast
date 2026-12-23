@@ -1,6 +1,6 @@
 # Runbook: the digest connector (#200)
 
-The digest task of the Claude app hands its links to LinkCast through a personal custom connector of the maintainer's Claude account. The connector calls `POST /mcp` of the entry function `linkcast-entry-<env>`, with the API secret as `Authorization: Bearer`, the header the entry already checks. The route has one tool, `send_links`, which takes a list of items (`url` and an optional `brief`), at most `DIGEST_MAX_ITEMS` (`config/<env>.env`), and answers one line per item: `started` with the execution id, `duplicate`, `rejected: <reason>`, `limit_reached` or `error`. Each item counts against the same daily limit as `POST /links`; a URL already accepted the same day (Europe/Rome) is skipped, recorded in the Firestore collection `digest_links` (a hash of the URL, never the URL). **The maintainer runs this runbook by hand**, from their own terminal and their Claude account. Sessions never run it, and never read or change the digest task.
+The digest task of the Claude app hands its links to LinkCast through a personal custom connector of the maintainer's Claude account. The connector calls `POST /mcp` of the entry function `linkcast-entry-<env>`, with the user's sending token as `Authorization: Bearer`, the header the entry already checks. The route has one tool, `send_links`, which takes a list of items (`url` and an optional `brief`), at most `DIGEST_MAX_ITEMS` (`config/<env>.env`), and answers one line per item: `started` with the execution id, `duplicate`, `rejected: <reason>`, `limit_reached` or `error`. Each item counts against the same daily limit as `POST /links`; a URL already accepted the same day (Europe/Rome) is skipped, recorded in the Firestore collection `digest_links` (a hash of the URL, never the URL). **The maintainer runs this runbook by hand**, from their own terminal and their Claude account. Sessions never run it, and never read or change the digest task.
 
 The commands are for `dev`; `prod` gets its own connector, with its own address and token, in a later issue. Load the variables as [setup.md](setup.md#loading-the-variables) says.
 
@@ -18,7 +18,7 @@ Expected: the check at the end of the deploy passes. A `POST /mcp` without the t
 
 ## Connector 2: Add the connector to the Claude account
 
-- [ ] Claude, Settings, Connectors, Add custom connector. URL: the address of the entry followed by `/mcp` (`./linkcast-ctl.sh status --env dev` shows it; it is not written in the repository). Sign-in "API key", "Send as: Authorization: Bearer", the value of the secret `API_SECRET_NAME` of `dev`. The sign-in settings cannot be edited afterwards: to change the token, remove the connector and add it again.
+- [ ] Claude, Settings, Connectors, Add custom connector. URL: the address of the entry followed by `/mcp` (`./linkcast-ctl.sh status --env dev` shows it; it is not written in the repository). Sign-in "API key", "Send as: Authorization: Bearer", your own sending token, which `user add` printed once ([users.md](users.md)). The sign-in settings cannot be edited afterwards: to change the token, remove the connector and add it again.
 - [ ] Open the connector and set the permission of `send_links` to **Always allow**, so that a scheduled task does not wait for an approval.
 
 If your Claude account belongs to a Team or Enterprise organisation, an Owner adds the connector, and the organisation may force approvals: say so before the run.
@@ -35,4 +35,4 @@ If your Claude account belongs to a Team or Enterprise organisation, an Owner ad
 
 ## Revoking the token
 
-A new version of the secret, the deploy of the entry (`./pipeline-deploy.sh dev entry`, as in "Revocation" of [pipeline.md](pipeline.md)), and the connector removed and added again with the new value.
+Delete the sending token ([users.md](users.md), "A leaked token"). The maintainer then uses the value of the secret `API_SECRET_NAME` in its place: remove the connector and add it again with it. No deploy is needed.

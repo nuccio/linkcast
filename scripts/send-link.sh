@@ -7,7 +7,7 @@
 #
 # Environment:
 #   LINKCAST_ENV          dev (default) or prod
-#   LINKCAST_SECRET_FILE  the API secret; default ~/.config/linkcast/api-secret-<env>
+#   LINKCAST_SECRET_FILE  a file with your sending token; default ~/.config/linkcast/api-secret-<env>
 #   LINKCAST_ENTRY_URL    the entry address; default: the content of
 #                         ~/.config/linkcast/entry-url-<env>
 #
@@ -84,7 +84,7 @@ case "$status" in
     printf '202 execution=%s\n' "$execution"
     ;;
   400) fail "400: the entry rejected the url or the brief" 1 ;;
-  401) fail "401: the entry rejected the secret (revoked, rotated or wrong environment)" 1 ;;
+  401) fail "401: the entry rejected the token (revoked, deleted or wrong environment)" 1 ;;
   429) fail "429: the daily limit is reached, the link was not queued" 1 ;;
   503) fail "503: the entry could not start the execution, the link was not queued" 1 ;;
   *) fail "unexpected status $status from the entry" 1 ;;

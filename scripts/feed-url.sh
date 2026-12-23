@@ -2,8 +2,9 @@
 # Copy the feed URL of one environment to the clipboard (#172).
 #
 # Usage: scripts/feed-url.sh [dev|prod] [--print]
-#   The URL is <feed service address>/feed/<feed token>/feed.xml. It contains
-#   the feed token, so by default it is only copied, never printed; --print
+#   The URL is <feed service address>/feed/<feed token>/feed.xml, with the
+#   maintainer's feed service token (#260), so their episodes only. It contains
+#   the token, so by default it is only copied, never printed; --print
 #   also shows it.
 #
 # Environment:

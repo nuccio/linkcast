@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Do not open a public issue. Use **Security → Report a vulnerability** on GitHub, which reaches the maintainer privately. This includes any way to add links without the API secret, to read the feed or the files of the feed (the MP3 files and the cover) without the token, to open the web page or call its backend without being the maintainer, or to get past the daily episode limit.
+Do not open a public issue. Use **Security → Report a vulnerability** on GitHub, which reaches the maintainer privately. This includes any way to add links without the token of a user, to read a feed or its files (the MP3 files and the cover) without the token of its user, to read or retry the links of another user, to open the web page or call its backend without being the maintainer, or to get past a daily limit.
 
 ## Supported versions
 
@@ -14,30 +14,33 @@ LinkCast runs on a personal GCP project. The feed service already serves a priva
 
 - the links and briefs sent by the digest, the texts of the articles, extracted and processed, and the MP3 files, in Firestore and Cloud Storage;
 - the title and the source of each article, in Firestore with its link (#15);
-- a dedicated API secret that only allows adding links and retrying failed ones, and the token in the feed URL that gives access to the feed and the files of the feed.
+- for each user, in Firestore `users` (#260): the address of their Google account, the state, their own daily limit if any, and the SHA-256 of each token. No token is stored in clear: a token is 256 random bits, so a hash cannot be turned back into it. Every link holds the address of its user;
+- two secrets with the maintainer's service tokens, which reach only the maintainer's data.
 
-Anyone with the API secret can add and retry links, and so spend money up to the daily episode limit. Anyone with the feed token can listen to the feed. Both are revocable and never committed. The paid APIs are limited by the daily episode limit enforced by the server; the GCP budget only sends alerts.
+Anyone with a sending token can add and retry the links of that user, and so spend money up to their daily limit. Anyone with a feed token can listen to that feed. A feed token never sends, a sending token never reads. Both are revocable and never committed. The paid APIs are limited by the daily limit of each user, enforced by the server: an environment can process at most the sum of the limits of its active users. Only the maintainer changes a limit, with `linkcast-ctl user limit`. The GCP budget only sends alerts.
+
+Firestore roles cannot be limited to one collection: every account that reads Firestore (`FEED_SA`, `STEP_SA`, `ENTRY_SA`, `WORKFLOW_SA`, `UI_API_SA`, and `AGENT_SA` for `dev` work) can read the addresses and the hashes. The last four can also write them, so whoever controls one of them can add a token or change a limit. `dev` and `prod` share the database.
 
 ## The web page
 
-The page (#15) lists, adds, retries, plays and deletes links. Identity-Aware Proxy on the frontend admits one Google account; the service accepts only IAP's own agent, so with IAP off it is closed, not public. The backend is private: only the account of the frontend may call it. It reads the API secret. Add, retry and delete are accepted only from the page itself (`Sec-Fetch-Site: same-origin`). Neither service logs a URL, a title or a text.
+The page (#15) lists, adds, retries, plays and deletes the links of the maintainer. Identity-Aware Proxy on the frontend admits one Google account; the service accepts only IAP's own agent, so with IAP off it is closed, not public. The backend is private: only the account of the frontend may call it. It reads the API secret, the maintainer's sending service token. Add, retry and delete are accepted only from the page itself (`Sec-Fetch-Site: same-origin`). Neither service logs a URL, a title or a text.
 
-## The feed token
+## The tokens
 
-- The token is made by the maintainer in Cloud Shell and kept in Secret Manager. Cloud Run passes it to the service as an environment variable; it is never in the repository, in the logs, in an issue or in a pull request. The runbook and the docs use placeholders only.
-- The service refuses to start with a token shorter than 32 characters, compares it in constant time, and answers a wrong token, a missing token and an unknown address with the same 404.
-- The Cloud Run service allows unauthenticated calls (`roles/run.invoker` for `allUsers` on that service only) because a podcast app cannot log in. The token is the protection, and the bucket stays private.
-- To regenerate it, add a new version of the secret, deploy a new revision of the service, and subscribe again in the podcast app. The old address stops working.
+- The code makes every token from 256 random bits. `linkcast-ctl user add` shows a user's two tokens once; the maintainer's two service tokens are also in Secret Manager, never in the repository, in the logs, in an issue or in a pull request. The runbooks use placeholders only.
+- Every token is checked by its hash, at every request, so a revoked user is refused at once. The feed service gives the same `404` for a wrong token, a missing one, an unknown address and the files of another user. The entry answers `401` to a wrong or missing token. If Firestore cannot be read, the answer is `503`.
+- The Cloud Run services of the feed and of the entry allow unauthenticated calls (`roles/run.invoker` for `allUsers`) because a podcast app cannot log in. The token is the protection, and the bucket stays private.
+- A leaked token is removed by hand: [infra/users.md](infra/users.md), "A leaked token".
 
 ## Logs
 
-- Cloud Run's automatic request log records the full address, so the token. The runbook adds a Logging exclusion for that log of the service **before the first deploy**. If the exclusion was missed, regenerate the token.
+- Cloud Run's automatic request log records the full address, so the token. The runbook adds a Logging exclusion for that log of the service **before the first deploy**. If the exclusion was missed, replace the tokens. A sending token travels in a header, which that log does not hold.
 - The service writes its own log: route name, status, size and user agent, never the path or the token. The error logs of the application never contain the path (only the route name and the exception type), the error log of gunicorn has the segment after `/feed/` replaced, and the container runs without an access log.
-- Tests check that the token does not reach the logs.
+- No service logs an address or a token. Tests check it.
 
 ## Threat model of the agent sessions
 
-The project defends against a Claude session doing something the maintainer did not ask for without a prompt: using a lasting login (GitHub as the owner, Google Cloud), reaching a secret (the API secret, the feed token, a key), deploying or changing the GCP project, merging to `main`, or changing its own rules. The controls are the role tokens, the rulesets, the `deny` entries, the absence of a lasting Google Cloud login and the maintainer's approval of every PR to `main`. Worker sessions have scoped access to the current GCP project, which holds only `dev`, through the service account `AGENT_SA`: what they can do at worst is listed in `docs/maintainer-agent-workflow.md` ("GCP access of the sessions"): deploy code that runs as a runtime account and so reaches the API secret, the feed token and the paid APIs; start executions outside the daily limit; change or delete Cloud Run services and the workflow; delete or rewrite Firestore documents (both environments), the BigQuery table and the objects under `dev/`; read all logs. They cannot change IAM, enable an API, create a bucket, an account or a key, read or write a secret directly, or touch billing. They never get access to the `prod` project, and one command (disabling `AGENT_SA`) stops it all. Out of scope: hostile processes of the maintainer's own macOS user (another process writing files, git config, hooks or the environment). If those exist, the Mac is compromised and LinkCast is not the first concern. Findings that rely on them are not blocking. A restricted API key for scouting (restricted to the APIs listed in `scouting/README.md`, low project quotas) is on the maintainer's Mac outside the repository, as `scouting/README.md` describes; a session that misuses it is limited by the restriction and the quotas.
+The project defends against a Claude session doing something the maintainer did not ask for without a prompt: using a lasting login (GitHub as the owner, Google Cloud), reaching a secret (the API secret, the feed token, a token of a user, a key), deploying or changing the GCP project, merging to `main`, or changing its own rules. The controls are the role tokens, the rulesets, the `deny` entries, the absence of a lasting Google Cloud login and the maintainer's approval of every PR to `main`. Worker sessions have scoped access to the current GCP project, which holds only `dev`, through the service account `AGENT_SA`: what they can do at worst is listed in `docs/maintainer-agent-workflow.md` ("GCP access of the sessions"): deploy code that runs as a runtime account and so reaches the API secret, the feed token and the paid APIs; start executions outside the daily limit; change or delete Cloud Run services and the workflow; delete or rewrite Firestore documents (both environments, the users and their tokens included), the BigQuery table and the objects under `dev/`; read all logs. They cannot change IAM, enable an API, create a bucket, an account or a key, read or write a secret directly, or touch billing. They never get access to the `prod` project, and one command (disabling `AGENT_SA`) stops it all. Out of scope: hostile processes of the maintainer's own macOS user (another process writing files, git config, hooks or the environment). If those exist, the Mac is compromised and LinkCast is not the first concern. Findings that rely on them are not blocking. A restricted API key for scouting (restricted to the APIs listed in `scouting/README.md`, low project quotas) is on the maintainer's Mac outside the repository, as `scouting/README.md` describes; a session that misuses it is limited by the restriction and the quotas.
 
 ## What protects the repository
 

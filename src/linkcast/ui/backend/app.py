@@ -4,6 +4,11 @@ Run with gunicorn `linkcast.ui.backend.app:create_app()`. It is private: Cloud
 Run lets only the frontend call it. It answers data and codes, never texts of
 the page. It never starts a run itself: it asks the entry function, which
 validates and counts.
+
+The page is the maintainer's only (#260): ``API_SECRET`` holds the sending
+service token, and every route finds its user by the hash of it, at each request,
+and reaches only the links of that user. With no active user for it, or with a
+Firestore that cannot be read, the answer is ``503`` and no link is shown.
 """
 
 import os
@@ -14,7 +19,7 @@ import httpx
 from flask import Response, jsonify, request
 from google.api_core import exceptions as google_exceptions
 
-from linkcast.pipeline.step import LINK_ID
+from linkcast.pipeline.entry import users
 from linkcast.storage import AudioStorage
 from linkcast.ui.backend.links import Links, state
 from linkcast.ui.web import guarded, logger, new_app
@@ -62,7 +67,7 @@ def _daily_limit(response) -> bool:
         return False
 
 
-def create_app(config: Config | None = None, links: Links | None = None, audio=None, http=None):
+def create_app(config: Config | None = None, links: Links | None = None, audio=None, http=None, database=None):
     """The application; the tests inject the configuration and fake clients."""
     config = config or Config.from_env()
     if links is None:
@@ -70,11 +75,19 @@ def create_app(config: Config | None = None, links: Links | None = None, audio=N
 
         client = storage.Client()
         feed_bucket = client.bucket(config.feed_bucket)
-        links = Links(firestore.Client(), client.bucket(config.pipeline_bucket), feed_bucket, config.environment)
+        database = firestore.Client()
+        links = Links(database, client.bucket(config.pipeline_bucket), feed_bucket, config.environment)
         audio = AudioStorage(feed_bucket, f"{config.environment}/")
     http = http or httpx.Client(timeout=30)
 
     app = new_app(__name__, lambda: _error("unavailable", 503), static_folder=None)
+
+    def maintainer():
+        """The user of the service token, or None; an error of Firestore is raised."""
+        user = users.find(database, config.environment, "sending", config.api_secret)
+        if user is None:
+            logger.error("no active user for the service token")
+        return user
 
     def ask_entry(path: str, body: dict):
         """Send a link to the entry and turn its answer into the one of this service."""
@@ -91,6 +104,8 @@ def create_app(config: Config | None = None, links: Links | None = None, audio=N
             return "", 202
         if response.status_code == 429 and _daily_limit(response):
             return _error("daily_limit", 429)
+        if response.status_code == 404 and path == "/retry":
+            return _error("not_found", 404)
         if response.status_code == 400 and path == "/links":
             return _error("invalid_url", 400)
         logger.warning("entry answered status=%d", response.status_code)
@@ -98,18 +113,27 @@ def create_app(config: Config | None = None, links: Links | None = None, audio=N
 
     @app.get("/links")
     def list_links():
-        number, pages, running, rows = links.page(request.args.get("page", 1, type=int))
-        return jsonify(page=number, pages=pages, daily_limit=config.daily_limit, in_progress=running, links=rows)
+        user = maintainer()
+        if user is None:
+            return _error("unavailable", 503)
+        number, pages, running, rows = links.page(request.args.get("page", 1, type=int), user.email)
+        limit = users.daily_limit(user.data, config.daily_limit)
+        return jsonify(page=number, pages=pages, daily_limit=limit, in_progress=running, links=rows)
 
     @app.post("/links")
     def add():
+        if maintainer() is None:
+            return _error("unavailable", 503)
         body = request.get_json(silent=True)
         url = body.get("url") if isinstance(body, dict) else None
         return ask_entry("/links", {"url": url})
 
     @app.post("/links/<link_id>/retry")
     def retry(link_id: str):
-        snapshot = links.get(link_id)
+        user = maintainer()
+        if user is None:
+            return _error("unavailable", 503)
+        snapshot = links.get(link_id, user.email)
         if snapshot is None:
             return _error("not_found", 404)
         if state(snapshot.to_dict(), datetime.now(timezone.utc))[0] != "failed":
@@ -118,8 +142,11 @@ def create_app(config: Config | None = None, links: Links | None = None, audio=N
 
     @app.delete("/links/<link_id>")
     def delete(link_id: str):
+        user = maintainer()
+        if user is None:
+            return _error("unavailable", 503)
         try:
-            snapshot = links.get(link_id)
+            snapshot = links.get(link_id, user.email)
             if snapshot is None:
                 return "", 204
             if state(snapshot.to_dict(), datetime.now(timezone.utc))[0] == "in_progress":
@@ -136,7 +163,11 @@ def create_app(config: Config | None = None, links: Links | None = None, audio=N
 
     @app.get("/links/<link_id>/audio")
     def play(link_id: str):
-        size = audio.get_size(link_id) if LINK_ID.fullmatch(link_id) else None
+        user = maintainer()
+        if user is None:
+            return _error("unavailable", 503)
+        # The link first: a link of another user is as one that does not exist.
+        size = audio.get_size(link_id) if links.get(link_id, user.email) else None
         if size is None:
             return _error("not_found", 404)
         headers = {"Accept-Ranges": "bytes"}

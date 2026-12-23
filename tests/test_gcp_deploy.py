@@ -173,7 +173,8 @@ def test_deploy_flags_and_live_maximum():
     assert "--max-instances=1" in text
     assert "--update-env-vars=" in text
     assert "--set-env-vars" not in script_text()
-    assert '--set-secrets="FEED_TOKEN=${FEED_TOKEN_SECRET}:latest"' in text
+    # The service receives no token (#260): leaving out --set-secrets would keep the old one.
+    assert "--clear-secrets" in text and "--set-secrets" not in text
     assert "--min-instances=0" in text
     assert "--memory=512Mi --cpu=1 --cpu-throttling" in text
     assert "autoscaling.knative.dev/maxScale" in text
