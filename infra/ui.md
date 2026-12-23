@@ -91,9 +91,9 @@ Expected: both services exist, and the script reports that each refuses a reques
 
 6. Open the address with your account. In a private window, check that another Google account is refused.
 
-## The bookmark: the maintainer
+## The bookmark and the iPhone shortcut: the maintainer
 
-A bookmark in Safari opens the page in a new tab with the address of the article being read already in the field (#253). Nothing is added until you press "Add link". The bookmark holds no token: IAP asks for the sign-in when it is needed.
+A bookmark in Safari on the Mac, or a shortcut on the iPhone, opens the page in a new tab with the address of the article being read already in the field (#253). Nothing is added until you press "Add link". Neither holds a token: IAP asks for the sign-in when it is needed.
 
 1. Before the deploy of `ui` that reads the address, add the Logging exclusion `linkcast-ui-address` ([setup.md, step 3](setup.md#addresses-sent-to-the-web-page)). Without it, the request log keeps the addresses of the articles.
 2. Replace `<ADDRESS>` in this text with the address of the page (step 4 of "Round 2"), without `https://` and without a final `/`. Keep the result out of GitHub.
@@ -102,17 +102,32 @@ A bookmark in Safari opens the page in a new tab with the address of the article
    javascript:void(window.open('https://<ADDRESS>/?url='+encodeURIComponent(location.href),'_blank','noreferrer'))
    ```
 
-3. **Safari on the Mac.** Add any page to the bookmarks. In "Bookmarks", "Edit Bookmarks", rename it "LinkCast" and replace its address with the text.
-4. **Safari on the iPhone.** With iCloud syncing Safari, the bookmark of the Mac is already there. Otherwise copy the text, add any page to the bookmarks, then edit that bookmark and replace its address with the text.
+3. In Safari on the Mac, add any page to the bookmarks. In "Bookmarks", "Edit Bookmarks", rename it "LinkCast" and replace its address with the text.
+
+### On the iPhone
+
+The bookmark did not work on the iPhone in the real run; the cause was not established. Use a shortcut in the Share menu instead. These steps have not been tried yet, and the labels may differ. The Logging exclusion of step 1 covers the shortcut too.
+
+1. In the Shortcuts app, create a shortcut named "LinkCast". In its details, turn on **Show in Share Sheet** and accept only **URLs** as input.
+2. Add the action **URL Encode**, with **Shortcut Input** as its input.
+3. Add the action **Open URLs**, with this text followed at once by the variable **URL Encoded Text**. Replace `<ADDRESS>` as for the bookmark.
+
+   ```text
+   https://<ADDRESS>/?url=
+   ```
+
+4. In Safari, open an article and choose Share, then "LinkCast".
+
+### If something is wrong
 
 If the field is empty, the address was not an `http` or `https` one. A very long address (about 4,000 characters once encoded) is refused with an error: paste it by hand.
 
 ## Real run
 
 - [ ] The maintainer: add a link from the page, see it become processed, listen to it and seek, find the episode in the feed, delete it, check that it is gone from the list and from the feed, then retry a link that failed.
-- [ ] The maintainer: use the bookmark on the Mac and on the iPhone, on an ordinary article, on a GitHub page and on an address with parameters, once signed in and once signed out. The whole address is in the field, and nothing is added before "Add link".
+- [ ] The maintainer: use the bookmark on the Mac and the shortcut on the iPhone, on an ordinary article, on a GitHub page and on an address with parameters, once signed in and once signed out. The whole address is in the field, and nothing is added before "Add link".
 - [ ] A worker session deploys `ui` again and checks that the script reports IAP on. If that deploy is refused, the maintainer deploys `ui` until this is settled.
-- [ ] A worker session reads the logs of the two services and checks that they hold no URL, title or article text. For the bookmark, it searches the request log of the frontend for the host of a test article, also after a sign-in.
+- [ ] A worker session reads the logs of the two services and checks that they hold no URL, title or article text. For the bookmark and the shortcut, it searches the request log of the frontend for the host of a test article, also after a sign-in.
 
 ## What to expect
 
@@ -124,7 +139,7 @@ If the field is empty, the address was not an `http` or `https` one. A very long
 
 ## Rollback: the maintainer
 
-The pipeline works without the page. Delete the bookmark, remove the services, the grants, then the accounts:
+The pipeline works without the page. Delete the bookmark and the shortcut, remove the services, the grants, then the accounts:
 
 ```bash
 gcloud run services delete linkcast-ui-dev --region="$REGION" --project "$PROJECT_ID"

@@ -123,7 +123,7 @@ Expected: the exclusion is listed on the `_Default` sink, enabled. The service's
 
 ### Addresses sent to the web page
 
-The bookmark of the web page ([ui.md](ui.md), `dev` only) puts the address of an article in the URL of a request. Add a second exclusion to the same sink before deploying the page that reads it. The other requests of the page stay in the log.
+The bookmark and the iPhone shortcut of the web page ([ui.md](ui.md), `dev` only) put the address of an article in the URL of a request. Add a second exclusion to the same sink before deploying the page that reads it. The other requests of the page stay in the log.
 
 - Name: `linkcast-ui-address`
 - Filter:

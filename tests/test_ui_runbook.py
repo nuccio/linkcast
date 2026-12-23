@@ -62,3 +62,10 @@ def test_the_bookmark_sends_only_the_address_and_holds_no_token():
     ]
     section = body()[body().index("## The bookmark") :]
     assert section.index("`linkcast-ui-address`") < section.index("javascript:")
+
+
+def test_the_iphone_uses_a_shortcut_that_encodes_the_address():
+    section = body().split("### On the iPhone")[1].split("\n## ")[0]
+    assert "https://<ADDRESS>/?url=" in [line.strip() for line in section.splitlines()]
+    assert section.index("**URL Encode**") < section.index("**Open URLs**")
+    assert "javascript:" not in section
