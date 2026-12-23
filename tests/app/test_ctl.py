@@ -1504,15 +1504,18 @@ def test_the_token_error_carries_no_chained_exception(world):
 
 
 def test_a_watch_that_loses_the_login_ends_with_the_line(world, capsys):
+    stopped = []  # asserted after run_main: an assert inside it would be caught by main
+
     def wait(stop):
         (credentials,) = world.credentials
         expire(credentials)
         world.token_result = (1, "", NO_LOGIN)
         with pytest.raises(ctl.TokenError):  # the library, on its own thread
             credentials.refresh(None)
-        assert stop.is_set()
+        stopped.append(stop.is_set())
 
     assert run_main(world, "watch", "--env", "dev", wait=wait) == 1
+    assert stopped == [True]
     assert capsys.readouterr().err == LOGIN_LINE.format(NO_LOGIN)
     assert world.firestore.unsubscribed == 1
 
