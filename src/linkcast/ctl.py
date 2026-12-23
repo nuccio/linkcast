@@ -3,7 +3,8 @@
 ``python -m linkcast.ctl reset <part> --env dev|prod [--dry-run]``,
 ``python -m linkcast.ctl start|stop|status --env dev|prod``,
 ``python -m linkcast.ctl settings show|set ... --env dev|prod``,
-``python -m linkcast.ctl user add|limit ... --env dev|prod`` and
+``python -m linkcast.ctl user add|limit ... --env dev|prod``,
+``python -m linkcast.ctl welcome publish <file> [--dry-run]`` and
 ``python -m linkcast.ctl watch --env dev|prod [link_id]`` (follows the links step by step).
 
 ``reset`` brings one environment back to a clean state, by parts:
@@ -29,7 +30,7 @@ environment. Runbook: ``infra/ctl.md``.
 
 ``user add <address> [--service-tokens] [--dry-run]`` creates a user (#260): the
 entry of ``users`` with the hashes of a new feed token and a new sending token,
-and prints the feed address and the sending token once. With ``--service-tokens``,
+with their welcome episode (``linkcast.welcome``, #267), and prints the feed address and the sending token once. With ``--service-tokens``,
 for the maintainer only, it also creates the two service tokens, writes them as new
 versions of the secrets ``FEED_TOKEN_SECRET`` and ``API_SECRET_NAME`` (on the
 standard input of ``gcloud``, never in an argument) and never prints them. It
@@ -37,7 +38,15 @@ refuses an invalid address and a user that exists, and writes the secrets before
 the entry, so a run that stops half way can be run again. ``user limit <address>
 <number|default>`` sets or removes the ``daily_limit`` of a user. Both are refused
 in a worker session, for ``dev`` too: they show tokens and change a cost.
-``reset`` leaves ``users`` alone.
+``reset`` leaves ``users`` alone. The welcome episode links to the web page
+``linkcast-ui-<env>``, when that service exists; any other error reading it stops
+the command. It needs ``BUCKET_NAME`` too, and a template.
+
+``welcome publish <file> [--dry-run]`` writes that template, shared by the
+environments, under ``gs://$BUCKET_NAME/welcome/``: the first line of the file is
+the title, the rest the text, read with the ``TTS_VOICE`` of
+``config/dev.env``. It never prints the text, and is refused in a worker session.
+``reset`` never touches ``welcome/``.
 
 The commands that read or write data (``reset``, ``settings``, ``user``,
 ``watch``) use the ``gcloud`` login in the owner's terminal (``AGENT_ROLE``
@@ -86,6 +95,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from linkcast import welcome
 from linkcast.pipeline.entry import users
 
 ENVIRONMENTS = ("dev", "prod")
@@ -98,6 +108,8 @@ VARIABLES = ("PROJECT_ID", "REGION", "PIPELINE_BUCKET", "BUCKET_NAME")
 SERVICE_VARIABLES = ("PROJECT_ID", "REGION")
 SERVICE_COMMANDS = ("start", "stop", "status")
 DATA_VARIABLES = ("PROJECT_ID",)
+USER_ADD_VARIABLES = ("PROJECT_ID", "REGION", "BUCKET_NAME")
+WELCOME_VARIABLES = ("PROJECT_ID", "BUCKET_NAME")
 DIGEST_LINKS = "digest_links"
 SETTINGS = "settings"
 # The one run-time setting: its name in Firestore, the line of config/<env>.env that
@@ -106,6 +118,7 @@ SETTING_KEY = "rewrite_model"
 SETTING_DEFAULT_NAME = "REWRITE_MODEL"
 # The default of the daily limit of a user with none of their own.
 LIMIT_NAME = "DAILY_EPISODE_LIMIT"
+VOICE_NAME = "TTS_VOICE"
 MODEL_ID = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 INGRESS_ANNOTATION = "run.googleapis.com/ingress"
@@ -159,6 +172,7 @@ class Clients:
     firestore: Any  # collection(name) -> where(filter=...), select(), stream(), list_documents()
     query: Callable[[str, str], list]  # BigQuery: (sql with @env, env) -> rows
     field_filter: Callable[[str, str, Any], Any]  # Firestore FieldFilter
+    speech: Callable[[], Any] = None  # builds the Cloud Text-to-Speech client, only for `welcome`
 
 
 @dataclass
@@ -247,6 +261,11 @@ def build_real_clients(config: Config, credentials=None) -> Clients:
 
     bq = bigquery.Client(project=config.project, credentials=credentials)
 
+    def speech():
+        from google.cloud import texttospeech
+
+        return texttospeech.TextToSpeechClient(credentials=credentials)
+
     def query(sql: str, env: str) -> list:
         job_config = bigquery.QueryJobConfig(
             query_parameters=[bigquery.ScalarQueryParameter("env", "STRING", env)]
@@ -258,6 +277,7 @@ def build_real_clients(config: Config, credentials=None) -> Clients:
         firestore=firestore.Client(project=config.project, credentials=credentials),
         query=query,
         field_filter=FieldFilter,
+        speech=speech,
     )
 
 
@@ -565,6 +585,19 @@ def parse_args(argv):
     set_command.add_argument("value")
     set_command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
     set_command.add_argument("--dry-run", action="store_true", help="print what would be written and stop")
+    welcome_command = commands.add_parser("welcome", help="the welcome episode of a new user (not for worker sessions)")
+    welcome_commands = welcome_command.add_subparsers(dest="welcome_command", required=True)
+    publish_command = welcome_commands.add_parser(
+        "publish",
+        help="make the audio of the welcome episode from a text file and write the template",
+        description=(
+            "Write the template of the welcome episode, shared by the environments: the first line "
+            "of the file is the title, the rest the text. Running it again replaces the template; "
+            "the episodes users already have do not change. Runbook: infra/ctl.md."
+        ),
+    )
+    publish_command.add_argument("file", help="a UTF-8 text file")
+    publish_command.add_argument("--dry-run", action="store_true", help="check the file and stop")
     user = commands.add_parser("user", help="create a user, or set their daily limit (not for worker sessions)")
     user_commands = user.add_subparsers(dest="user_command", required=True)
     add_command = user_commands.add_parser(
@@ -732,6 +765,45 @@ def add_secret_version(name: str, value: str, config: Config, run) -> str:
     return last_line(result.stderr) if result.returncode != 0 else ""
 
 
+def page_address(env: str, config: Config, run) -> tuple[str | None, str]:
+    """The address of the web page: empty when its service does not exist, None with the reason when unknown."""
+    service = f"linkcast-ui-{env}"
+    description, reason = describe(service, config, run)
+    if description is None:
+        return ("", "") if f"Cannot find service [{service}]" in reason else (None, reason)
+    url = (description.get("status") or {}).get("url")
+    return (url, "") if url else (None, "no address")
+
+
+def welcome_publish(args, config: Config, build_clients) -> int:
+    try:
+        parsed = welcome.parse(Path(args.file).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as error:
+        print(f"linkcast-ctl: could not read the file ({type(error).__name__})", file=sys.stderr)
+        return 2
+    if parsed is None:
+        print("linkcast-ctl: the file needs a title on its first line and a text after it", file=sys.stderr)
+        return 2
+    voice = config_value("dev", VOICE_NAME)
+    if not voice:
+        print(f"linkcast-ctl: {VOICE_NAME} is missing in config/dev.env", file=sys.stderr)
+        return 2
+    target = f"gs://{config.feed_bucket}/{welcome.PREFIX}"
+    if args.dry_run:
+        print(f"Dry run: would read the file with {voice} and write the template to {target}.")
+        return 0
+    clients = build_clients(config)
+    from linkcast.pipeline.step import StepError
+
+    try:
+        seconds = welcome.publish(clients.storage.bucket(config.feed_bucket), clients.speech(), voice, *parsed)
+    except (StepError, welcome.NoTemplate) as error:
+        print(f"linkcast-ctl: {error}. Run the same command again.", file=sys.stderr)
+        return 1
+    print(f"Wrote the welcome episode to {target} ({seconds} seconds, voice {voice}).")
+    return 0
+
+
 def user_add(args, config: Config, build_clients, run) -> int:
     env = args.env
     address = users.normalize(args.address)
@@ -745,7 +817,8 @@ def user_add(args, config: Config, build_clients, run) -> int:
             if not secrets_of[field]:
                 print(f"linkcast-ctl: {name} is missing in config/{env}.env", file=sys.stderr)
                 return 2
-    database = build_clients(config).firestore
+    clients = build_clients(config)
+    database = clients.firestore
     exists = "a user with this address exists already; nothing changed"
     if users.reference(database, env, address).get().exists:
         print(f"linkcast-ctl: {exists}", file=sys.stderr)
@@ -755,6 +828,16 @@ def user_add(args, config: Config, build_clients, run) -> int:
     url = ((description or {}).get("status") or {}).get("url")
     if not url:
         print(f"linkcast-ctl: could not read the address of {service} ({reason or 'no address'})", file=sys.stderr)
+        return 1
+    page, reason = page_address(env, config, run)
+    if page is None:
+        print(f"linkcast-ctl: could not read the address of linkcast-ui-{env} ({reason})", file=sys.stderr)
+        return 1
+    bucket = clients.storage.bucket(config.feed_bucket)
+    try:
+        welcome.template(bucket)
+    except welcome.NoTemplate as error:
+        print(f"linkcast-ctl: {error}: publish it first with `linkcast-ctl welcome publish`", file=sys.stderr)
         return 1
     if args.dry_run:
         extra = f", and write new versions of {', '.join(secrets_of.values())}" if secrets_of else ""
@@ -774,7 +857,7 @@ def user_add(args, config: Config, build_clients, run) -> int:
     hashes = {field: users.hash_token(value) for field, value in tokens.items()}
     from google.api_core.exceptions import Conflict  # the real client raises a subclass, AlreadyExists
     try:
-        users.create(database, env, address, hashes, datetime.now(timezone.utc))
+        welcome.create_user(database, bucket, env, address, hashes, page, datetime.now(timezone.utc))
     except Exception as error:  # noqa: BLE001 - no entry: the same command runs again
         if isinstance(error, Conflict):
             print(f"linkcast-ctl: {exists}", file=sys.stderr)
@@ -881,14 +964,19 @@ def main(
 ) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     variables = os.environ if environ is None else environ
-    if variables.get("AGENT_ROLE") and args.env == "prod":
+    if variables.get("AGENT_ROLE") and getattr(args, "env", None) == "prod":
         print("linkcast-ctl: worker sessions never use --env prod", file=sys.stderr)
         return 2
     if variables.get("AGENT_ROLE") and args.command == "user":
         print("linkcast-ctl: worker sessions never create users or change limits", file=sys.stderr)
         return 2
+    if variables.get("AGENT_ROLE") and args.command == "welcome":
+        print("linkcast-ctl: worker sessions never publish the welcome episode", file=sys.stderr)
+        return 2
     if args.command == "user":
-        names = SERVICE_VARIABLES if args.user_command == "add" else DATA_VARIABLES
+        names = USER_ADD_VARIABLES if args.user_command == "add" else DATA_VARIABLES
+    elif args.command == "welcome":
+        names = WELCOME_VARIABLES
     elif args.command in ("settings", "watch"):
         names = DATA_VARIABLES
     else:
@@ -916,6 +1004,8 @@ def main(
         if args.command == "settings":
             runner = settings_show if args.settings_command == "show" else settings_set
             return runner(args, config, build_clients)
+        if args.command == "welcome":
+            return welcome_publish(args, config, build_clients)
         if args.command == "user":
             if args.user_command == "add":
                 return user_add(args, config, build_clients, run)

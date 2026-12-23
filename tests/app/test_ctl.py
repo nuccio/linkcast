@@ -841,7 +841,7 @@ def test_runbook_covers_the_steps_and_has_no_identifiers():
     spec.loader.exec_module(checks)
     assert checks.identifier_problems(body) == []
     used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", body))
-    assert used <= {"PROJECT_ID", "REGION", "PIPELINE_BUCKET", "BUCKET_NAME"}, used
+    assert used <= {"PROJECT_ID", "REGION", "PIPELINE_BUCKET", "BUCKET_NAME", "WELCOME_TEXT"}, used  # the last is read by the block
 
 
 # --- start, stop and status ------------------------------------------------------
@@ -1543,7 +1543,10 @@ def test_the_three_real_clients_get_the_same_credentials(monkeypatch):
 from google.api_core.exceptions import AlreadyExists  # noqa: E402
 from google.cloud.firestore_v1 import DELETE_FIELD  # noqa: E402
 
+from linkcast import welcome  # noqa: E402
 from linkcast.pipeline.entry import users as user_entries  # noqa: E402
+from user_fakes import Batch  # noqa: E402
+from welcome_fakes import PAGE, TITLE, WelcomeBucket, add_template  # noqa: E402
 
 PERSON = "Person@Example.com"
 ADDRESS = "person@example.com"
@@ -1554,8 +1557,11 @@ class UserRef:
     def __init__(self, db, doc_id):
         self.db, self.id = db, doc_id
 
-    def get(self):
+    def get(self, **options):
         return FakeDocumentSnapshot(self.db.documents.get(self.id))
+
+    def taken(self):
+        return self.id in self.db.documents
 
     def create(self, data):
         if self.id in self.db.documents:
@@ -1572,27 +1578,49 @@ class UserRef:
                 entry[field] = value
 
 
+class LinkRef:
+    def __init__(self, db, doc_id):
+        self.db, self.id = db, doc_id
+
+    def taken(self):
+        return self.id in self.db.links
+
+    def create(self, data):
+        self.db.links[self.id] = dict(data)
+
+
 class UserDatabase:
     def __init__(self, order):
-        self.documents, self.order = {}, order
+        self.documents, self.links, self.order = {}, {}, order
 
     def collection(self, name):
-        assert name == "users"
-        return types.SimpleNamespace(document=lambda doc_id: UserRef(self, doc_id))
+        ref = {"users": UserRef, "links": LinkRef}[name]
+        return types.SimpleNamespace(document=lambda doc_id: ref(self, doc_id))
+
+    def batch(self):
+        return Batch()
 
 
 class Cloud:
-    """``gcloud``: the address of the feed service, and the versions of the secrets."""
+    """``gcloud``: the addresses of the services and the versions of the secrets."""
 
     def __init__(self):
         self.order, self.secrets, self.argv = [], {}, []
         self.fail = set()
         self.database = UserDatabase(self.order)
+        self.bucket = add_template(WelcomeBucket())
+        # What describing the web page answers: its address, or an error line.
+        self.page, self.page_error = PAGE, ""
 
     def run(self, argv, input=None, **options):
         self.argv.append(argv)
         if argv[1:4] == ["run", "services", "describe"]:
-            return subprocess.CompletedProcess(argv, 0, json.dumps({"status": {"url": FEED_URL}}), "")
+            url = FEED_URL
+            if argv[4].startswith("linkcast-ui-"):
+                if self.page_error:
+                    return subprocess.CompletedProcess(argv, 1, "", self.page_error)
+                url = self.page
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"status": {"url": url}}), "")
         assert argv[1:4] == ["secrets", "versions", "add"] and "--data-file=-" in argv
         if argv[4] in self.fail:
             return subprocess.CompletedProcess(argv, 1, "", "ERROR: permission denied")
@@ -1601,7 +1629,8 @@ class Cloud:
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     def main(self, *argv, environ=ENVIRON):
-        clients = types.SimpleNamespace(firestore=self.database)
+        storage = types.SimpleNamespace(bucket=lambda name: self.bucket)
+        clients = types.SimpleNamespace(firestore=self.database, storage=storage, speech=lambda: self.speech)
         return ctl.main(
             list(argv), environ=environ, build_clients=lambda config, credentials=None: clients,
             run=self.run_login, ask=lambda _: "",
@@ -1676,7 +1705,7 @@ def test_a_user_created_meanwhile_is_reported_as_existing(cloud, capsys, monkeyp
     before = dict(entry_of(cloud))
     capsys.readouterr()
     # The check finds no entry, then the creation meets the one made meanwhile.
-    monkeypatch.setattr(UserRef, "get", lambda self: FakeDocumentSnapshot(None))
+    monkeypatch.setattr(UserRef, "get", lambda self, **options: FakeDocumentSnapshot(None))
     assert cloud.main("user", "add", PERSON, "--env", "dev") == 1
     err = capsys.readouterr().err
     assert "exists already" in err and "again" not in err
@@ -1746,6 +1775,105 @@ def test_user_limit_refuses_an_invalid_number(cloud, value):
 def test_user_limit_refuses_an_unknown_user(cloud, capsys):
     assert cloud.main("user", "limit", PERSON, "3", "--env", "dev") == 1
     assert "no user" in capsys.readouterr().err and cloud.database.documents == {}
+
+
+# --- the welcome episode (#267) --------------------------------------------
+
+from test_welcome import Speech  # noqa: E402
+
+NOT_FOUND = "ERROR: (gcloud.run.services.describe) Cannot find service [linkcast-ui-dev]\n"
+SECOND_LINE = "An invented body for the test."
+
+
+@pytest.mark.parametrize("page_error, url", [("", PAGE), (NOT_FOUND, "")])
+def test_user_add_creates_the_welcome_episode_with_the_address_of_the_page(cloud, page_error, url):
+    cloud.page_error = page_error
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 0
+    ((link_id, link),) = cloud.database.links.items()
+    assert (link["user"], link["environment"], link["status"], link["url"]) == (ADDRESS, "dev", "processed", url)
+    assert link["metadata"] == {"title": TITLE, "duration": "61"}
+    assert f"dev/{link_id}.mp3" in cloud.bucket.blobs and f"dev/{link_id}.vtt" in cloud.bucket.blobs
+
+
+def test_user_add_stops_when_the_address_of_the_page_cannot_be_read(cloud, capsys):
+    cloud.page_error = "ERROR: (gcloud.run.services.describe) PERMISSION_DENIED\n"
+    assert cloud.main("user", "add", PERSON, "--env", "dev", "--service-tokens") == 1
+    assert "linkcast-ui-dev" in capsys.readouterr().err
+    assert cloud.database.documents == {} and cloud.secrets == {} and cloud.bucket.writes == []
+
+
+@pytest.mark.parametrize("dry_run", [[], ["--dry-run"]])
+def test_user_add_with_no_template_creates_nothing_and_says_so(cloud, capsys, dry_run):
+    del cloud.bucket.blobs[welcome.MP3]
+    assert cloud.main("user", "add", PERSON, "--env", "dev", "--service-tokens", *dry_run) == 1
+    assert "welcome template is missing" in capsys.readouterr().err
+    assert cloud.database.documents == {} and cloud.secrets == {} and cloud.bucket.writes == []
+
+
+def test_user_add_run_again_after_a_failed_copy_works(cloud, capsys):
+    cloud.bucket.fail = {".mp3"}
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 1
+    assert cloud.database.documents == {} and cloud.database.links == {}
+    assert "Run the same command again" in capsys.readouterr().err
+    cloud.bucket.fail = set()
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 0
+    assert len(cloud.database.documents) == 1 and len(cloud.database.links) == 1
+
+
+def test_user_add_needs_the_feed_bucket(cloud, capsys):
+    environ = {**ENVIRON, "BUCKET_NAME": ""}
+    assert cloud.main("user", "add", PERSON, "--env", "dev", environ=environ) == 2
+    assert "BUCKET_NAME" in capsys.readouterr().err
+
+
+@pytest.fixture
+def text_file(tmp_path):
+    path = tmp_path / "welcome.txt"
+    path.write_text(f"A title\n{SECOND_LINE}\n", encoding="utf-8")
+    return path
+
+
+def test_welcome_publish_writes_the_template_and_never_prints_the_text(cloud, capsys, text_file):
+    cloud.bucket, cloud.speech = WelcomeBucket(), Speech()
+    assert cloud.main("welcome", "publish", str(text_file)) == 0
+    assert cloud.bucket.writes == [welcome.TEXT, welcome.VTT, welcome.MP3]
+    assert set(cloud.speech.voices) == {ctl.config_value("dev", "TTS_VOICE")}
+    out = capsys.readouterr()
+    assert SECOND_LINE not in out.out + out.err and "A title" not in out.out + out.err
+
+
+def test_welcome_publish_dry_run_writes_nothing(cloud, capsys, text_file):
+    cloud.bucket, cloud.speech = WelcomeBucket(), Speech()
+    assert cloud.main("welcome", "publish", str(text_file), "--dry-run") == 0
+    assert "Dry run" in capsys.readouterr().out
+    assert cloud.bucket.writes == [] and cloud.speech.spoken == []
+
+
+@pytest.mark.parametrize("content", ["", "Only a title\n", None])
+def test_welcome_publish_refuses_a_file_with_no_title_or_body(cloud, capsys, tmp_path, content):
+    path = tmp_path / "text.txt"
+    if content is not None:
+        path.write_text(content, encoding="utf-8")
+    cloud.bucket, cloud.speech = WelcomeBucket(), Speech()
+    assert cloud.main("welcome", "publish", str(path)) == 2
+    assert cloud.bucket.writes == [] and cloud.speech.spoken == []
+    assert "Only a title" not in capsys.readouterr().err
+
+
+def test_welcome_publish_is_refused_in_a_worker_session(cloud, capsys, text_file):
+    assert cloud.main("welcome", "publish", str(text_file), environ=WORKER_ENVIRON) == 2
+    assert "worker sessions" in capsys.readouterr().err and cloud.argv == []
+
+
+def test_reset_all_leaves_the_welcome_template():
+    storage, db = FakeStorage(), FakeFirestore()
+    kept = {welcome.TEXT, welcome.MP3, welcome.VTT}
+    storage.objects["feed-b"] |= kept
+    clients = ctl.Clients(storage=storage, firestore=db, query=lambda sql, env: [[0]], field_filter=lambda f, o, v: (f, o, v))
+    for env in ("dev", "prod"):
+        for part in ctl.ALL_ORDER:
+            ctl.PLANNERS[part](env, ctl.load_config(ENVIRON), clients).delete()
+    assert kept <= storage.objects["feed-b"]
 
 
 def test_reset_leaves_the_users_alone():

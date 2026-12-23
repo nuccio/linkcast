@@ -638,7 +638,7 @@ def test_the_backend_retries_only_a_link_of_the_named_user(keys, started, counte
 
 def test_the_first_link_of_a_new_user_creates_the_counter_of_the_day(keys, store, started, counters):
     carol = users.user_id("dev", "carol@example.com")
-    users.create_with_tokens(store, "dev", "carol@example.com", NOON)
+    add_user(store, "carol@example.com")
     assert from_backend(backend_token(keys), {**GOOD, "user_id": carol})[1] == 202
     assert counters == {f"{carol}-2026-11-29": 1}
 

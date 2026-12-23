@@ -3,7 +3,6 @@
 import logging
 
 import pytest
-from google.api_core.exceptions import Conflict
 
 from linkcast.pipeline.entry import users
 from user_fakes import FakeFirestore, add_user
@@ -100,21 +99,11 @@ def test_an_error_of_firestore_reaches_the_caller(store):
         users.find(store, "dev", "feed", "alice-feed")
 
 
-def test_a_created_entry_holds_no_token_and_no_limit():
-    store = FakeFirestore()
-    users.create(store, "dev", ALICE, {"feed_token": users.hash_token("clear-token")}, "now")
-    (document,) = store.data["users"].values()
-    assert document == {"email": ALICE, "environment": "dev", "state": "active", "created": "now",
-                        "feed_token": users.hash_token("clear-token")}
-    assert "clear-token" not in str(store.data) and "daily_limit" not in document
-
-
-def test_two_creations_leave_one_entry():
-    store = FakeFirestore()
-    users.create(store, "dev", ALICE, {"feed_token": "first"}, "now")
-    with pytest.raises(Conflict):
-        users.create(store, "dev", ALICE, {"feed_token": "second"}, "later")
-    assert [d["feed_token"] for d in store.data["users"].values()] == ["first"]
+def test_a_new_entry_holds_hashes_and_no_limit():
+    hashes = {"feed_token": users.hash_token("clear-token")}
+    assert users.entry("dev", ALICE, hashes, "now") == {
+        "email": ALICE, "environment": "dev", "state": "active", "created": "now", **hashes,
+    }
 
 
 @pytest.mark.parametrize("data, expected", [({}, 50), ({"daily_limit": 5}, 5), ({"daily_limit": 200}, 200)])
@@ -156,26 +145,6 @@ def test_an_entry_of_the_other_environment_is_not_read(store):
     store.data["users"][UID]["environment"] = "prod"
     assert users.get(store, "dev", UID) is None
     assert users.get(store, "dev", users.user_id("dev", "nobody@example.com")) is None
-
-
-def test_a_creation_returns_two_tokens_and_stores_their_hashes():
-    store = FakeFirestore()
-    tokens = users.create_with_tokens(store, "dev", ALICE, "now")
-    assert sorted(tokens) == ["feed", "sending"] and tokens["feed"] != tokens["sending"]
-    (document,) = store.data["users"].values()
-    assert document == {
-        "email": ALICE, "environment": "dev", "state": "active", "created": "now",
-        "feed_token": users.hash_token(tokens["feed"]), "sending_token": users.hash_token(tokens["sending"]),
-    }
-    assert email(store, "feed", tokens["feed"]) == ALICE and email(store, "sending", tokens["sending"]) == ALICE
-
-
-@pytest.mark.parametrize("state", ["active", "revoked"])
-def test_a_user_who_exists_is_never_created_again(store, state):
-    store.data["users"][UID]["state"] = state
-    before = dict(store.data["users"][UID])
-    assert users.create_with_tokens(store, "dev", ALICE, "now") is None
-    assert store.data["users"][UID] == before
 
 
 @pytest.mark.parametrize("kind, other", [("feed", "sending"), ("sending", "feed")])

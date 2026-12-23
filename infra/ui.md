@@ -1,6 +1,6 @@
 # Runbook: the web page behind IAP
 
-The web page of #15 (design #240) is two Cloud Run services of `dev`: `linkcast-ui-dev` serves the page behind [Identity-Aware Proxy](https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run) (IAP), `linkcast-ui-api-dev` is private and does the work. Each user sees and changes only their own links, and creates their user at the first sign-in (#262): the backend checks the identity that IAP signs. The accounts are `UI_SA` and `UI_API_SA` of `config/dev.env`. Each section says who runs it. Every command of the maintainer runs from the owner's terminal, at the root of the checkout on `main`, after:
+The web page of #15 (design #240) is two Cloud Run services of `dev`: `linkcast-ui-dev` serves the page behind [Identity-Aware Proxy](https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run) (IAP), `linkcast-ui-api-dev` is private and does the work. Each user sees and changes only their own links, and creates their user, with a [welcome episode](#rollout-of-267), at the first sign-in (#262, #267): the backend checks the identity that IAP signs. The accounts are `UI_SA` and `UI_API_SA` of `config/dev.env`. Each section says who runs it. Every command of the maintainer runs from the owner's terminal, at the root of the checkout on `main`, after:
 
 ```bash
 set -a; source gcp.env; source config/dev.env; set +a
@@ -16,12 +16,13 @@ gcloud iam service-accounts create "$UI_SA" --project "$PROJECT_ID" --display-na
 gcloud iam service-accounts create "$UI_API_SA" --project "$PROJECT_ID" --display-name="LinkCast UI backend (dev)"
 ```
 
-The roles of the backend: Firestore and the files of `dev/` in the two buckets. It reads no secret. The frontend has no role on the project. An account that IAP admits gets its own list, feed and tokens, and can use up to the daily limit at your cost ([users.md](users.md), "A new user").
+The roles of the backend: Firestore, the files of `dev/` in the two buckets and, to read only, the template in `welcome/` of the feed bucket. It reads no secret. The frontend has no role on the project. An account that IAP admits gets its own list, feed and tokens, and can use up to the daily limit at your cost ([users.md](users.md), "A new user").
 
 ```bash
 gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/datastore.user --condition=None
 gcloud storage buckets add-iam-policy-binding "gs://${PIPELINE_BUCKET}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser --condition="title=linkcast-ui-dev-folder,expression=resource.type == 'storage.googleapis.com/Bucket' || resource.name.startsWith('projects/_/buckets/${PIPELINE_BUCKET}/objects/dev/')"
 gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser --condition="title=linkcast-ui-dev-folder,expression=resource.name.startsWith('projects/_/buckets/${BUCKET_NAME}/objects/dev/')"
+gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectViewer --condition="title=linkcast-ui-welcome-folder,expression=resource.name.startsWith('projects/_/buckets/${BUCKET_NAME}/objects/welcome/')"
 ```
 
 Let the worker sessions deploy with the two accounts ([agents-access.md](agents-access.md)):
@@ -42,7 +43,7 @@ It creates the two services, so the session waits for the go-ahead. From a clean
 ./pipeline-deploy.sh dev workflow entry step:extraction step:feed ui-api ui
 ```
 
-Expected: both services exist, and the script reports that each refuses a request with no sign-in. The page shows the addresses of `linkcast-feed-dev` and `linkcast-entry-dev`, so both are deployed first. Later deploys name the parts that changed, for example `./pipeline-deploy.sh dev ui-api ui`. The script never turns IAP on or off and sets no access policy in agents' mode.
+Expected: both services exist, and the script reports that each refuses a request with no sign-in. The page shows the addresses of `linkcast-feed-dev` and `linkcast-entry-dev`, so both are deployed first. Later deploys name the parts that changed, for example `./pipeline-deploy.sh dev ui-api ui`. The backend reads the address of the page at its deploy, for the link of the welcome episode: after the first deploy, run `./pipeline-deploy.sh dev ui-api` once more. The script never turns IAP on or off and sets no access policy in agents' mode.
 
 ## Round 2: the maintainer
 
@@ -159,6 +160,37 @@ If a deploy fails, fix it and deploy again: the page stays closed meanwhile, and
 
 Users created meanwhile stay, and their tokens keep working.
 
+## Rollout of #267
+
+A new user starts with a welcome episode. One time, after the merge, in this order. With the backend deployed first, a first sign-in shows the temporary error. **M** is the maintainer in their own terminal, **W** a worker session.
+
+| Step | Who | What | Check |
+|---|---|---|---|
+| 1. Role of `UI_API_SA` | M | [the command below](#the-role-on-welcome) | the policy of the feed bucket lists it, with its condition |
+| 2. Template | M | [publish it](ctl.md#the-welcome-episode) | the command names `welcome/` and the duration |
+| 3. Deploy | W | `./pipeline-deploy.sh dev ui-api` | the script ends without errors |
+| 4. Real run | M | [below](#real-run-of-267) | the checks of the real run |
+
+### The role on `welcome/`
+
+```bash
+gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectViewer --condition="title=linkcast-ui-welcome-folder,expression=resource.name.startsWith('projects/_/buckets/${BUCKET_NAME}/objects/welcome/')"
+```
+
+### Going back from #267
+
+Revert the PR, then W runs `./pipeline-deploy.sh dev ui-api`. The episodes already created stay, as any other. Then M removes the role:
+
+```bash
+gcloud storage buckets remove-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectViewer --all
+```
+
+### Real run of #267
+
+- [ ] Publish the template.
+- [ ] Sign in to the page with an account never used in LinkCast, and subscribe with Apple Podcasts before sending any link.
+- [ ] The episode is there: hear it. Its title and notes link to the page.
+
 ## The bookmark and the iPhone shortcut: the maintainer
 
 A bookmark in Safari on the Mac, or a shortcut on the iPhone, opens the page in a new tab with the address of the article being read already in the field (#253). Nothing is added until you press "Add link". Neither holds a token: IAP asks for the sign-in when it is needed.
@@ -224,6 +256,7 @@ gcloud run services delete linkcast-ui-api-dev --region="$REGION" --project "$PR
 gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/datastore.user --condition=None
 gcloud storage buckets remove-iam-policy-binding "gs://${PIPELINE_BUCKET}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser --all
 gcloud storage buckets remove-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser --all
+gcloud storage buckets remove-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectViewer --all
 for sa in "$UI_SA" "$UI_API_SA"; do
   gcloud iam service-accounts delete "${sa}@${PROJECT_ID}.iam.gserviceaccount.com" --project "$PROJECT_ID"
 done

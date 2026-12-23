@@ -26,7 +26,7 @@ In `dev`, give their Google account access to the page. Type the address when as
 printf 'Address: '; read -r NEW_USER; gcloud iap web add-iam-policy-binding --project "$PROJECT_ID" --region="$REGION" --resource-type=cloud-run --service=linkcast-ui-dev --member="user:$NEW_USER" --role=roles/iap.httpsResourceAccessor
 ```
 
-Nothing else is needed (#262): the first sign-in creates the user and shows the feed address and the sending token once, in "Connections", with the setup guides. The sign-in screen of the project can stay in "Testing": an app that asks only for name and address [needs no list of test users](https://support.google.com/cloud/answer/15549945). From that sign-in the account can use up to `DAILY_EPISODE_LIMIT` links a day, at your cost: see [The limit of a user](#the-limit-of-a-user), once the user exists.
+Nothing else is needed (#262): the first sign-in creates the user, with the welcome episode in their feed (#267), and shows the feed address and the sending token once, in "Connections", with the setup guides. The sign-in screen of the project can stay in "Testing": an app that asks only for name and address [needs no list of test users](https://support.google.com/cloud/answer/15549945). From that sign-in the account can use up to `DAILY_EPISODE_LIMIT` links a day, at your cost: see [The limit of a user](#the-limit-of-a-user), once the user exists.
 
 ### With `user add`
 
@@ -36,7 +36,7 @@ For the maintainer and the service tokens of a new project, and for `prod`, whic
 printf 'Address: '; read -r NEW_USER; ./linkcast-ctl.sh user add "$NEW_USER" --env dev
 ```
 
-The command prints the feed address and the sending token once: give both to the user by a private channel. It refuses a user that exists. `--dry-run` only checks. The user works at once, with an empty feed and no deploy.
+The command prints the feed address and the sending token once: give both to the user by a private channel. It refuses a user that exists. `--dry-run` only checks. The user works at once, with no deploy, and their feed holds the welcome episode (#267): [publish its template](ctl.md#the-welcome-episode) first, or the command creates nothing. Its title links to the page of the environment, when there is one. Users created before #267 get none.
 
 ## The limit of a user
 
@@ -139,7 +139,7 @@ The web page, its bookmark, the iPhone shortcut and `scripts/feed-url.sh` need n
 
 ### Block C: a second user
 
-Add the second user with [`user add`](#with-user-add). Subscribe to the printed feed address: the feed is empty. Copy the printed sending token and save it from the clipboard:
+Add the second user with [`user add`](#with-user-add). Subscribe to the printed feed address: the feed holds only the welcome episode. Copy the printed sending token and save it from the clipboard:
 
 ```bash
 ( umask 077; pbpaste > "$HOME/.config/linkcast/second-user-token" )
@@ -181,4 +181,4 @@ gcloud secrets remove-iam-policy-binding "$API_SECRET_NAME" --project "$PROJECT_
 ## `prod` and a new project
 
 - `prod`: before its next deploy run block A, and after it block D, with `config/prod.env` loaded and `prod` in the commands.
-- A new project: [setup.md](setup.md) and [pipeline.md](pipeline.md) create the two secrets empty and deploy the feed service, then `user add --service-tokens` writes the first versions.
+- A new project: [setup.md](setup.md) and [pipeline.md](pipeline.md) create the two secrets empty and deploy the feed service, then [the welcome episode](ctl.md#the-welcome-episode) is published and `user add --service-tokens` writes the first versions.

@@ -8,7 +8,7 @@
 ## Names per environment (#143)
 
 - Every deployed resource of an environment ends in `-dev` or `-prod`.
-- Every object path in the pipeline bucket and in the feed bucket starts with `dev/` or `prod/`.
+- Every object path in the pipeline bucket and in the feed bucket starts with `dev/` or `prod/`, except the template of the welcome episode, under `welcome/` of the feed bucket and shared (#267).
 - The Firestore collections (`users`, `links`, `daily_limits`, `digest_links`, `settings`), the BigQuery table `linkcast.step_runs`, the two buckets and the Artifact Registry images are shared, kept apart by the `environment` field, the `<env>-` prefix of the user id and the folder.
 
 Storage permissions are limited to the folder of the environment by IAM conditions. Firestore and BigQuery permissions are not limited per environment.
@@ -24,7 +24,7 @@ The maintainer creates these resources by hand, following [`infra/setup.md`](../
 | Logging exclusion `linkcast-request-log` for the request log of `linkcast-feed-dev` and `linkcast-feed-prod` | Keeps the feed token out of the logs |
 | Logging exclusion `linkcast-ui-address` for the requests of `linkcast-ui-dev` that carry an address | Keeps the addresses of the articles sent by the bookmark or the iPhone shortcut out of the request log |
 | Service account `FEED_SA` (name in `config/<env>.env`) | The only identity of the feed service of an environment |
-| Private Cloud Storage bucket (shared) | Holds the episodes, the test MP3 and the cover under `dev/` or `prod/` |
+| Private Cloud Storage bucket (shared) | Holds the episodes, the test MP3 and the cover under `dev/` or `prod/`, and the template of the welcome episode under `welcome/` |
 | Firestore `(default)` database, Native mode (shared) | The users and the links, read by the feed service |
 | Secret `FEED_TOKEN_SECRET` (name in `config/<env>.env`) in Secret Manager | The maintainer's feed service token of an environment; no service reads it |
 | Artifact Registry repository `linkcast`, keeping the last 2 images (shared) | Holds the container image |
@@ -45,7 +45,7 @@ The resources exist only once the maintainer has run the runbook; this page does
 
 The core workflow adds a bucket and a BigQuery dataset, shared by the environments, and for each environment three service accounts (`ENTRY_SA`, `WORKFLOW_SA`, `STEP_SA`, named in `config/<env>.env`), a Workflows workflow `linkcast-episode-<env>`, a Cloud Run function `linkcast-entry-<env>` and five Cloud Run services `linkcast-step-<step>-<env>`. The pipeline bucket deletes its objects 30 days after they were created. The design is in [`docs/core-workflow.md`](core-workflow.md) and the steps the maintainer runs by hand are in [`infra/pipeline.md`](../infra/pipeline.md).
 
-The web page of #15 adds, in `dev` only: the services `linkcast-ui-dev` (behind Identity-Aware Proxy, APIs `iap.googleapis.com` and `cloudresourcemanager.googleapis.com` (for `gcloud iap web`), one OAuth client, for the accounts the maintainer admits) and `linkcast-ui-api-dev` (private), their accounts `UI_SA` and `UI_API_SA`, and the images `linkcast-ui` and `linkcast-ui-api` in the repository `linkcast`. No instance runs when the page is not used. Steps: [`infra/ui.md`](../infra/ui.md).
+The web page of #15 adds, in `dev` only: the services `linkcast-ui-dev` (behind Identity-Aware Proxy, APIs `iap.googleapis.com` and `cloudresourcemanager.googleapis.com` (for `gcloud iap web`), one OAuth client, for the accounts the maintainer admits) and `linkcast-ui-api-dev` (private), their accounts `UI_SA` and `UI_API_SA`, and the images `linkcast-ui` and `linkcast-ui-api` in the repository `linkcast`. `UI_API_SA` may also read, and only read, `welcome/` of the feed bucket, to give a new user the welcome episode (#267). No instance runs when the page is not used. Steps: [`infra/ui.md`](../infra/ui.md).
 
 ## The agents' account
 

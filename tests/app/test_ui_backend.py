@@ -12,8 +12,10 @@ from proto.datetime_helpers import DatetimeWithNanoseconds
 from conftest import FakeBlob, FakeBucket
 from linkcast.pipeline.entry.main import UPDATE_TIME
 from linkcast.pipeline.entry import users
+from linkcast import welcome
 from identity_fakes import IAP_AUDIENCE, keys, keys_of_the_session  # noqa: F401
-from user_fakes import FakeFirestore, add_user
+from user_fakes import Batch, FakeFirestore, add_user
+from welcome_fakes import PAGE, TITLE, WelcomeBucket, add_template
 from linkcast.storage import AudioStorage
 from linkcast.ui.backend import app as backend
 from linkcast.ui.backend.links import Links
@@ -60,6 +62,12 @@ class Reference:
 
     def get(self):
         return Snapshot(self.store, self.id)
+
+    def taken(self):
+        return self.id in self.store.documents
+
+    def create(self, data):
+        self.store.documents[self.id] = dict(data)
 
     def delete(self, option):
         if self.store.changed:
@@ -124,6 +132,9 @@ class Store:
 
     def document(self, id):
         return Reference(self, id)
+
+    def batch(self):
+        return Batch()
 
     def write_option(self, last_update_time):
         # A version of the fake users, or the time of a link: each is compared as it is.
@@ -194,7 +205,8 @@ class World:
         self.pipeline = Bucket(pipeline, self.store, "pipeline")
         self.feed = Bucket(feed, self.store, "feed")
         self.entry = entry or Entry()
-        config = backend.Config("dev", "p", "f", "https://entry.example", IAP_AUDIENCE, 50)
+        config = backend.Config("dev", "p", "f", "https://entry.example", IAP_AUDIENCE, 50, PAGE)
+        self.welcome = add_template(WelcomeBucket(self.feed.blobs))
         links = Links(self.store, self.pipeline, self.feed, "dev")
         self.tokens = []
 
@@ -202,7 +214,7 @@ class World:
             self.tokens.append(audience)
             return f"token-for-{audience}"
 
-        app = backend.create_app(config, links, AudioStorage(self.feed, "dev/"), self.entry, self.store, token)
+        app = backend.create_app(config, links, AudioStorage(self.feed, "dev/"), self.entry, self.store, token, self.welcome)
         self.app = app.test_client()
         self.client = self.of(ALICE)
 
@@ -373,7 +385,7 @@ def test_a_deletion_removes_the_episode_first_and_the_document_last():
     others = files(2)[1] + files(1, "prod")[1]
     world = World({link_id(1): document()}, feed=feed, pipeline=pipeline + others)
     assert world.client.delete(f"/links/{link_id(1)}").status_code == 204
-    assert world.store.documents == {} and world.feed.blobs == {}
+    assert world.store.documents == {} and all(n.startswith("welcome/") for n in world.feed.blobs)
     assert sorted(world.pipeline.blobs) == sorted(others)
     log = world.store.log
     assert [entry.split()[0] for entry in log] == ["feed"] * 2 + ["pipeline"] * 10 + ["document"]
@@ -697,7 +709,7 @@ def test_the_first_sign_in_creates_the_user_and_returns_the_two_tokens():
     assert not [t for t in tokens.values() if t in str(world.store.people.data)]
     assert world.of(CAROL).get("/user").get_json() == {"user": "exists"}
     body = world.of(CAROL).get("/links").get_json()
-    assert (body["links"], body["in_progress"], body["daily_limit"]) == ([], [], 50)
+    assert (len(body["links"]), body["in_progress"], body["daily_limit"]) == (1, [], 50)
 
 
 def test_a_second_sign_in_creates_nothing_and_shows_no_token():
@@ -730,16 +742,16 @@ def test_two_first_sign_ins_at_once_create_one_user_with_one_pair(monkeypatch):
 @pytest.mark.parametrize("when", ["before", "after"])
 def test_a_first_sign_in_that_fails_before_or_after_the_write(monkeypatch, when):
     world = World()
-    write = users.create
+    write = Batch.commit
 
-    def fails(*args):
+    def fails(batch):
         if when == "after":
-            write(*args)
+            write(batch)
         raise google_exceptions.ServiceUnavailable("secret.example")
 
-    monkeypatch.setattr(users, "create", fails)
+    monkeypatch.setattr(Batch, "commit", fails)
     assert world.of(CAROL).post("/user").status_code == 503
-    monkeypatch.setattr(users, "create", write)
+    monkeypatch.setattr(Batch, "commit", write)
     if when == "before":
         assert world.of(CAROL).get("/user").get_json() == {"user": "none"}
         assert world.of(CAROL).post("/user").status_code == 201
@@ -757,6 +769,49 @@ def test_the_maintainer_finds_the_links_and_the_tokens_of_before():
     assert world.client.post("/user").status_code == 409
     assert world.user() == before
     assert [r["id"] for r in world.client.get("/links").get_json()["links"]] == [link_id(7), link_id(1)]
+
+
+# ------------------------------------------------------ the welcome episode (#267)
+
+
+def test_a_new_user_has_one_episode_in_their_page_only_and_no_link_counted():
+    world = World()
+    assert world.of(CAROL).post("/user").status_code == 201
+    (row,) = world.of(CAROL).get("/links").get_json()["links"]
+    assert (row["title"], row["url"], row["source"], row["status"], row["duration"]) == (
+        TITLE, PAGE, None, "processed", 61,
+    )
+    assert row["id"] not in [r["id"] for r in world.client.get("/links").get_json()["links"]]
+    audio = world.of(CAROL).get(f"/links/{row['id']}/audio")
+    assert (audio.status_code, audio.data) == (200, b"mp3-welcome")
+    assert world.client.get(f"/links/{row['id']}/audio").status_code == 404
+    assert world.entry.calls == [] and "daily_limits" not in world.store.people.data
+
+
+def test_the_welcome_episode_is_deleted_as_any_other_and_the_template_stays():
+    world = World()
+    world.of(CAROL).post("/user")
+    (row,) = world.of(CAROL).get("/links").get_json()["links"]
+    assert world.of(CAROL).delete(f"/links/{row['id']}").status_code == 204
+    assert world.of(CAROL).get("/links").get_json()["links"] == []
+    assert not [n for n in world.feed.blobs if n.startswith("dev/")]
+    assert welcome.MP3 in world.feed.blobs and welcome.VTT in world.feed.blobs
+
+
+def test_a_first_sign_in_with_no_template_creates_nothing(caplog):
+    world = World()
+    del world.welcome.blobs[welcome.MP3]
+    response = world.of(CAROL).post("/user")
+    assert (response.status_code, response.get_json()) == (503, {"error": "unavailable"})
+    assert world.of(CAROL).get("/user").get_json() == {"user": "none"}
+    assert world.welcome.writes == [] and world.store.documents == {}
+    assert "NoTemplate" in caplog.text
+
+
+def test_the_address_of_the_page_is_optional():
+    environ = {name: "1" for name in backend.REQUIRED} | {"ENVIRONMENT": "dev"}
+    assert backend.Config.from_env(environ).page_url == ""
+    assert backend.Config.from_env(environ | {"PAGE_URL": PAGE}).page_url == PAGE
 
 
 # ------------------------------------------------------------ "Connections" (#262)
