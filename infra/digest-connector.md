@@ -18,10 +18,10 @@ Expected: the check at the end of the deploy passes. A `POST /mcp` without the t
 
 ## Connector 2: Add the connector to the Claude account
 
-- [ ] Claude, Settings, Connectors, Add custom connector. URL: the address of the entry followed by `/mcp` (`./linkcast-ctl.sh status --env dev` shows it; it is not written in the repository). Sign-in "API key", "Send as: Authorization: Bearer", your own sending token, which `user add` printed once ([users.md](users.md)). The sign-in settings cannot be edited afterwards: to change the token, remove the connector and add it again.
+- [ ] In Claude, open "Customize", "Connectors", click "Add", then "Add custom connector". Paste the address for the connector of "Connections" (it ends in `/mcp`; it is not written in the repository) and click "Continue". "Sign-in method": "API key", your own sending token from "Connections". "Send as": "Authorization: Bearer", then "Add". The sign-in settings cannot be edited afterwards: to change the token, remove the connector and add it again.
 - [ ] Open the connector and set the permission of `send_links` to **Always allow**, so that a scheduled task does not wait for an approval.
 
-If your Claude account belongs to a Team or Enterprise organisation, an Owner adds the connector, and the organisation may force approvals: say so before the run.
+If your Claude account belongs to a Team or Enterprise organisation, only an owner (on Enterprise, also a person with that permission) can add the connector, everyone who uses it there sends links with your token, and the organisation may force approvals: say so before the run.
 
 ## Connector 3: Try it by hand
 
@@ -35,4 +35,4 @@ If your Claude account belongs to a Team or Enterprise organisation, an Owner ad
 
 ## Revoking the token
 
-Delete the sending token ([users.md](users.md), "A leaked token"). The maintainer then uses the value of the secret `API_SECRET_NAME` in its place: remove the connector and add it again with it. No deploy is needed.
+Regenerate the sending token in "Connections" ([users.md](users.md), "A leaked token"), then remove the connector and add it again with the new one. The Chrome extension needs it too. No deploy is needed.

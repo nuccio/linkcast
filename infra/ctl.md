@@ -61,7 +61,7 @@ For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on on
 
 ## Users
 
-`./linkcast-ctl.sh user add <address> --env dev|prod [--service-tokens] [--dry-run]` creates a user and prints their feed address and sending token once. `./linkcast-ctl.sh user limit <address> <number|default> --env dev|prod` sets or removes their daily limit. Only the maintainer runs them; `user add` needs `PROJECT_ID` and `REGION`, `user limit` only `PROJECT_ID`. The commands to copy and what each does are in [users.md](users.md).
+`./linkcast-ctl.sh user add <address> --env dev|prod [--service-tokens] [--dry-run]` creates a user and prints their feed address and sending token once. `./linkcast-ctl.sh user limit <address> <number|default> --env dev|prod` sets or removes their daily limit. Only the maintainer runs them; `user add` needs `PROJECT_ID` and `REGION`, `user limit` only `PROJECT_ID`. In `dev` a user is added by giving access to the page, and `user add` is no longer needed for it (#262): it stays for the maintainer and the service tokens of a new project, and for `prod`. The commands to copy and what each does are in [users.md](users.md).
 
 ## What each part deletes
 

@@ -22,6 +22,7 @@ os.environ.setdefault("DAILY_EPISODE_LIMIT", "50")
 # The entry function reads these too.
 os.environ.setdefault("WORKFLOW", "projects/p/locations/l/workflows/linkcast-episode-dev")
 os.environ.setdefault("DIGEST_MAX_ITEMS", "5")
+os.environ.setdefault("BACKEND_ACCOUNT", "backend@test.invalid")
 
 if importlib.util.find_spec("flask") is None:
     collect_ignore_glob = ["test_*.py"]

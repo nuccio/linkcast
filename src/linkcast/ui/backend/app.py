@@ -1,30 +1,35 @@
-"""``linkcast-ui-api-<env>``: lists, adds, retries, deletes and plays the links.
+"""``linkcast-ui-api-<env>``: who is signed in, and their links and tokens.
 
 Run with gunicorn `linkcast.ui.backend.app:create_app()`. It is private: Cloud
 Run lets only the frontend call it. It answers data and codes, never texts of
 the page. It never starts a run itself: it asks the entry function, which
 validates and counts.
 
-The page is the maintainer's only (#260): ``API_SECRET`` holds the sending
-service token, and every route finds its user by the hash of it, at each request,
-and reaches only the links of that user. With no active user for it, or with a
-Firestore that cannot be read, the answer is ``503`` and no link is shown.
+Every request carries in ``X-LinkCast-Identity`` the assertion that IAP signed
+(``identity.py``), and this service alone decides from it who is signed in
+(#262): ``401`` without a valid one, ``403`` for a revoked user. A route reaches
+only the links of that user, and only ``POST /user`` creates one. To the entry it
+proves its own identity (``X-LinkCast-Backend``) and names the user; it holds no
+secret. With Google's keys or Firestore unreadable the answer is ``503``.
 """
 
+import functools
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
 import httpx
-from flask import Response, jsonify, request
+from flask import Response, g, jsonify, request
 from google.api_core import exceptions as google_exceptions
+from google.auth import exceptions as auth_exceptions
 
 from linkcast.pipeline.entry import users
 from linkcast.storage import AudioStorage
+from linkcast.ui.backend import identity
 from linkcast.ui.backend.links import Links, state
-from linkcast.ui.web import guarded, logger, new_app
+from linkcast.ui.web import guarded, logger, metadata_token, new_app
 
-REQUIRED = ("ENVIRONMENT", "PIPELINE_BUCKET", "FEED_BUCKET", "ENTRY_URL", "API_SECRET", "DAILY_EPISODE_LIMIT")
+REQUIRED = ("ENVIRONMENT", "PIPELINE_BUCKET", "FEED_BUCKET", "ENTRY_URL", "IAP_AUDIENCE", "DAILY_EPISODE_LIMIT")
 
 
 @dataclass(frozen=True)
@@ -33,7 +38,7 @@ class Config:
     pipeline_bucket: str
     feed_bucket: str
     entry_url: str
-    api_secret: str
+    iap_audience: str
     daily_limit: int
 
     @classmethod
@@ -49,7 +54,7 @@ class Config:
             environ["PIPELINE_BUCKET"],
             environ["FEED_BUCKET"],
             environ["ENTRY_URL"].rstrip("/"),
-            environ["API_SECRET"],
+            environ["IAP_AUDIENCE"].strip(),
             int(environ["DAILY_EPISODE_LIMIT"]),
         )
 
@@ -67,7 +72,14 @@ def _daily_limit(response) -> bool:
         return False
 
 
-def create_app(config: Config | None = None, links: Links | None = None, audio=None, http=None, database=None):
+# The entry asks for the address of the account, which only the full form holds.
+entry_token = functools.partial(metadata_token, format="full")
+
+
+def create_app(
+    config: Config | None = None, links: Links | None = None, audio=None, http=None, database=None,
+    token=entry_token,
+):
     """The application; the tests inject the configuration and fake clients."""
     config = config or Config.from_env()
     if links is None:
@@ -82,20 +94,45 @@ def create_app(config: Config | None = None, links: Links | None = None, audio=N
 
     app = new_app(__name__, lambda: _error("unavailable", 503), static_folder=None)
 
-    def maintainer():
-        """The user of the service token, or None; an error of Firestore is raised."""
-        user = users.find(database, config.environment, "sending", config.api_secret)
-        if user is None:
-            logger.error("no active user for the service token")
-        return user
+    @app.before_request
+    def signed_in():
+        """Who is signed in, in ``g``: the address, and the user when there is one."""
+        try:
+            address = identity.address_of(request.headers.get("X-LinkCast-Identity", ""), config.iap_audience)
+        except auth_exceptions.TransportError as error:
+            logger.error("identity not checked exception=%s", type(error).__name__)
+            return _error("unavailable", 503)
+        if address is None:
+            return _error("unauthorized", 401)
+        user = users.get(database, config.environment, users.user_id(config.environment, address))
+        if user is not None and not user.active:
+            return _error("revoked", 403)
+        g.address, g.user = address, user
+
+    def of_a_user(view):
+        """A route that only a user who exists may call."""
+
+        @functools.wraps(view)
+        def checked(**values):
+            if g.user is None:
+                return _error("no_user", 403)
+            return view(**values)
+
+        return checked
+
+    def secret_answer(body: dict, status: int = 200):
+        """An answer that holds a token in clear: never cached."""
+        response = jsonify(body)
+        response.headers["Cache-Control"] = "no-store"
+        return response, status
 
     def ask_entry(path: str, body: dict):
-        """Send a link to the entry and turn its answer into the one of this service."""
+        """Send a link to the entry for the signed-in user and turn its answer into the one of this service."""
         try:
             response = http.post(
                 config.entry_url + path,
-                json=body,
-                headers={"Authorization": f"Bearer {config.api_secret}"},
+                json={**body, "user_id": g.user.id},
+                headers={"X-LinkCast-Backend": token(f"linkcast-entry-{config.environment}")},
             )
         except httpx.HTTPError as exc:
             logger.error("entry call failed exception=%s", type(exc).__name__)
@@ -111,29 +148,48 @@ def create_app(config: Config | None = None, links: Links | None = None, audio=N
         logger.warning("entry answered status=%d", response.status_code)
         return _error("unavailable", 503)
 
+    @app.get("/user")
+    def read_user():
+        return jsonify(user="exists" if g.user else "none")
+
+    @app.post("/user")
+    def create_user():
+        tokens = None
+        if g.user is None:
+            now = datetime.now(timezone.utc)
+            tokens = users.create_with_tokens(database, config.environment, g.address, now)
+        if tokens is None:
+            return _error("exists", 409)
+        return secret_answer(tokens, 201)
+
+    @app.post("/user/tokens/<any(feed, sending):kind>")
+    @of_a_user
+    def regenerate(kind: str):
+        try:
+            value = users.replace_token(database, g.user, kind)
+        except users.EntryChanged:
+            return _error("changed", 409)
+        return secret_answer({"token": value})
+
     @app.get("/links")
+    @of_a_user
     def list_links():
-        user = maintainer()
-        if user is None:
-            return _error("unavailable", 503)
+        user = g.user
         number, pages, running, rows = links.page(request.args.get("page", 1, type=int), user.email)
         limit = users.daily_limit(user.data, config.daily_limit)
         return jsonify(page=number, pages=pages, daily_limit=limit, in_progress=running, links=rows)
 
     @app.post("/links")
+    @of_a_user
     def add():
-        if maintainer() is None:
-            return _error("unavailable", 503)
         body = request.get_json(silent=True)
         url = body.get("url") if isinstance(body, dict) else None
         return ask_entry("/links", {"url": url})
 
     @app.post("/links/<link_id>/retry")
+    @of_a_user
     def retry(link_id: str):
-        user = maintainer()
-        if user is None:
-            return _error("unavailable", 503)
-        snapshot = links.get(link_id, user.email)
+        snapshot = links.get(link_id, g.user.email)
         if snapshot is None:
             return _error("not_found", 404)
         if state(snapshot.to_dict(), datetime.now(timezone.utc))[0] != "failed":
@@ -141,12 +197,10 @@ def create_app(config: Config | None = None, links: Links | None = None, audio=N
         return ask_entry("/retry", {"link_id": link_id, "update_time": snapshot.update_time.rfc3339()})
 
     @app.delete("/links/<link_id>")
+    @of_a_user
     def delete(link_id: str):
-        user = maintainer()
-        if user is None:
-            return _error("unavailable", 503)
         try:
-            snapshot = links.get(link_id, user.email)
+            snapshot = links.get(link_id, g.user.email)
             if snapshot is None:
                 return "", 204
             if state(snapshot.to_dict(), datetime.now(timezone.utc))[0] == "in_progress":
@@ -162,12 +216,10 @@ def create_app(config: Config | None = None, links: Links | None = None, audio=N
         return "", 204
 
     @app.get("/links/<link_id>/audio")
+    @of_a_user
     def play(link_id: str):
-        user = maintainer()
-        if user is None:
-            return _error("unavailable", 503)
         # The link first: a link of another user is as one that does not exist.
-        size = audio.get_size(link_id) if links.get(link_id, user.email) else None
+        size = audio.get_size(link_id) if links.get(link_id, g.user.email) else None
         if size is None:
             return _error("not_found", 404)
         headers = {"Accept-Ranges": "bytes"}

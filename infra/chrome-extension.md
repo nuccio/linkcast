@@ -7,13 +7,13 @@ The commands are for `dev`. For `prod`, first run the loading line with `config/
 ## Extension 1: Install
 
 - [ ] The entry of the environment is deployed ([pipeline.md](pipeline.md)) and you have a user in it ([users.md](users.md)).
-- [ ] The repository is cloned on the Mac, on `main`. Chrome runs the extension from this folder: do not use a temporary worktree.
+- [ ] Get the folder, one of two ways: download it from "Connections" of the page and unzip it into a folder that you keep (#262), or clone the repository on the Mac, on `main`. Chrome runs the extension from this folder: do not use a temporary worktree.
 - [ ] Open `chrome://extensions`, turn on "Developer mode", choose "Load unpacked" and select the folder `chrome-extension/`.
 - [ ] Pin LinkCast to the toolbar.
 
 ## Extension 2: Settings
 
-The settings page has the address of the entry and the API token, which is your sending token. It holds one environment at a time: the one of the saved address.
+The settings page has the address for the extension and the sending token, both given by "Connections". It holds one environment at a time: the one of the saved address.
 
 From the repository root, load the variables:
 
@@ -22,13 +22,13 @@ set -a; source gcp.env; source config/dev.env; set +a
 ```
 
 - [ ] Right-click the icon, choose "Options".
-- [ ] Copy the address of the entry and paste it into the first field:
+- [ ] Copy the address for the extension from "Connections" and paste it into the first field. For `prod`, which has no page, read it with `gcloud`:
 
 ```bash
 gcloud run services describe linkcast-entry-dev --region="$REGION" --format='value(status.url)' | pbcopy
 ```
 
-- [ ] Paste the sending token that `user add` printed once into the second field.
+- [ ] Paste your sending token into the second field. "Connections" shows it once; "Regenerate" gives a new one.
 - [ ] Click "Save" and allow access to the address.
 - [ ] Empty the clipboard:
 
@@ -46,6 +46,8 @@ An address already accepted is not sent again: the panel offers "Send again". Th
 
 ## Extension 4: Update
 
+Download the extension again from "Connections" and unzip it over the same folder, or:
+
 ```bash
 git pull
 ```
@@ -54,7 +56,7 @@ Then, on `chrome://extensions`, click the reload button of LinkCast. The setting
 
 ## Extension 5: Rotation
 
-After your sending token is deleted ([users.md](users.md), "A leaked token"), it gets "The token was not accepted". The maintainer then uses the value of the secret `API_SECRET_NAME` in its place: repeat [Settings](#extension-2-settings), where the address stays, type that value and click "Save".
+After your sending token is regenerated in "Connections", the extension gets "The sending token was not accepted". Repeat [Settings](#extension-2-settings): the address stays, type the new token and click "Save". Give the new token to the digest connector too.
 
 ## Extension 6: Removal
 

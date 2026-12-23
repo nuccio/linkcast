@@ -9,7 +9,11 @@ request (``400``, not counted), the daily counter (``429`` over the limit, no
 execution), then the start of the execution (``503`` when it could not be
 started; the link stays counted). The token is a sending token or the sending
 service token (``users.py``, #260); the user always comes from it, never from the
-request. The limit is ``daily_limit`` of the user's entry, otherwise
+request. The one exception is the backend of the web page (#262), which sends
+for the signed-in user: the header ``X-LinkCast-Backend`` holds a Google ID token
+of its account (audience ``linkcast-entry-<env>``), and ``user_id`` of the body
+names the user. With that header ``Authorization`` is never read, and ``/mcp``
+refuses it. The limit is ``daily_limit`` of the user's entry, otherwise
 ``DAILY_EPISODE_LIMIT``. The counter is the Firestore document
 ``daily_limits/<user id>-<YYYY-MM-DD>``, one per user and calendar day in
 Europe/Rome, incremented in a transaction only while it is below the limit.
@@ -25,10 +29,11 @@ day, recorded in the Firestore document
 ``digest_links/<user id>-<YYYY-MM-DD>-<hash of the URL>`` written in the
 transaction of the counter. A Firestore that cannot be read gives ``503`` and
 nothing is counted or started. The function refuses to start without
-``ENVIRONMENT``, ``DAILY_EPISODE_LIMIT`` and ``DIGEST_MAX_ITEMS``.
-No token and no address is ever logged.
+``ENVIRONMENT``, ``DAILY_EPISODE_LIMIT``, ``DIGEST_MAX_ITEMS`` and
+``BACKEND_ACCOUNT``. No token and no address is ever logged.
 """
 
+import functools
 import hashlib
 import json
 import logging
@@ -57,6 +62,11 @@ COUNTERS = "daily_limits"
 LINK_RECORDS = "digest_links"
 DUPLICATE = "duplicate"
 UNCHECKED = {"error": "could not check the token"}, 503
+UNAUTHORIZED = {"error": "unauthorized"}, 401
+# The wait for Google's public keys.
+KEYS_TIMEOUT_SECONDS = 10
+# The clocks of the caller and of the entry may differ slightly.
+CLOCK_SKEW_SECONDS = 30
 
 
 def settings(environ) -> tuple[str, int]:
@@ -78,7 +88,16 @@ def digest_max_items(environ) -> int:
     return int(value)
 
 
+def backend_account(environ) -> str:
+    """The account of the backend of the page; raises RuntimeError when it is missing."""
+    value = environ.get("BACKEND_ACCOUNT", "").strip()
+    if not value:
+        raise RuntimeError("BACKEND_ACCOUNT is required")
+    return value
+
+
 ENVIRONMENT, DAILY_EPISODE_LIMIT = settings(os.environ)
+BACKEND_ACCOUNT = backend_account(os.environ)
 DIGEST_MAX_ITEMS = digest_max_items(os.environ)
 
 
@@ -97,6 +116,36 @@ def find_user(environment: str, token: str):
     from google.cloud import firestore
 
     return users.find(firestore.Client(), environment, "sending", token)
+
+
+def find_by_id(environment: str, user_id):
+    """The entry with this id, or None; an error of Firestore is raised."""
+    from google.cloud import firestore
+
+    return users.get(firestore.Client(), environment, user_id)
+
+
+def is_backend(token: str, environment: str) -> bool:
+    """Whether this is a Google ID token of the backend for this entry.
+
+    Raises ``TransportError`` when Google's keys cannot be read.
+    """
+    from google.auth import exceptions
+    from google.auth.transport import requests
+    from google.oauth2 import id_token
+
+    if not token:
+        return False
+    transport = functools.partial(requests.Request(), timeout=KEYS_TIMEOUT_SECONDS)
+    try:
+        claims = id_token.verify_oauth2_token(
+            token, transport, f"linkcast-entry-{environment}", clock_skew_in_seconds=CLOCK_SKEW_SECONDS
+        )
+    except exceptions.TransportError:
+        raise
+    except (ValueError, exceptions.GoogleAuthError):
+        return False
+    return claims.get("email_verified") is True and claims.get("email") == BACKEND_ACCOUNT
 
 
 def read_link(link_id: str) -> dict | None:
@@ -173,18 +222,23 @@ def handle(
     now: datetime,
     authorization: str | None,
     max_items: int = DIGEST_MAX_ITEMS,
+    backend_token: str | None = None,
 ):
-    """Answer one request; ``limit`` is the default of a user with none of their own."""
-    header = BEARER.fullmatch(authorization or "")
-    if not header:
-        return {"error": "unauthorized"}, 401
+    """Answer one request; ``limit`` is the default of a user with none of their own.
+
+    ``backend_token`` is the header of the backend, None when the request has none.
+    """
     try:
-        user = find_user(environment, header.group(1))
+        if backend_token is not None:
+            user = user_named_by_the_backend(backend_token, path, body, environment)
+        else:
+            header = BEARER.fullmatch(authorization or "")
+            user = find_user(environment, header.group(1)) if header else None
     except Exception as error:  # the caller may retry
         logging.error("could not check the token: %s", type(error).__name__)
         return UNCHECKED
     if user is None:
-        return {"error": "unauthorized"}, 401
+        return UNAUTHORIZED
     limit = users.daily_limit(user.data, limit)
     if path == "/mcp":
         if method != "POST":
@@ -215,6 +269,14 @@ def handle(
             return {"error": reason}, 400
         argument = {"url": url, "brief": brief, "user_id": user.id}
     return count_and_start(argument, workflow, user.id, limit, now)
+
+
+def user_named_by_the_backend(token: str, path: str, body, environment: str):
+    """The active user that the backend names in ``user_id``, or None; ``/mcp`` is for sending tokens only."""
+    if path == "/mcp" or not is_backend(token, environment):
+        return None
+    user = find_by_id(environment, body.get("user_id") if isinstance(body, dict) else None)
+    return user if user is not None and user.active else None
 
 
 def count_and_start(argument: dict, workflow: str, user_id: str, limit: int, now: datetime):
@@ -271,4 +333,5 @@ def entry(request):
         datetime.now(timezone.utc),
         request.headers.get("Authorization"),
         DIGEST_MAX_ITEMS,
+        request.headers.get("X-LinkCast-Backend"),
     )

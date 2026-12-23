@@ -1,3 +1,5 @@
+{%- extends "base.html" %}
+
 {%- macro item(row, page) %}
     <li class="{{ row.status }}">
       <div class="row">
@@ -55,26 +57,11 @@
       {% endif %}
     </li>
 {%- endmacro %}
-<!doctype html>
-<html lang="{{ t.lang }}">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="referrer" content="no-referrer">
-  <title>{{ t.title }} {{ environment }}</title>
-  <link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-  <script src="{{ url_for('static', filename='page.js') }}" defer></script>
-</head>
-<body>
-{% set page = listing.page if listing else 1 %}
-<main>
-  <header>
-    <img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="36" height="36">
-    <h1>{{ t.title }}</h1>
-    <span class="environment">{{ environment }}</span>
-  </header>
 
+{% block link %}<a class="connections-link" href="{{ url_for('connections') }}">{{ t['connections.title'] }}</a>{% endblock %}
+
+{% block main %}
+{% set page = listing.page if listing else 1 %}
   <form class="add" method="post" action="{{ url_for('add') }}">
     <input type="hidden" name="page" value="{{ page }}">
     <label for="url">{{ t.url_label }}</label>
@@ -111,6 +98,4 @@
     {% else %}<span class="button disabled">{{ t.older }}</span>{% endif %}
   </nav>
   {% endif %}
-</main>
-</body>
-</html>
+{% endblock %}

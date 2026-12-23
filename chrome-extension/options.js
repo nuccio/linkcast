@@ -1,4 +1,4 @@
-// The settings: the address of the entry and the API token, in the local storage only.
+// The settings: the address for the extension and the sending token, in the local storage only.
 import { originPattern, parseEntryUrl } from "./send.js";
 
 export async function run({ chrome, document }) {
@@ -19,14 +19,14 @@ export async function run({ chrome, document }) {
     event.preventDefault();
     const entryUrl = parseEntryUrl(address.value);
     if (!entryUrl) {
-      status.textContent = "Enter the https address of the entry, with no path";
+      status.textContent = "Enter the address for the extension, as \"Connections\" shows it";
       return;
     }
     // A token is never carried over to another address.
     const kept = entryUrl === saved.entryUrl ? saved.token : undefined;
     const value = token.value.trim() || kept;
     if (!value) {
-      status.textContent = "Type the token of this address";
+      status.textContent = "Type the sending token of this address";
       return;
     }
     const origins = [originPattern(entryUrl)];

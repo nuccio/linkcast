@@ -1,14 +1,20 @@
-"""``linkcast-ui-<env>``: the page, its texts and its forms, behind IAP.
+"""``linkcast-ui-<env>``: the pages, their texts and forms, behind IAP.
 
 Run with gunicorn `linkcast.ui.frontend.app:create_app()`. It holds no data:
-everything goes through the private backend, called with an ID token. Adding,
-retrying and deleting are accepted only from the page itself. Every text comes
-from ``languages/<UI_LANGUAGE>.json``; a text missing there is shown in English.
+everything goes through the private backend, called with an ID token. It forwards
+IAP's assertion in ``X-LinkCast-Identity`` and decides nothing from it: the
+backend does (#262). "Connections" (``/connections``) always arrives masked; only
+the answer to a ``POST`` holds a new token. ``/extension.zip`` is
+``chrome-extension/`` of the same commit. Every ``POST`` is accepted only from the
+page itself. Every text comes from ``languages/<UI_LANGUAGE>.json``; a text
+missing there is shown in English.
 """
 
+import io
 import json
 import os
 import re
+import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -17,14 +23,18 @@ from zoneinfo import ZoneInfo
 import httpx
 from flask import Response, redirect, render_template, request, url_for
 
-from linkcast.ui.web import guarded, logger, new_app
+from linkcast.ui.web import guarded, logger, metadata_token, new_app
 
 ROME = ZoneInfo("Europe/Rome")
 LANGUAGES = Path(__file__).parent / "languages"
+# In the image as in the repository: the folder at the root.
+EXTENSION = Path(__file__).resolve().parents[4] / "chrome-extension"
+# No cache, and no other site may show a page in a frame.
+PAGE_HEADERS = {"Cache-Control": "no-store", "Content-Security-Policy": "frame-ancestors 'none'"}
+MASKED = "******"
 LINK_ID = re.compile(r"\d{8}-\d{6}-[a-z0-9]{6}")
 # The check of the entry on the url.
 WEB_ADDRESS = re.compile(r"https?://[^\s/]+\S*")
-METADATA = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity"
 CHUNK_SIZE = 1024 * 1024
 # The message codes a redirect may carry, each with whether it reports a failure.
 MESSAGES = {
@@ -38,15 +48,20 @@ MESSAGES = {
 class Config:
     api_url: str
     environment: str
+    feed_url: str
+    entry_url: str
     language: str = "en"
 
     @classmethod
     def from_env(cls, environ=None) -> "Config":
         environ = os.environ if environ is None else environ
-        api_url, environment = environ.get("API_URL", "").rstrip("/"), environ.get("ENVIRONMENT", "")
-        if not api_url or environment not in ("dev", "prod"):
-            raise RuntimeError("API_URL and ENVIRONMENT (dev or prod) are required")
-        return cls(api_url, environment, environ.get("UI_LANGUAGE") or "en")
+        urls = {name: environ.get(name, "").rstrip("/") for name in ("API_URL", "FEED_URL", "ENTRY_URL")}
+        missing = [name for name, value in urls.items() if not value]
+        environment = environ.get("ENVIRONMENT", "")
+        if missing or environment not in ("dev", "prod"):
+            raise RuntimeError(f"ENVIRONMENT (dev or prod) is required, and {', '.join(missing) or 'the addresses'}")
+        return cls(urls["API_URL"], environment, urls["FEED_URL"], urls["ENTRY_URL"],
+                   environ.get("UI_LANGUAGE") or "en")
 
 
 def load_texts(language: str, folder: Path = LANGUAGES) -> dict[str, str]:
@@ -56,13 +71,6 @@ def load_texts(language: str, folder: Path = LANGUAGES) -> dict[str, str]:
     if language != "en" and path.is_file():
         texts.update(json.loads(path.read_text(encoding="utf-8")))
     return texts
-
-
-def metadata_token(audience: str) -> str:
-    """An ID token of the service account, for calling the backend."""
-    response = httpx.get(METADATA, params={"audience": audience}, headers={"Metadata-Flavor": "Google"}, timeout=10)
-    response.raise_for_status()
-    return response.text
 
 
 def _clock(seconds: int) -> str:
@@ -111,11 +119,22 @@ def view(link: dict, texts: dict) -> dict:
     }
 
 
+def zipped(folder: Path) -> bytes:
+    """The files of the extension, in a folder of the same name."""
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(folder.rglob("*")):
+            if path.is_file():
+                archive.write(path, f"{folder.name}/{path.relative_to(folder).as_posix()}")
+    return content.getvalue()
+
+
 def create_app(config: Config | None = None, http: httpx.Client | None = None, token=metadata_token):
     """The application; the tests inject a fake backend and token."""
     config = config or Config.from_env()
     http = http or httpx.Client(timeout=60)
     texts = load_texts(config.language)
+    extension_zip = zipped(EXTENSION)
 
     app = new_app(__name__, lambda: ("Error\n", 500))
 
@@ -123,6 +142,10 @@ def create_app(config: Config | None = None, http: httpx.Client | None = None, t
         """A call to the backend; None when it does not answer."""
         try:
             headers = {**(headers or {}), "Authorization": f"Bearer {token(config.api_url)}"}
+            # Only IAP's own header: the browser cannot choose who it is.
+            assertion = request.headers.get("x-goog-iap-jwt-assertion")
+            if assertion:
+                headers["X-LinkCast-Identity"] = assertion
             built = http.build_request(method, config.api_url + path, headers=headers, **options)
             return http.send(built, stream=stream)
         except httpx.HTTPError as exc:
@@ -135,6 +158,36 @@ def create_app(config: Config | None = None, http: httpx.Client | None = None, t
             return known[response.json()["error"]]
         except (AttributeError, ValueError, KeyError, TypeError):
             return otherwise
+
+    def html(template: str, status: int = 200, **values) -> Response:
+        body = render_template(template, t=texts, environment=config.environment, **values)
+        return Response(body, status=status, headers=PAGE_HEADERS)
+
+    def refused(response):
+        """The page for an account that gets no data, or None."""
+        if response is not None and response.status_code == 401:
+            return html("notice.html", 401, text=texts["sign_in_failed"])
+        if response is not None and response.status_code == 403 and code_of(response, {"revoked": "revoked"}, ""):
+            return html("notice.html", 403, text=texts["closed"])
+        return None
+
+    def feed_address(token_: str) -> str:
+        return f"{config.feed_url}/feed/{token_}/feed.xml"
+
+    def answer(body: dict, status: int) -> Response:
+        response = app.json.response(body)
+        response.status_code = status
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    def new_values(response, expected: int, build) -> Response:
+        """The answer of a ``POST`` of "Connections": the new values, or the error of the backend."""
+        if response is not None and response.status_code == expected:
+            return answer(build(response.json()), expected)
+        status = response.status_code if response is not None else 503
+        if status not in (401, 403, 409):
+            status = 503
+        return answer({"error": "failed"}, status)
 
     def back(code: str) -> Response:
         page = request.form.get("page", 1, type=int)
@@ -149,6 +202,10 @@ def create_app(config: Config | None = None, http: httpx.Client | None = None, t
     @app.get("/")
     def index():
         response = call("GET", "/links", params={"page": request.args.get("page", 1, type=int)})
+        if page := refused(response):
+            return page
+        if response is not None and response.status_code == 403 and code_of(response, {"no_user": "new"}, ""):
+            return redirect(url_for("connections"))
         listing = None
         if response is not None and response.status_code == 200:
             listing = response.json()
@@ -161,14 +218,37 @@ def create_app(config: Config | None = None, http: httpx.Client | None = None, t
             message = texts[key].format(limit=listing["daily_limit"] if listing else "")
         rows = [view(link, texts) for link in listing["links"]] if listing else []
         running = [view(link, texts) for link in listing.get("in_progress", [])] if listing else []
-        body = render_template(
-            "index.html", t=texts, environment=config.environment, listing=listing, rows=rows,
-            running=running, message=message, failure=MESSAGES.get(code, False),
-            address=prefilled(request.args.get("url", "")),
+        return html(
+            "index.html", listing=listing, rows=rows, running=running, message=message,
+            failure=MESSAGES.get(code, False), address=prefilled(request.args.get("url", "")),
         )
-        # No other site may show the page in a frame.
-        headers = {"Cache-Control": "no-store", "Content-Security-Policy": "frame-ancestors 'none'"}
-        return Response(body, headers=headers)
+
+    @app.get("/connections")
+    def connections():
+        response = call("GET", "/user")
+        if page := refused(response):
+            return page
+        if response is None or response.status_code != 200:
+            return html("connections.html", unavailable=True, welcome=False)
+        return html(
+            "connections.html", unavailable=False, welcome=response.json()["user"] == "none",
+            masked_feed=feed_address(MASKED), entry_url=config.entry_url,
+        )
+
+    @app.post("/connections/start")
+    def start():
+        build = lambda body: {"feed": feed_address(body["feed"]), "sending": body["sending"]}  # noqa: E731
+        return new_values(call("POST", "/user"), 201, build)
+
+    @app.post("/connections/<any(feed, sending):kind>")
+    def regenerate(kind: str):
+        build = lambda body: {"value": feed_address(body["token"]) if kind == "feed" else body["token"]}  # noqa: E731
+        return new_values(call("POST", f"/user/tokens/{kind}"), 200, build)
+
+    @app.get("/extension.zip")
+    def extension():
+        headers = {"Content-Disposition": 'attachment; filename="linkcast-extension.zip"', "Cache-Control": "no-store"}
+        return Response(extension_zip, mimetype="application/zip", headers=headers)
 
     @app.post("/links")
     def add():

@@ -468,7 +468,7 @@ It reads the address of `linkcast-feed-<env>` from Cloud Run and the secret `FEE
 
 ## Regenerating the token
 
-This replaces the maintainer's feed service token. For a user's own token see [users.md](users.md), "A leaked token". Add a new random version of the secret:
+This replaces the maintainer's feed service token. A user's own token is regenerated in "Connections" of the page ([users.md](users.md), "A leaked token"). Add a new random version of the secret:
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" \

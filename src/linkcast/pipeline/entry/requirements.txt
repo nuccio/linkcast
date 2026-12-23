@@ -1,5 +1,8 @@
 functions-framework
 google-cloud-workflows
 google-cloud-firestore
+# The check of the ID token of the backend of the page (#262).
+google-auth
+requests
 # The day of the daily limit is computed in Europe/Rome.
 tzdata

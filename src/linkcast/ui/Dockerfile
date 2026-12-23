@@ -15,6 +15,8 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 
 COPY src ./src
+# The page offers the extension of the same commit as a zip (#262).
+COPY chrome-extension ./chrome-extension
 ENV PYTHONPATH=/app/src
 
 RUN useradd --system --no-create-home linkcast

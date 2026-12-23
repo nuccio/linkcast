@@ -1,4 +1,4 @@
-"""What the two services share: the log of a request and of an error.
+"""What the two services share: the ID token of the service and the log of a request and of an error.
 
 A log line holds the route pattern, the status and the size, never an address
 of an article, a title, a text or the message of an exception.
@@ -7,10 +7,21 @@ of an article, a title, a text or the message of an exception.
 import logging
 import sys
 
+import httpx
 from flask import Flask, Response, request
 from werkzeug.exceptions import HTTPException
 
 logger = logging.getLogger("linkcast.ui")
+
+METADATA = "http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/identity"
+
+
+def metadata_token(audience: str, **options) -> str:
+    """An ID token of the service account for ``audience``, from Google's metadata server."""
+    params = {"audience": audience, **options}
+    response = httpx.get(METADATA, params=params, headers={"Metadata-Flavor": "Google"}, timeout=10)
+    response.raise_for_status()
+    return response.text
 
 
 class App(Flask):

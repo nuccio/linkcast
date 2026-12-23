@@ -821,12 +821,14 @@ version = "0.1.0"
 source = { virtual = "." }
 dependencies = [
     { name = "flask" },
+    { name = "google-auth" },
     { name = "google-cloud-firestore" },
     { name = "google-cloud-storage" },
     { name = "google-cloud-texttospeech" },
     { name = "google-genai" },
     { name = "gunicorn" },
     { name = "httpx" },
+    { name = "requests" },
     { name = "trafilatura" },
 ]
 
@@ -843,12 +845,14 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "flask" },
+    { name = "google-auth" },
     { name = "google-cloud-firestore" },
     { name = "google-cloud-storage" },
     { name = "google-cloud-texttospeech", specifier = ">=2.38.0" },
     { name = "google-genai", specifier = ">=3.9.0,<4" },
     { name = "gunicorn" },
     { name = "httpx", specifier = ">=0.29.0" },
+    { name = "requests" },
     { name = "trafilatura", specifier = ">=2.4.0" },
 ]
 

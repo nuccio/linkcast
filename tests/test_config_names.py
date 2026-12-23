@@ -308,6 +308,8 @@ def test_the_new_names_are_never_passed_to_a_service_as_an_environment_variable(
     for script in (GCP_DEPLOY, PIPELINE_DEPLOY):
         for line in read(script).splitlines():
             if "env-vars" in line:
+                # The one exception (#262): the entry gets the address of the backend's account.
+                line = line.replace("BACKEND_ACCOUNT=${UI_API_SA}@", "")
                 for name in NAMES:
                     assert name not in line, (script.name, name)
 
@@ -317,7 +319,7 @@ def test_scripts_use_the_variables_and_the_config_holds_the_old_names():
     assert '--service-account="${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
     assert '--service-account="${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
     assert '--service-account="${ENTRY_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
-    assert '--set-secrets="API_SECRET=${API_SECRET_NAME}:latest"' in pipeline  # the backend of the page
+    assert "--set-secrets" not in pipeline  # no service of the pipeline receives a secret (#262)
     assert '"projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
     gcp = read(GCP_DEPLOY)
     assert '--service-account="${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in gcp

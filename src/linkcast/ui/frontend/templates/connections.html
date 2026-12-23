@@ -1,0 +1,77 @@
+{% extends "base.html" %}
+
+{%- macro secret(kind, masked) %}
+  <section class="value" data-kind="{{ kind }}">
+    <h3>{{ t['connections.' ~ kind ~ '.section'] }}</h3>
+    <p class="about">{{ t['connections.' ~ kind ~ '.about'] }}</p>
+    <p class="label">{{ t['connections.' ~ kind ~ '.label'] }}</p>
+    <div class="field">
+      <code class="shown" data-masked="{{ masked }}">{{ masked }}</code>
+      <button type="button" class="copy primary" hidden>{{ t['connections.copy'] }}</button>
+      <button type="button" class="regenerate"{% if welcome %} hidden{% endif %}>{{ t['connections.regenerate'] }}</button>
+    </div>
+    <p class="note masked">{{ t['connections.shown_once'] }}</p>
+    <p class="note fresh" hidden>{{ t['connections.' ~ kind ~ '.fresh'] }}</p>
+    <div class="confirm" hidden>
+      <p>{{ t['connections.' ~ kind ~ '.confirm'] }}</p>
+      <button type="button" class="keep">{{ t.keep }}</button>
+      <button type="button" class="danger">{{ t['connections.regenerate'] }}</button>
+    </div>
+    <p class="error message failure" role="status" hidden></p>
+  </section>
+{%- endmacro %}
+
+{%- macro address(kind, value) %}
+    <p class="about">{{ t['connections.' ~ kind ~ '.about'] }}</p>
+    <p class="label">{{ t['connections.' ~ kind ~ '.label'] }}</p>
+    <div class="field">
+      <code class="shown">{{ value }}</code>
+      <button type="button" class="copy">{{ t['connections.copy'] }}</button>
+    </div>
+{%- endmacro %}
+
+{% block script %}<script src="{{ url_for('static', filename='connections.js') }}" type="module"></script>{% endblock %}
+
+{% block main_attributes %} class="connections"{% if welcome %} data-start="{{ url_for('start') }}"{% endif %} data-failed-start="{{ t['connections.failed_start'] }}" data-failed="{{ t['connections.failed'] }}" data-changed="{{ t['connections.changed'] }}"{% endblock %}
+
+{% block link %}{% if not welcome %}<a class="connections-link" href="{{ url_for('index') }}">{{ t['connections.back'] }}</a>{% endif %}{% endblock %}
+
+{% block main %}
+  <h2>{{ t['connections.title'] }}</h2>
+  {% if unavailable %}
+  <p class="message failure" role="alert">{{ t['connections.unavailable'] }}</p>
+  {% else %}
+  {% if welcome %}<p class="welcome">{{ t['connections.welcome'] }}</p>{% endif %}
+
+  {{ secret("feed", masked_feed) }}
+  {{ secret("sending", "******") }}
+
+  <section>
+    <h3>{{ t['connections.extension.section'] }}</h3>
+    {{ address("extension", entry_url) }}
+    <details>
+      <summary>{{ t['connections.guide'] }}</summary>
+      <ol>
+        <li>{{ t['guide.extension.1']|safe }}<br><a class="button" href="{{ url_for('extension') }}">{{ t['connections.download'] }}</a></li>
+        {% for n in range(2, 6) %}<li>{{ t['guide.extension.' ~ n]|safe }}</li>
+        {% endfor %}
+      </ol>
+    </details>
+  </section>
+
+  <section>
+    <h3>{{ t['connections.connector.section'] }}</h3>
+    {{ address("connector", entry_url ~ "/mcp") }}
+    <details>
+      <summary>{{ t['connections.guide'] }}</summary>
+      <ol>
+        {% for n in range(1, 8) %}<li>{{ t['guide.connector.' ~ n]|safe }}</li>
+        {% endfor %}
+      </ol>
+      <p class="note">{{ t['guide.connector.note'] }}</p>
+    </details>
+  </section>
+
+  {% if welcome %}<p><a class="button" href="{{ url_for('index') }}">{{ t['connections.to_list'] }}</a></p>{% endif %}
+  {% endif %}
+{% endblock %}
