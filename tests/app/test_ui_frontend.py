@@ -1,8 +1,10 @@
 """The page of the web UI against a fake backend."""
 
+import io
 import json
 import logging
 import re
+import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import quote
@@ -14,6 +16,9 @@ from linkcast.ui.frontend import app as frontend
 
 ID = "20261222-190512-k3f9qa"
 SAME_ORIGIN = {"Sec-Fetch-Site": "same-origin"}
+FEED, ENTRY = "https://feed.example", "https://entry.example"
+MASKED_FEED = "https://feed.example/feed/******/feed.xml"
+ROOT = Path(__file__).resolve().parents[2]
 ACTIONS = [f"/links/{ID}/retry", f"/links/{ID}/delete", "/links"]
 
 
@@ -28,8 +33,10 @@ def link(**fields) -> dict:
 class Backend:
     """A fake backend: the list it holds, the answer to an action, the requests."""
 
-    def __init__(self, links=(), answer=(202, None), pages=(1, 1), down=False, in_progress=()):
+    def __init__(self, links=(), answer=(202, None), pages=(1, 1), down=False, in_progress=(), user="exists", refuses=None):
         self.links, self.answer, self.pages, self.down = list(links), answer, pages, down
+        # ``refuses``: the answer of the backend to every request, as (status, code).
+        self.user, self.refuses = user, refuses
         # None: the answer of a backend not yet updated, without the field.
         self.in_progress = None if in_progress is None else list(in_progress)
         self.requests, self.responses = [], []
@@ -38,6 +45,19 @@ class Backend:
         self.requests.append(request)
         if self.down:
             raise httpx.ConnectError("https://secret.example")
+        if self.refuses:
+            status, code = self.refuses
+            return httpx.Response(status, json={"error": code})
+        if request.url.path == "/user":
+            if request.method == "GET":
+                return httpx.Response(200, json={"user": self.user})
+            if self.answer[0] != 201:
+                return httpx.Response(self.answer[0], json={"error": self.answer[1]})
+            return httpx.Response(201, json={"feed": "new-feed-token", "sending": "new-sending-token"})
+        if request.url.path.startswith("/user/tokens/"):
+            if self.answer[0] != 200:
+                return httpx.Response(self.answer[0], json={"error": self.answer[1]})
+            return httpx.Response(200, json={"token": "regenerated-token"})
         if request.url.path.endswith("/audio"):
             headers = {"Content-Type": "audio/mpeg", "Content-Range": "bytes 2-4/10", "Accept-Ranges": "bytes"}
             self.responses.append(httpx.Response(206, stream=httpx.ByteStream(b"234"), headers=headers))
@@ -52,7 +72,7 @@ class Backend:
 
 
 def client(backend):
-    config = frontend.Config("https://api.example", "dev")
+    config = frontend.Config("https://api.example", "dev", FEED, ENTRY)
     http = httpx.Client(transport=httpx.MockTransport(backend))
     return frontend.create_app(config, http, token=lambda audience: f"token-for-{audience}").test_client()
 
@@ -265,8 +285,9 @@ def test_a_text_missing_from_a_language_is_shown_in_english(tmp_path):
 def test_the_english_file_has_every_text_the_page_uses():
     texts = frontend.load_texts("en")
     folder = Path(frontend.__file__).parent
-    template = (folder / "templates" / "index.html").read_text(encoding="utf-8")
+    template = "".join(path.read_text(encoding="utf-8") for path in sorted((folder / "templates").glob("*.html")))
     used = set(re.findall(r"\bt\.(\w+)", template)) - {"format"}
+    used |= set(re.findall(r"""\bt\[['"]([\w.]+)['"]\]""", template))
     used |= {f"msg.{code}" for code in frontend.MESSAGES}
     used |= {f"msg.{code}_no_limit" for code in frontend.MESSAGES if "{limit}" in texts.get(f"msg.{code}", "")}
     used |= {f"month.{n}" for n in range(1, 13)}
@@ -291,3 +312,205 @@ def test_the_tab_icon_is_the_cover():
     root = Path(__file__).resolve().parents[2]
     icon = root / "src/linkcast/ui/frontend/static/icon.svg"
     assert icon.read_bytes() == (root / "assets/cover-art/linkcast-cover.svg").read_bytes()
+
+
+# ------------------------------------------------------- who is signed in (#262)
+
+
+def test_the_identity_of_iap_is_forwarded_and_nothing_the_browser_names():
+    backend = Backend()
+    headers = {"x-goog-iap-jwt-assertion": "signed", "X-LinkCast-Identity": "forged", "X-LinkCast-Backend": "forged"}
+    client(backend).get("/", headers=headers)
+    client(backend).get("/connections", headers=headers)
+    for request in backend.requests:
+        assert request.headers["X-LinkCast-Identity"] == "signed"
+        assert "X-LinkCast-Backend" not in request.headers
+    backend = Backend()
+    client(backend).get("/", headers={"X-LinkCast-Identity": "forged"})
+    assert "X-LinkCast-Identity" not in backend.requests[0].headers
+
+
+@pytest.mark.parametrize("path", ["/", "/connections"])
+def test_a_sign_in_that_could_not_be_checked_shows_no_data(path):
+    response = client(Backend([link()], refuses=(401, "unauthorized"))).get(path)
+    html = response.get_data(as_text=True)
+    assert response.status_code == 401
+    assert "Your sign-in could not be checked" in html
+    assert "A title" not in html and 'name="url"' not in html and "******" not in html
+    assert response.headers["Cache-Control"] == "no-store"
+    assert response.headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+
+
+@pytest.mark.parametrize("path", ["/", "/connections"])
+def test_a_revoked_user_sees_that_the_access_is_closed(path):
+    response = client(Backend([link()], refuses=(403, "revoked"))).get(path)
+    html = response.get_data(as_text=True)
+    assert response.status_code == 403 and "Your access to LinkCast is closed" in html
+    assert "A title" not in html and 'name="url"' not in html and "******" not in html
+
+
+def test_the_list_of_a_new_user_redirects_to_connections_and_creates_nothing():
+    backend = Backend(refuses=(403, "no_user"))
+    response = client(backend).get("/?url=https%3A%2F%2Fexample.com")
+    assert (response.status_code, response.headers["Location"]) == (302, "/connections")
+    assert [request.method for request in backend.requests] == ["GET"]
+
+
+def test_the_list_links_to_connections():
+    assert 'href="/connections">Connections</a>' in page(link())
+
+
+# ------------------------------------------------------------- "Connections"
+
+
+def connections(**options):
+    backend = Backend(**options)
+    response = client(backend).get("/connections")
+    return backend, response.get_data(as_text=True), response
+
+
+def test_the_page_always_arrives_masked_and_a_get_creates_nothing():
+    for user in ("none", "exists"):
+        backend, html, response = connections(user=user, answer=(201, None))
+        assert [(r.method, r.url.path) for r in backend.requests] == [("GET", "/user")]
+        assert response.headers["Cache-Control"] == "no-store"
+        assert response.headers["Content-Security-Policy"] == "frame-ancestors 'none'"
+        assert MASKED_FEED in html and ">******<" in html
+        assert "new-feed-token" not in html and "new-sending" not in html and "regenerated-token" not in html
+
+
+def test_the_first_sign_in_shows_the_welcome_and_later_the_way_back():
+    _, first, _ = connections(user="none")
+    assert "Welcome. Your feed is ready." in first and "Go to the list" in first
+    assert "Back to the list" not in first and 'data-start="/connections/start"' in first
+    _, later, _ = connections(user="exists")
+    assert "Welcome" not in later and "Back to the list" in later and "data-start" not in later
+
+
+def test_the_addresses_for_the_extension_and_the_connector_are_in_clear():
+    _, html, _ = connections()
+    assert f">{ENTRY}<" in html and f">{ENTRY}/mcp<" in html
+    assert "One token for both the Chrome extension and the Claude connector" in html
+
+
+def test_each_value_has_its_own_confirmation():
+    _, html, _ = connections()
+    assert "Regenerate the feed address?" in html and "subscribe again with the new address" in html
+    assert "Regenerate the sending token?" in html and "remove the Claude connector and add it again" in html
+
+
+def test_the_guides_are_closed_and_give_the_steps():
+    _, html, _ = connections(user="none")
+    assert html.count("<details>") == 2 and "<details open" not in html
+    for label in ("Developer mode", "Load unpacked", "Extension options", "Add custom connector",
+                  "Sign-in method", "API key", "Send as", "Authorization: Bearer", "Always allow",
+                  "send_links", "Team or Enterprise"):
+        assert label in html, label
+    assert 'href="https://claude.ai/customize/connectors" target="_blank" rel="noopener noreferrer"' in html
+    assert 'href="/extension.zip"' in html
+
+
+def test_without_the_backend_connections_shows_no_value_and_says_to_reload():
+    html = client(Backend(down=True)).get("/connections").get_data(as_text=True)
+    assert "Reload the page" in html and "******" not in html and "data-start" not in html
+
+
+def post(backend, path, headers=SAME_ORIGIN):
+    return client(backend).post(path, headers=headers)
+
+
+def test_the_start_answers_the_two_values_once_and_never_cached():
+    backend = Backend(answer=(201, None))
+    response = post(backend, "/connections/start")
+    assert response.get_json() == {"feed": f"{FEED}/feed/new-feed-token/feed.xml", "sending": "new-sending-token"}
+    assert (response.status_code, response.headers["Cache-Control"]) == (201, "no-store")
+    assert [(r.method, r.url.path) for r in backend.requests] == [("POST", "/user")]
+
+
+@pytest.mark.parametrize(
+    "kind, value", [("feed", f"{FEED}/feed/regenerated-token/feed.xml"), ("sending", "regenerated-token")]
+)
+def test_a_regeneration_answers_the_new_value_never_cached(kind, value):
+    backend = Backend(answer=(200, None))
+    response = post(backend, f"/connections/{kind}")
+    assert (response.status_code, response.get_json()) == (200, {"value": value})
+    assert response.headers["Cache-Control"] == "no-store"
+    assert [(r.method, r.url.path) for r in backend.requests] == [("POST", f"/user/tokens/{kind}")]
+
+
+@pytest.mark.parametrize(
+    "answer, status", [((409, "exists"), 409), ((409, "changed"), 409), ((401, "unauthorized"), 401),
+                       ((403, "revoked"), 403), ((503, "unavailable"), 503), ((500, "secret detail"), 503)]
+)
+@pytest.mark.parametrize("path", ["/connections/start", "/connections/feed"])
+def test_an_error_of_the_backend_keeps_its_status_and_gives_no_value(path, answer, status):
+    response = post(Backend(answer=answer), path)
+    assert response.status_code == status and set(response.get_json()) == {"error"}
+    assert "secret" not in response.get_data(as_text=True)
+
+
+def test_a_backend_that_does_not_answer_a_post_is_503():
+    assert post(Backend(down=True), "/connections/sending").status_code == 503
+
+
+@pytest.mark.parametrize("path", ["/connections/start", "/connections/feed", "/connections/sending"])
+@pytest.mark.parametrize("headers", [{}, {"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}])
+def test_a_post_that_is_not_from_the_page_is_refused(path, headers):
+    backend = Backend(answer=(201, None))
+    assert post(backend, path, headers).status_code == 403
+    assert backend.requests == []
+
+
+def test_no_other_kind_and_no_get_reaches_a_value():
+    backend = Backend(answer=(200, None))
+    assert post(backend, "/connections/service").status_code == 404
+    for path in ("/connections/start", "/connections/feed", "/connections/sending"):
+        assert client(backend).get(path).status_code == 405
+    assert backend.requests == []
+
+
+def test_the_zip_holds_exactly_the_files_of_the_extension():
+    response = client(Backend()).get("/extension.zip")
+    assert response.status_code == 200 and response.mimetype == "application/zip"
+    assert "attachment" in response.headers["Content-Disposition"]
+    folder = ROOT / "chrome-extension"
+    with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+        expected = {f"chrome-extension/{p.relative_to(folder).as_posix()}": p for p in folder.rglob("*") if p.is_file()}
+        assert sorted(archive.namelist()) == sorted(expected)
+        assert all(archive.read(name) == path.read_bytes() for name, path in expected.items())
+
+
+def test_the_image_holds_the_extension():
+    text = (ROOT / "src/linkcast/ui/Dockerfile").read_text(encoding="utf-8")
+    assert "COPY chrome-extension ./chrome-extension" in text
+    ignored = (ROOT / ".dockerignore").read_text(encoding="utf-8").split()
+    assert "chrome-extension" not in ignored
+
+
+def test_the_extension_uses_the_names_of_connections():
+    texts = frontend.load_texts("en")
+    options = (ROOT / "chrome-extension" / "options.html").read_text(encoding="utf-8")
+    assert f'>{texts["connections.extension.label"]}</label>' in options
+    assert f'>{texts["connections.sending.label"]}</label>' in options
+
+
+def test_it_refuses_to_start_without_the_addresses():
+    environ = {"API_URL": "u", "ENVIRONMENT": "dev", "FEED_URL": "https://f/", "ENTRY_URL": "https://e/"}
+    config = frontend.Config.from_env(environ)
+    assert (config.feed_url, config.entry_url) == ("https://f", "https://e")
+    for name in ("API_URL", "FEED_URL", "ENTRY_URL"):
+        with pytest.raises(RuntimeError, match=name):
+            frontend.Config.from_env({k: v for k, v in environ.items() if k != name})
+
+
+def test_no_log_line_of_connections_holds_a_token_or_an_address(caplog):
+    caplog.set_level(logging.DEBUG, logger="linkcast.ui")
+    headers = {**SAME_ORIGIN, "x-goog-iap-jwt-assertion": "secret-assertion"}
+    client(Backend(answer=(201, None))).post("/connections/start", headers=headers)
+    client(Backend(answer=(200, None))).post("/connections/feed", headers=headers)
+    client(Backend(down=True)).post("/connections/sending", headers=headers)
+    client(Backend()).get("/connections", headers=headers)
+    client(Backend()).get("/extension.zip", headers=headers)
+    assert "route=/connections/start status=201" in caplog.text
+    for word in ("new-feed-token", "new-sending-token", "regenerated-token", "secret"):
+        assert word not in caplog.text

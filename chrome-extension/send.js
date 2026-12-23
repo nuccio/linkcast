@@ -4,7 +4,7 @@
 const ANSWERS = {
   202: { kind: "sent", text: "Sent to LinkCast" },
   400: { kind: "rejected", text: "This address was not accepted" },
-  401: { kind: "unauthorized", text: "The token was not accepted: check the settings" },
+  401: { kind: "unauthorized", text: "The sending token was not accepted: check the settings" },
   429: { kind: "limit", text: "Daily limit reached, the link was not sent" },
   503: { kind: "unavailable", text: "LinkCast could not start the episode, try again" },
 };
@@ -14,7 +14,7 @@ export const NO_ANSWER = {
   text: "No valid answer from LinkCast; the link may have been received",
 };
 const UNSUPPORTED = { kind: "unsupported", text: "Only http and https pages can be sent" };
-const SETTINGS = { kind: "settings", text: "Set the address and the token in the settings" };
+const SETTINGS = { kind: "settings", text: "Set the address and the sending token in the settings" };
 const ALREADY = { kind: "already", text: "Already sent since Chrome started" };
 
 // The check of the entry on the url.

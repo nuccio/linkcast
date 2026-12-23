@@ -12,6 +12,7 @@ from proto.datetime_helpers import DatetimeWithNanoseconds
 from conftest import FakeBlob, FakeBucket
 from linkcast.pipeline.entry.main import UPDATE_TIME
 from linkcast.pipeline.entry import users
+from identity_fakes import IAP_AUDIENCE, keys, keys_of_the_session  # noqa: F401
 from user_fakes import FakeFirestore, add_user
 from linkcast.storage import AudioStorage
 from linkcast.ui.backend import app as backend
@@ -21,6 +22,9 @@ NOW = datetime.now(timezone.utc)
 SECRET = "test-secret-value"
 AUDIO = b"0123456789"
 ALICE, BOB = "alice@example.com", "bob@example.com"
+CAROL = "carol@example.com"
+UID, BOB_UID = users.user_id("dev", ALICE), users.user_id("dev", BOB)
+BACKEND_TOKEN = "token-for-linkcast-entry-dev"
 
 
 def at(**ago) -> DatetimeWithNanoseconds:
@@ -100,8 +104,9 @@ class Store:
     def __init__(self, documents):
         self.documents, self.changed, self.log = documents, False, []
         self.people = FakeFirestore()
-        add_user(self.people, ALICE, service_sending_token=SECRET)
-        add_user(self.people, BOB, sending_token="bob-own")
+        add_user(self.people, ALICE, feed_token="alice-feed", sending_token="alice-own",
+                 service_feed_token="service-feed", service_sending_token=SECRET)
+        add_user(self.people, BOB, feed_token="bob-feed", sending_token="bob-own")
 
     def collection(self, name):
         if name == "users":
@@ -121,6 +126,7 @@ class Store:
         return Reference(self, id)
 
     def write_option(self, last_update_time):
+        # A version of the fake users, or the time of a link: each is compared as it is.
         return last_update_time
 
 
@@ -160,16 +166,61 @@ class Entry:
         return httpx.Response(self.status, json=self.body)
 
 
+class Client:
+    """The frontend as the backend sees it: the identity of IAP on each request."""
+
+    def __init__(self, client, keys, email):
+        self.client, self.keys, self.email = client, keys, email
+
+    def open(self, method, path, **options):
+        headers = options.pop("headers", {})
+        if self.email is not None:
+            headers = {"X-LinkCast-Identity": self.keys.assertion(self.email), **headers}
+        return getattr(self.client, method)(path, headers=headers, **options)
+
+    def get(self, path, **options):
+        return self.open("get", path, **options)
+
+    def post(self, path, **options):
+        return self.open("post", path, **options)
+
+    def delete(self, path, **options):
+        return self.open("delete", path, **options)
+
+
 class World:
     def __init__(self, documents=None, entry=None, feed=(), pipeline=()):
         self.store = Store(documents or {})
         self.pipeline = Bucket(pipeline, self.store, "pipeline")
         self.feed = Bucket(feed, self.store, "feed")
         self.entry = entry or Entry()
-        config = backend.Config("dev", "p", "f", "https://entry.example", SECRET, 50)
+        config = backend.Config("dev", "p", "f", "https://entry.example", IAP_AUDIENCE, 50)
         links = Links(self.store, self.pipeline, self.feed, "dev")
-        app = backend.create_app(config, links, AudioStorage(self.feed, "dev/"), self.entry, self.store)
-        self.client = app.test_client()
+        self.tokens = []
+
+        def token(audience):
+            self.tokens.append(audience)
+            return f"token-for-{audience}"
+
+        app = backend.create_app(config, links, AudioStorage(self.feed, "dev/"), self.entry, self.store, token)
+        self.app = app.test_client()
+        self.client = self.of(ALICE)
+
+    def of(self, email):
+        return Client(self.app, KEYS, email)
+
+    def user(self, address=ALICE):
+        return self.store.people.data["users"][users.user_id("dev", address)]
+
+
+KEYS = None
+
+
+@pytest.fixture(autouse=True)
+def signed(keys):
+    global KEYS
+    KEYS = keys
+    return keys
 
 
 # -------------------------------------------------------------------- list
@@ -263,8 +314,9 @@ def test_each_result_of_adding_a_link(status, body, expected):
     assert response.status_code == expected[0]
     assert (response.get_json() or {}).get("error") == expected[1]
     url, sent, headers = world.entry.calls[0]
-    assert (url, sent) == ("https://entry.example/links", {"url": "https://secret.example/a"})
-    assert headers == {"Authorization": f"Bearer {SECRET}"}
+    assert (url, sent) == ("https://entry.example/links", {"url": "https://secret.example/a", "user_id": UID})
+    assert headers == {"X-LinkCast-Backend": BACKEND_TOKEN}
+    assert world.tokens == ["linkcast-entry-dev"]
 
 
 @pytest.mark.parametrize(
@@ -276,6 +328,7 @@ def test_a_retry_sends_the_link_and_its_update_time(fields):
     url, sent, _ = world.entry.calls[0]
     assert url == "https://entry.example/retry"
     assert sent["link_id"] == link_id(1) and UPDATE_TIME.fullmatch(sent["update_time"])
+    assert sent["user_id"] == UID
 
 
 @pytest.mark.parametrize("nanosecond", [0, 123456000, 123456789])
@@ -404,46 +457,72 @@ def test_no_log_line_holds_a_url_a_title_or_an_exception_message(caplog):
 def test_it_refuses_to_start_without_its_configuration():
     with pytest.raises(RuntimeError, match="ENTRY_URL"):
         backend.Config.from_env({"ENVIRONMENT": "dev"})
+    environ = {name: "1" for name in backend.REQUIRED} | {"ENVIRONMENT": "dev"}
+    assert backend.Config.from_env(environ).iap_audience == "1"
+    del environ["IAP_AUDIENCE"]
+    with pytest.raises(RuntimeError, match="IAP_AUDIENCE"):
+        backend.Config.from_env(environ)
+    assert "API_SECRET" not in backend.REQUIRED
 
 
-# ------------------------------------------- the maintainer's page only (#260)
+# ------------------------------------------------- two users (#262)
 
 
 def two_users():
     documents = {
         link_id(1): document(), link_id(2): document(user=BOB), link_id(3): document("running", user=BOB),
         link_id(4): document("failed", user=BOB), link_id(5): document(user=None), link_id(6): document("running"),
+        link_id(7): document("failed"),
     }
-    feed = [name for n in range(1, 7) for name in files(n)[0]]
+    feed = [name for n in range(1, 8) for name in files(n)[0]]
     return World(documents, feed=feed)
 
 
-def test_the_list_and_the_links_in_progress_hold_only_the_maintainers():
-    body = two_users().client.get("/links").get_json()
-    assert [r["id"] for r in body["in_progress"]] == [link_id(6)]
-    assert [r["id"] for r in body["links"]] == [link_id(1)]
+@pytest.mark.parametrize(
+    "email, running, listed", [(ALICE, [6], [7, 1]), (BOB, [3], [4, 2])], ids=["alice", "bob"]
+)
+def test_the_list_and_the_links_in_progress_hold_only_ones_own(email, running, listed):
+    body = two_users().of(email).get("/links").get_json()
+    assert [r["id"] for r in body["in_progress"]] == [link_id(n) for n in running]
+    assert [r["id"] for r in body["links"]] == [link_id(n) for n in listed]
     assert (body["page"], body["pages"]) == (1, 1)
 
 
-def test_the_pages_skip_the_links_of_another_user():
+@pytest.mark.parametrize("email, own", [(ALICE, 1), (BOB, 0)])
+def test_the_pages_skip_the_links_of_another_user(email, own):
     documents = {link_id(n): document(user=ALICE if n % 2 else BOB) for n in range(30)}
     world = World(documents)
-    pages = [world.client.get(f"/links?page={n}").get_json() for n in (1, 2)]
-    assert [r["id"] for p in pages for r in p["links"]] == [link_id(n) for n in range(29, 0, -2)]
+    pages = [world.of(email).get(f"/links?page={n}").get_json() for n in (1, 2)]
+    assert [r["id"] for p in pages for r in p["links"]] == [link_id(n) for n in range(28 + own, -1, -2)]
     assert pages[0]["pages"] == 2
 
 
-@pytest.mark.parametrize("n", [2, 4, 5, 9])
-def test_a_link_of_another_user_is_as_one_that_does_not_exist(n):
+@pytest.mark.parametrize("email, others", [(ALICE, [2, 3, 4, 5, 9]), (BOB, [1, 5, 6, 7, 9])])
+def test_a_link_of_another_user_is_as_one_that_does_not_exist(email, others):
     world = two_users()
-    assert world.client.get(f"/links/{link_id(n)}/audio").status_code == 404
-    assert world.client.post(f"/links/{link_id(n)}/retry").status_code == 404
-    assert world.client.delete(f"/links/{link_id(n)}").status_code == 204
+    for n in others:
+        client = world.of(email)
+        assert client.get(f"/links/{link_id(n)}/audio").status_code == 404
+        assert client.post(f"/links/{link_id(n)}/retry").status_code == 404
+        assert client.delete(f"/links/{link_id(n)}").status_code == 204
     assert world.entry.calls == [] and world.store.log == []
 
 
-def test_the_audio_of_an_own_link_is_played():
-    assert two_users().client.get(f"/links/{link_id(1)}/audio").data == AUDIO
+@pytest.mark.parametrize("email, own, failed, uid", [(ALICE, 1, 7, UID), (BOB, 2, 4, BOB_UID)], ids=["alice", "bob"])
+def test_ones_own_links_are_played_retried_and_deleted(email, own, failed, uid):
+    world = two_users()
+    assert world.of(email).get(f"/links/{link_id(own)}/audio").data == AUDIO
+    assert world.of(email).post(f"/links/{link_id(failed)}/retry").status_code == 202
+    assert world.entry.calls[0][1]["user_id"] == uid
+    assert world.of(email).delete(f"/links/{link_id(own)}").status_code == 204
+    assert link_id(own) not in world.store.documents
+
+
+@pytest.mark.parametrize("email, uid", [(ALICE, UID), (BOB, BOB_UID)])
+def test_a_link_added_in_the_page_belongs_to_the_signed_in_user(email, uid):
+    world = World()
+    world.of(email).post("/links", json={"url": "https://secret.example/a", "user_id": UID, "user": ALICE})
+    assert world.entry.calls[0][1] == {"url": "https://secret.example/a", "user_id": uid}
 
 
 def test_a_404_of_the_entry_on_a_retry_is_not_found():
@@ -452,29 +531,263 @@ def test_a_404_of_the_entry_on_a_retry_is_not_found():
     assert (response.status_code, response.get_json()) == (404, {"error": "not_found"})
 
 
-def test_the_limit_is_the_one_of_the_maintainer():
+def test_the_limit_is_the_one_of_the_signed_in_user():
     world = two_users()
-    world.store.people.data["users"][users.user_id("dev", ALICE)]["daily_limit"] = 7
+    world.user()["daily_limit"] = 7
     assert world.client.get("/links").get_json()["daily_limit"] == 7
-    world.entry = None
+    assert world.of(BOB).get("/links").get_json()["daily_limit"] == 50
     world = World(entry=Entry(429, {"error": "daily limit of 7 links reached"}))
     assert world.client.post("/links", json={"url": "https://secret.example/a"}).get_json() == {"error": "daily_limit"}
 
 
+def test_a_token_of_the_backend_that_cannot_be_had_is_503(monkeypatch):
+    world = World()
+
+    def broken(audience):
+        raise httpx.ConnectError("secret.example")
+
+    app = backend.create_app(
+        backend.Config("dev", "p", "f", "https://entry.example", IAP_AUDIENCE, 50),
+        Links(world.store, world.pipeline, world.feed, "dev"),
+        AudioStorage(world.feed, "dev/"), world.entry, world.store, broken,
+    )
+    client = Client(app.test_client(), KEYS, ALICE)
+    response = client.post("/links", json={"url": "https://secret.example/a"})
+    assert (response.status_code, response.get_json()) == (503, {"error": "unavailable"})
+    assert world.entry.calls == []
+
+
+# ------------------------------------------------------ who is signed in (#262)
+
+
 ROUTES = [("get", "/links"), ("post", "/links"), ("post", f"/links/{link_id(1)}/retry"),
           ("delete", f"/links/{link_id(1)}"), ("get", f"/links/{link_id(1)}/audio")]
+USER_ROUTES = [("get", "/user"), ("post", "/user"), ("post", "/user/tokens/feed"), ("post", "/user/tokens/sending")]
 
 
-@pytest.mark.parametrize("method, path", ROUTES)
-@pytest.mark.parametrize("broken", ["revoked", "down"])
-def test_without_the_maintainer_every_route_is_503_and_does_nothing(method, path, broken, caplog):
+def bad_identity(keys, case):
+    """The headers of a request whose identity is missing or wrong."""
+    if case == "missing":
+        return {}
+    options = {
+        "expired": {"life": -100},
+        "wrong-key": {"key": keys.other_iap},
+        "audience": {"audience": IAP_AUDIENCE.replace("-dev", "-prod")},
+        "issuer": {"issuer": "https://accounts.google.com"},
+        "no-address": {},
+        "not-an-address": {},
+        "garbage": {},
+    }[case]
+    email = {"no-address": None, "not-an-address": "alice"}.get(case, ALICE)
+    token = "a.b.c" if case == "garbage" else keys.assertion(email, **options)
+    return {"X-LinkCast-Identity": token}
+
+
+def untouched(world):
+    return (world.store.people.data, world.store.documents, world.entry.calls, world.store.log)
+
+
+@pytest.mark.parametrize("method, path", ROUTES + USER_ROUTES)
+@pytest.mark.parametrize(
+    "case",
+    ["missing", "expired", "wrong-key", "audience", "issuer", "no-address", "not-an-address", "garbage"],
+)
+def test_a_missing_or_invalid_identity_is_401_and_reads_nothing(method, path, case, signed):
+    world = two_users()
+    before = json.dumps(world.store.people.data, default=str)
+    response = world.of(None).open(method, path, headers=bad_identity(signed, case), json={})
+    assert (response.status_code, response.get_json()) == (401, {"error": "unauthorized"})
+    assert world.store.people.reads == [] and world.store.people.queries == []
+    assert json.dumps(world.store.people.data, default=str) == before
+    assert world.entry.calls == [] and world.store.log == []
+
+
+def test_iap_s_own_header_is_not_an_identity_here(signed):
+    world = World()
+    headers = {"x-goog-iap-jwt-assertion": signed.assertion(ALICE)}
+    assert world.of(None).get("/links", headers=headers).status_code == 401
+
+
+def test_the_keys_of_iap_are_read_with_a_limit(signed):
+    World().client.get("/links")
+    assert signed.requests == [("https://www.gstatic.com/iap/verify/public_key", 10)]
+
+
+@pytest.mark.parametrize("method, path", ROUTES + USER_ROUTES)
+@pytest.mark.parametrize("broken", ["keys", "firestore"])
+def test_keys_or_firestore_that_cannot_be_read_are_503(method, path, broken, signed, caplog):
     caplog.set_level(logging.DEBUG, logger="linkcast.ui")
     world = two_users()
-    if broken == "down":
-        world.store.people.down = True
+    if broken == "keys":
+        signed.down = True
     else:
-        world.store.people.data["users"][users.user_id("dev", ALICE)]["state"] = "revoked"
-    response = getattr(world.client, method)(path, json={"url": "https://secret.example/a"})
+        world.store.people.down = True
+    response = world.client.open(method, path, json={"url": "https://secret.example/a"})
     assert (response.status_code, response.get_json()) == (503, {"error": "unavailable"})
     assert world.entry.calls == [] and world.store.log == []
-    assert SECRET not in caplog.text and ALICE not in caplog.text
+    assert ALICE not in caplog.text and "secret" not in caplog.text
+
+
+@pytest.mark.parametrize("method, path", ROUTES + USER_ROUTES)
+def test_a_revoked_user_gets_403_everywhere_and_is_not_created_again(method, path):
+    world = two_users()
+    world.user()["state"] = "revoked"
+    before = dict(world.user())
+    response = world.client.open(method, path, json={"url": "https://secret.example/a"})
+    assert (response.status_code, response.get_json()) == (403, {"error": "revoked"})
+    assert world.user() == before and world.entry.calls == [] and world.store.log == []
+
+
+@pytest.mark.parametrize("method, path", ROUTES + USER_ROUTES[2:])
+def test_an_account_with_no_user_is_told_so_and_nothing_is_created(method, path):
+    world = two_users()
+    response = world.of(CAROL).open(method, path, json={"url": "https://secret.example/a"})
+    assert (response.status_code, response.get_json()) == (403, {"error": "no_user"})
+    assert len(world.store.people.data["users"]) == 2
+    assert world.entry.calls == [] and world.store.log == []
+
+
+# ------------------------------------------------------- the first sign-in (#262)
+
+
+def test_a_get_never_creates_a_user():
+    world = World()
+    assert world.of(CAROL).get("/user").get_json() == {"user": "none"}
+    assert world.of(ALICE).get("/user").get_json() == {"user": "exists"}
+    assert len(world.store.people.data["users"]) == 2
+
+
+def test_the_first_sign_in_creates_the_user_and_returns_the_two_tokens():
+    world = World()
+    response = world.of("  Carol@Example.com ").post("/user")
+    assert response.status_code == 201 and response.headers["Cache-Control"] == "no-store"
+    tokens = response.get_json()
+    assert sorted(tokens) == ["feed", "sending"]
+    entry = world.user(CAROL)
+    assert (entry["email"], entry["environment"], entry["state"]) == (CAROL, "dev", "active")
+    assert entry["feed_token"] == users.hash_token(tokens["feed"])
+    assert entry["sending_token"] == users.hash_token(tokens["sending"])
+    assert "daily_limit" not in entry
+    assert not [t for t in tokens.values() if t in str(world.store.people.data)]
+    assert world.of(CAROL).get("/user").get_json() == {"user": "exists"}
+    body = world.of(CAROL).get("/links").get_json()
+    assert (body["links"], body["in_progress"], body["daily_limit"]) == ([], [], 50)
+
+
+def test_a_second_sign_in_creates_nothing_and_shows_no_token():
+    world = World()
+    world.of(CAROL).post("/user")
+    before = dict(world.user(CAROL))
+    response = world.of(CAROL).post("/user")
+    assert (response.status_code, response.get_json()) == (409, {"error": "exists"})
+    assert world.user(CAROL) == before
+
+
+def test_two_first_sign_ins_at_once_create_one_user_with_one_pair(monkeypatch):
+    world = World()
+    read = users.get
+
+    def both_read_before_either_writes(*args):
+        found = read(*args)
+        if found is None:
+            monkeypatch.setattr(users, "get", read)
+            world.first = world.of(CAROL).post("/user")
+        return found
+
+    monkeypatch.setattr(users, "get", both_read_before_either_writes)
+    second = world.of(CAROL).post("/user")
+    assert world.first.status_code == 201
+    assert (second.status_code, second.get_json()) == (409, {"error": "exists"})
+    assert world.user(CAROL)["feed_token"] == users.hash_token(world.first.get_json()["feed"])
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+def test_a_first_sign_in_that_fails_before_or_after_the_write(monkeypatch, when):
+    world = World()
+    write = users.create
+
+    def fails(*args):
+        if when == "after":
+            write(*args)
+        raise google_exceptions.ServiceUnavailable("secret.example")
+
+    monkeypatch.setattr(users, "create", fails)
+    assert world.of(CAROL).post("/user").status_code == 503
+    monkeypatch.setattr(users, "create", write)
+    if when == "before":
+        assert world.of(CAROL).get("/user").get_json() == {"user": "none"}
+        assert world.of(CAROL).post("/user").status_code == 201
+    else:
+        assert world.of(CAROL).get("/user").get_json() == {"user": "exists"}
+        assert world.of(CAROL).post("/user").status_code == 409
+        # The values never seen are regenerated in "Connections".
+        assert world.of(CAROL).post("/user/tokens/feed").status_code == 200
+
+
+def test_the_maintainer_finds_the_links_and_the_tokens_of_before():
+    world = two_users()
+    before = dict(world.user())
+    assert world.client.get("/user").get_json() == {"user": "exists"}
+    assert world.client.post("/user").status_code == 409
+    assert world.user() == before
+    assert [r["id"] for r in world.client.get("/links").get_json()["links"]] == [link_id(7), link_id(1)]
+
+
+# ------------------------------------------------------------ "Connections" (#262)
+
+
+def finds(world, kind, token):
+    found = users.find(world.store.people, "dev", kind, token)
+    return found and found.email
+
+
+@pytest.mark.parametrize("kind, other", [("feed", "sending"), ("sending", "feed")])
+def test_a_regeneration_replaces_ones_own_value_only(kind, other):
+    world = World()
+    bob = dict(world.user(BOB))
+    before = dict(world.user())
+    response = world.client.post(f"/user/tokens/{kind}", json={"user_id": BOB_UID})
+    assert response.status_code == 200 and response.headers["Cache-Control"] == "no-store"
+    token = response.get_json()["token"]
+    old = {"feed": "alice-feed", "sending": "alice-own"}
+    service = {"feed": "service-feed", "sending": SECRET}
+    assert finds(world, kind, token) == ALICE and finds(world, kind, old[kind]) is None
+    assert finds(world, other, old[other]) == ALICE
+    assert finds(world, "feed", "service-feed") == ALICE and finds(world, "sending", SECRET) == ALICE
+    assert world.user() == {**before, f"{kind}_token": users.hash_token(token)}
+    assert world.user(BOB) == bob and token not in str(world.store.people.data)
+
+
+def test_two_regenerations_at_once_one_wins(monkeypatch):
+    world = World()
+    replace = users.replace_token
+
+    def while_another_page_does_the_same(client, user, kind):
+        monkeypatch.setattr(users, "replace_token", replace)
+        world.other = world.client.post("/user/tokens/feed")
+        return replace(client, user, kind)
+
+    monkeypatch.setattr(users, "replace_token", while_another_page_does_the_same)
+    response = world.client.post("/user/tokens/feed")
+    assert (response.status_code, response.get_json()) == (409, {"error": "changed"})
+    assert finds(world, "feed", world.other.get_json()["token"]) == ALICE
+
+
+def test_only_the_two_kinds_are_regenerated():
+    assert World().client.post("/user/tokens/service_feed").status_code == 404
+
+
+def test_no_address_and_no_token_in_a_log_of_any_route(caplog, signed):
+    caplog.set_level(logging.DEBUG, logger="linkcast.ui")
+    world = World()
+    tokens = world.of(CAROL).post("/user").get_json()
+    new = world.of(CAROL).post("/user/tokens/feed").get_json()["token"]
+    world.of(CAROL).get("/user")
+    world.of(None).get("/user", headers=bad_identity(signed, "audience"))
+    world.user(CAROL)["state"] = "revoked"
+    world.of(CAROL).get("/links")
+    world.store.people.down = True
+    world.of(CAROL).post("/user")
+    assert "request method=POST route=/user status=201" in caplog.text
+    for secret in (*tokens.values(), new, CAROL, "carol", "eyJ"):
+        assert secret not in caplog.text

@@ -14,6 +14,9 @@ dependencies = [
     "google-genai>=3.9.0,<4",
     # The Gemini steps read the run-time settings (settings/<env>).
     "google-cloud-firestore",
+    # The identity of IAP and of the backend of the web page (#262).
+    "google-auth",
+    "requests",
 ]
 
 [dependency-groups]

@@ -41,7 +41,7 @@ test("an address that is not a bare https address is refused", async () => {
   const { chrome, elements, save, saved } = await open({ local: {} });
   for (const address of ["http://entry.example.test", `${ENTRY}/links`]) {
     await save(address, TOKEN);
-    assert.equal(elements.status.textContent, "Enter the https address of the entry, with no path");
+    assert.equal(elements.status.textContent, "Enter the address for the extension, as \"Connections\" shows it");
   }
   assert.deepEqual(saved, {});
   assert.deepEqual(permissions(chrome), []);
@@ -61,7 +61,7 @@ test("a saved token is never put back in the field, and an empty field keeps it"
 test("a new address needs its token typed again, and the old access is removed", async () => {
   const { chrome, elements, save, saved } = await open();
   await save("https://other.example.test", "");
-  assert.equal(elements.status.textContent, "Type the token of this address");
+  assert.equal(elements.status.textContent, "Type the sending token of this address");
   assert.equal(saved.entryUrl, ENTRY);
   await save("https://other.example.test", "other-token");
   assert.deepEqual(saved, { entryUrl: "https://other.example.test", token: "other-token" });

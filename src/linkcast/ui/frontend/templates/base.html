@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="{{ t.lang }}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>{{ t.title }} {{ environment }}</title>
+  <link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+  {% block script %}<script src="{{ url_for('static', filename='page.js') }}" defer></script>{% endblock %}
+</head>
+<body>
+<main{% block main_attributes %}{% endblock %}>
+  <header>
+    <img src="{{ url_for('static', filename='logo.svg') }}" alt="" width="36" height="36">
+    <h1>{{ t.title }}</h1>
+    <span class="environment">{{ environment }}</span>
+    {% block link %}{% endblock %}
+  </header>
+{% block main %}{% endblock %}
+</main>
+</body>
+</html>

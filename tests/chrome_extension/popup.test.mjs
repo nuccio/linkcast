@@ -28,7 +28,7 @@ test("opening the panel sends the tab and shows Sending, then the result", async
 });
 
 test("a missing setting opens the options page", async () => {
-  const { chrome } = await open({ kind: "settings", text: "Set the address and the token in the settings" });
+  const { chrome } = await open({ kind: "settings", text: "Set the address and the sending token in the settings" });
   assert.equal(chrome.opened, 1);
 });
 

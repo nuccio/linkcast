@@ -9,6 +9,7 @@ import pytest
 
 from linkcast.pipeline.entry import main as entry_main
 from linkcast.pipeline.entry import users
+from identity_fakes import keys, keys_of_the_session  # noqa: F401
 from user_fakes import FakeFirestore, add_user
 
 WORKFLOW = "projects/p/locations/l/workflows/linkcast-episode-dev"
@@ -536,3 +537,148 @@ def test_no_address_and_no_token_in_a_log_of_any_route(store, started, counters,
     post(GOOD, limit=99, authorization="Bearer bob-own")
     for forbidden in (ALICE, BOB, SECRET, "alice-own", "bob-own", UID, BOB_UID):
         assert forbidden not in caplog.text, forbidden
+
+
+# -------------------------------------------- the backend of the page (#262)
+
+BACKEND = "backend@test.invalid"
+AUDIENCE = "linkcast-entry-dev"
+
+
+def from_backend(token, body, path="/links", environment="dev", limit=50, authorization=None):
+    return entry_main.handle(
+        "POST", path, body, WORKFLOW, environment, limit, NOON, authorization, backend_token=token
+    )
+
+
+def backend_token(keys, account=BACKEND, audience=AUDIENCE, **options):
+    return keys.id_token(account, audience, **options)
+
+
+def test_the_backend_sends_a_link_for_a_user_and_it_counts_for_them(keys, started, counters):
+    answer = from_backend(backend_token(keys), {**GOOD, "user_id": BOB_UID})
+    assert answer == ({"execution": "exec-123"}, 202)
+    assert started == [(WORKFLOW, {**GOOD, "user_id": BOB_UID})]
+    assert counters == {f"{BOB_UID}-2026-11-29": 1}
+    assert keys.requests == [("https://www.googleapis.com/oauth2/v1/certs", 10)]
+
+
+def test_the_limit_of_the_named_user_applies(keys, store, started, counters):
+    store.data["users"][BOB_UID]["daily_limit"] = 1
+    token = backend_token(keys)
+    assert from_backend(token, {**GOOD, "user_id": BOB_UID})[1] == 202
+    assert from_backend(token, {**GOOD, "user_id": BOB_UID}) == ({"error": "daily limit of 1 links reached"}, 429)
+
+
+@pytest.mark.parametrize(
+    "options",
+    [
+        {"account": "other@test.invalid"},
+        {"audience": "linkcast-entry-prod"},
+        {"verified": False},
+        {"verified": "true"},
+        {"issuer": "https://cloud.google.com/iap"},
+        {"life": -100},
+    ],
+    ids=["account", "audience", "unverified", "not-a-boolean", "issuer", "expired"],
+)
+def test_a_wrong_identity_of_the_backend_is_401_and_starts_nothing(keys, started, counters, options):
+    assert from_backend(backend_token(keys, **options), {**GOOD, "user_id": UID}) == UNAUTHORIZED
+    assert started == [] and counters == {}
+
+
+def test_a_token_signed_with_another_key_is_401(keys, started, counters):
+    token = backend_token(keys, key=keys.other_google)
+    assert from_backend(token, {**GOOD, "user_id": UID}) == UNAUTHORIZED
+    assert from_backend("not-a-token", {**GOOD, "user_id": UID}) == UNAUTHORIZED
+    assert from_backend("", {**GOOD, "user_id": UID}) == UNAUTHORIZED
+    assert started == [] and counters == {}
+
+
+@pytest.mark.parametrize("user_id", [None, 3, "", "x", users.user_id("dev", "nobody@example.com"), users.user_id("prod", ALICE)])
+def test_an_unknown_or_malformed_user_id_is_401(keys, started, counters, user_id):
+    body = dict(GOOD) if user_id is None else {**GOOD, "user_id": user_id}
+    assert from_backend(backend_token(keys), body) == UNAUTHORIZED
+    assert from_backend(backend_token(keys), "text") == UNAUTHORIZED
+    assert started == [] and counters == {}
+
+
+def test_a_revoked_user_is_401(keys, store, started, counters):
+    store.data["users"][UID]["state"] = "revoked"
+    assert from_backend(backend_token(keys), {**GOOD, "user_id": UID}) == UNAUTHORIZED
+    assert started == [] and counters == {}
+
+
+@pytest.mark.parametrize("token", ["", "wrong"])
+def test_a_wrong_backend_header_never_falls_back_to_the_sending_token(keys, started, counters, token):
+    assert from_backend(token, {**GOOD, "user_id": UID}, authorization=BEARER) == UNAUTHORIZED
+    assert started == [] and counters == {}
+
+
+def test_mcp_refuses_the_backend(keys, started, counters):
+    token = backend_token(keys)
+    assert from_backend(token, {"jsonrpc": "2.0", "id": 1, "method": "ping"}, "/mcp") == UNAUTHORIZED
+    assert from_backend(token, {**GOOD, "user_id": UID}, "/mcp", authorization=BEARER) == UNAUTHORIZED
+    assert started == [] and counters == {}
+
+
+def test_the_backend_retries_only_a_link_of_the_named_user(keys, started, counters):
+    token = backend_token(keys)
+    assert from_backend(token, {**RETRY, "user_id": UID}, "/retry")[1] == 202
+    for link in ("20261222-190512-bobbob", "20261222-190512-nouser"):
+        body = {**RETRY, "link_id": link, "user_id": UID}
+        assert from_backend(token, body, "/retry") == ({"error": "link not found"}, 404)
+    assert len(started) == 1 and counters == {DAY: 1}
+
+
+def test_the_first_link_of_a_new_user_creates_the_counter_of_the_day(keys, store, started, counters):
+    carol = users.user_id("dev", "carol@example.com")
+    users.create_with_tokens(store, "dev", "carol@example.com", NOON)
+    assert from_backend(backend_token(keys), {**GOOD, "user_id": carol})[1] == 202
+    assert counters == {f"{carol}-2026-11-29": 1}
+
+
+def test_keys_that_cannot_be_read_are_503(keys, started, counters):
+    token = backend_token(keys)
+    keys.down = True
+    assert from_backend(token, {**GOOD, "user_id": UID}) == ({"error": "could not check the token"}, 503)
+    assert started == [] and counters == {}
+
+
+def test_firestore_down_for_the_backend_is_503(keys, store, started, counters):
+    store.down = True
+    answer = from_backend(backend_token(keys), {**GOOD, "user_id": UID})
+    assert answer == ({"error": "could not check the token"}, 503)
+    assert started == [] and counters == {}
+
+
+def test_the_function_reads_the_header_of_the_backend(keys, started, counters, monkeypatch):
+    monkeypatch.setenv("WORKFLOW", WORKFLOW)
+    from flask import Flask, request
+
+    headers = {"X-LinkCast-Backend": backend_token(keys)}
+    with Flask("t").test_request_context("/links", method="POST", json={**GOOD, "user_id": UID}, headers=headers):
+        assert entry_main.entry(request)[1] == 202
+    with Flask("t").test_request_context("/links", method="POST", json=GOOD, headers={"X-LinkCast-Backend": ""}):
+        assert entry_main.entry(request) == UNAUTHORIZED
+
+
+def test_the_function_refuses_to_start_without_the_account_of_the_backend(monkeypatch):
+    monkeypatch.delenv("BACKEND_ACCOUNT")
+    try:
+        with pytest.raises(RuntimeError, match="BACKEND_ACCOUNT"):
+            importlib.reload(entry_main)
+    finally:
+        monkeypatch.undo()
+        importlib.reload(entry_main)
+
+
+def test_no_token_and_no_address_of_the_backend_path_in_a_log(keys, started, counters, caplog):
+    caplog.set_level(logging.DEBUG)
+    tokens = [backend_token(keys), backend_token(keys, account="intruder@test.invalid")]
+    for token in tokens:
+        from_backend(token, {**GOOD, "user_id": UID})
+    keys.down = True
+    from_backend(tokens[0], {**GOOD, "user_id": UID})
+    for secret in (*tokens, ALICE, "intruder@", BACKEND, "secret.example"):
+        assert secret not in caplog.text

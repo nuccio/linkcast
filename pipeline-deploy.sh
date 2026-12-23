@@ -550,6 +550,16 @@ check_wrong_token() {
   say "check ok: $1 refuses a wrong token (401)"
 }
 
+iap_audience() {
+  # The audience of the identity that IAP signs for the frontend (#262). The
+  # project number is the namespace of the entry service; it is never printed.
+  local number
+  number=$(gcloud run services describe "linkcast-entry-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
+    --format='value(metadata.namespace)' 2>/dev/null) || die "could not read the project number"
+  [[ $number =~ ^[0-9]+$ ]] || die "the project number has an invalid form"
+  printf '/projects/%s/locations/%s/services/linkcast-ui-%s' "$number" "$REGION" "$ENVIRONMENT"
+}
+
 deploy_ui_service() {
   # One service of the web page: ui or ui-api, its account, a path to call, then its own settings.
   # The invoker policy and IAP are the maintainer's (infra/ui.md): nothing here names IAP.
@@ -665,15 +675,16 @@ step_deploy() {
     # One request at a time, on one instance, so the daily counter of #14 serves
     # a flood of calls, rejected ones included, one after the other.
     # It is public: the function itself checks the token, by its hash in the
-    # Firestore collection users (#260). It receives no secret, and the one of
-    # an earlier revision is removed.
+    # Firestore collection users (#260), or the identity of the backend of the
+    # web page (#262). It receives no secret, and the one of an earlier revision
+    # is removed.
     gcloud run deploy "linkcast-entry-${ENVIRONMENT}" \
       --source "$SRC/src/linkcast/pipeline/entry" --function entry --base-image python313 \
       --region="$REGION" --project "$PROJECT_ID" \
       --service-account="${ENTRY_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
       ${entry_invoker_args[@]+"${entry_invoker_args[@]}"} ${entry_build_args[@]+"${entry_build_args[@]}"} \
       --clear-secrets \
-      --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT},ENVIRONMENT=${ENVIRONMENT},DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT},DIGEST_MAX_ITEMS=${DIGEST_MAX_ITEMS}" \
+      --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT},ENVIRONMENT=${ENVIRONMENT},DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT},DIGEST_MAX_ITEMS=${DIGEST_MAX_ITEMS},BACKEND_ACCOUNT=${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
       --min-instances=0 --max-instances=1 --max=1 --concurrency=1 \
       </dev/null >"$LOGDIR/deploy-entry.log" 2>&1 || die "the deploy of the entry function failed"
     check_live_maxima "linkcast-entry-${ENVIRONMENT}" 1
@@ -683,17 +694,22 @@ step_deploy() {
 
   # The backend goes first: the frontend reads its address.
   if (( DEPLOY_UI_API )); then
-    local entry_url
+    local entry_url audience
     entry_url=$(service_url "linkcast-entry-${ENVIRONMENT}")
+    audience=$(iap_audience)
+    # It receives no secret, and the one of an earlier revision is removed (#262).
     deploy_ui_service ui-api "$UI_API_SA" /links \
-      --set-secrets="API_SECRET=${API_SECRET_NAME}:latest" \
-      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@ENTRY_URL=${entry_url}@DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}"
+      --clear-secrets \
+      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@ENTRY_URL=${entry_url}@IAP_AUDIENCE=${audience}@DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}"
   fi
   if (( DEPLOY_UI )); then
-    local api_url description
+    local api_url feed_url entry_url description
     api_url=$(service_url "linkcast-ui-api-${ENVIRONMENT}")
+    # The addresses that "Connections" shows.
+    feed_url=$(service_url "linkcast-feed-${ENVIRONMENT}")
+    entry_url=$(service_url "linkcast-entry-${ENVIRONMENT}")
     deploy_ui_service ui "$UI_SA" / \
-      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@API_URL=${api_url}"
+      --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@API_URL=${api_url}@FEED_URL=${feed_url}@ENTRY_URL=${entry_url}"
     description=$(gcloud run services describe "linkcast-ui-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" 2>/dev/null) \
       || die "could not read the frontend"
     if [[ $description == *"Iap Enabled: true"* ]]; then

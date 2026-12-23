@@ -126,5 +126,98 @@ def test_the_limit_of_a_user_or_the_default(data, expected):
 def test_an_invalid_limit_counts_as_missing_and_logs_no_value(value, caplog):
     caplog.set_level(logging.WARNING)
     assert users.daily_limit({"daily_limit": value, "email": ALICE}, 50) == 50
-    assert "invalid daily_limit" in caplog.text
-    assert ALICE not in caplog.text and str(value) not in caplog.text.replace("daily_limit", "")
+    # The messages alone: the line number of the log record is no value.
+    text = " ".join(caplog.messages)
+    assert "invalid daily_limit" in text
+    assert ALICE not in text and str(value) not in text.replace("daily_limit", "")
+
+
+# ------------------------------------------------ the page (#262)
+
+UID = users.user_id("dev", ALICE)
+
+
+def test_a_user_is_read_by_id_whatever_the_state(store):
+    user = users.get(store, "dev", UID)
+    assert (user.id, user.email, user.active) == (UID, ALICE, True)
+    store.data["users"][UID]["state"] = "revoked"
+    assert users.get(store, "dev", UID).active is False
+
+
+@pytest.mark.parametrize(
+    "value", [None, 3, "", "alice", "dev-" + "0" * 31, "dev-" + "0" * 32 + "/x", "dev-../users"]
+)
+def test_a_missing_or_malformed_id_reads_nothing(store, value):
+    assert users.get(store, "dev", value) is None
+    assert store.reads == []
+
+
+def test_an_entry_of_the_other_environment_is_not_read(store):
+    store.data["users"][UID]["environment"] = "prod"
+    assert users.get(store, "dev", UID) is None
+    assert users.get(store, "dev", users.user_id("dev", "nobody@example.com")) is None
+
+
+def test_a_creation_returns_two_tokens_and_stores_their_hashes():
+    store = FakeFirestore()
+    tokens = users.create_with_tokens(store, "dev", ALICE, "now")
+    assert sorted(tokens) == ["feed", "sending"] and tokens["feed"] != tokens["sending"]
+    (document,) = store.data["users"].values()
+    assert document == {
+        "email": ALICE, "environment": "dev", "state": "active", "created": "now",
+        "feed_token": users.hash_token(tokens["feed"]), "sending_token": users.hash_token(tokens["sending"]),
+    }
+    assert email(store, "feed", tokens["feed"]) == ALICE and email(store, "sending", tokens["sending"]) == ALICE
+
+
+@pytest.mark.parametrize("state", ["active", "revoked"])
+def test_a_user_who_exists_is_never_created_again(store, state):
+    store.data["users"][UID]["state"] = state
+    before = dict(store.data["users"][UID])
+    assert users.create_with_tokens(store, "dev", ALICE, "now") is None
+    assert store.data["users"][UID] == before
+
+
+@pytest.mark.parametrize("kind, other", [("feed", "sending"), ("sending", "feed")])
+def test_a_regeneration_replaces_one_token(store, kind, other):
+    before = dict(store.data["users"][UID])
+    token = users.replace_token(store, users.get(store, "dev", UID), kind)
+    after = store.data["users"][UID]
+    assert after == {**before, f"{kind}_token": users.hash_token(token)}
+    assert token not in str(store.data)
+    assert email(store, kind, token) == ALICE and email(store, kind, f"alice-{'feed' if kind == 'feed' else 'send'}") is None
+    # The other value and the service tokens work as before.
+    assert email(store, other, f"alice-{'feed' if other == 'feed' else 'send'}") == ALICE
+    assert email(store, kind, f"service-{'feed' if kind == 'feed' else 'send'}") == ALICE
+
+
+def test_two_regenerations_from_the_same_read_write_once(store):
+    first, second = users.get(store, "dev", UID), users.get(store, "dev", UID)
+    token = users.replace_token(store, first, "feed")
+    with pytest.raises(users.EntryChanged):
+        users.replace_token(store, second, "feed")
+    assert email(store, "feed", token) == ALICE
+
+
+def test_a_revoked_user_gets_no_new_token(store):
+    store.data["users"][UID]["state"] = "revoked"
+    before = dict(store.data["users"][UID])
+    with pytest.raises(users.EntryChanged):
+        users.replace_token(store, users.get(store, "dev", UID), "feed")
+    assert store.data["users"][UID] == before
+
+
+def test_a_revocation_after_the_read_stops_the_regeneration(store):
+    user = users.get(store, "dev", UID)
+    store.data["users"][UID]["state"] = "revoked"
+    store.changed("users", UID)
+    with pytest.raises(users.EntryChanged):
+        users.replace_token(store, user, "feed")
+    assert store.data["users"][UID]["feed_token"] == users.hash_token("alice-feed")
+
+
+def test_a_deleted_entry_is_a_changed_one(store):
+    user = users.get(store, "dev", UID)
+    del store.data["users"][UID]
+    with pytest.raises(users.EntryChanged):
+        users.replace_token(store, user, "sending")

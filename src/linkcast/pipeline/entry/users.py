@@ -21,16 +21,28 @@ TIMEOUT_SECONDS = 10
 # One ``@``, no space, no slash, a dot in the domain.
 ADDRESS = re.compile(r"[^@\s/]+@[^@\s/.]+(\.[^@\s/.]+)+")
 MAX_ADDRESS_LENGTH = 254
+# The form of ``user_id``: anything else never reaches a document path.
+USER_ID = re.compile(r"(dev|prod)-[0-9a-f]{32}")
+
+
+class EntryChanged(Exception):
+    """A token was not replaced: the entry changed, is gone or is not active."""
 
 
 @dataclass(frozen=True)
 class User:
     id: str
     data: dict
+    # The version of the entry, set when it is read by id (``get``).
+    version: object = None
 
     @property
     def email(self) -> str:
         return self.data["email"]
+
+    @property
+    def active(self) -> bool:
+        return self.data.get("state") == "active"
 
 
 def normalize(address: str) -> str | None:
@@ -102,6 +114,58 @@ def create(client, environment: str, address: str, hashes: dict, now) -> None:
     """
     data = {"email": address, "environment": environment, "state": "active", "created": now, **hashes}
     reference(client, environment, address).create(data)
+
+
+def get(client, environment: str, entry_id) -> User | None:
+    """The entry of this environment with this id, in any state, or None.
+
+    An id of another form reads nothing. An error of Firestore is raised.
+    """
+    if not isinstance(entry_id, str) or not USER_ID.fullmatch(entry_id):
+        return None
+    snapshot = client.collection(COLLECTION).document(entry_id).get(**call_options())
+    data = snapshot.to_dict() if snapshot.exists else {}
+    if data.get("environment") != environment or not data.get("email"):
+        return None
+    return User(entry_id, data, snapshot.update_time)
+
+
+def create_with_tokens(client, environment: str, address: str, now) -> dict[str, str] | None:
+    """Create the user with two new tokens and return them in clear, by kind.
+
+    None when the entry exists, whatever its state: of two creations one wins.
+    """
+    from google.api_core.exceptions import Conflict
+
+    tokens = {kind: new_token() for kind in KINDS}
+    hashes = {f"{kind}_token": hash_token(token) for kind, token in tokens.items()}
+    try:
+        create(client, environment, address, hashes, now)
+    except Conflict:
+        return None
+    return tokens
+
+
+def replace_token(client, user: User, kind: str) -> str:
+    """A new token of this kind for ``user``, as ``get`` read it: returned in clear.
+
+    It writes that one field, only if the entry has not changed since the read,
+    and never for a user who is not active: otherwise ``EntryChanged``.
+    """
+    from google.api_core.exceptions import FailedPrecondition, NotFound
+
+    if kind not in KINDS:
+        raise ValueError("unknown kind of token")
+    if not user.active:
+        raise EntryChanged
+    token = new_token()
+    reference = client.collection(COLLECTION).document(user.id)
+    option = client.write_option(last_update_time=user.version)
+    try:
+        reference.update({f"{kind}_token": hash_token(token)}, option=option, **call_options())
+    except (FailedPrecondition, NotFound) as error:
+        raise EntryChanged from error
+    return token
 
 
 def daily_limit(data: dict, default: int) -> int:

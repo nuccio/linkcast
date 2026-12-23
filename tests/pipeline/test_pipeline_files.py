@@ -331,10 +331,9 @@ def test_entry_is_public_and_receives_no_secret():
     assert "--clear-secrets" in deploy and "--set-secrets" not in deploy
     for env in ("dev", "prod"):
         assert config_values(env)["API_SECRET_NAME"] == f"linkcast-api-secret-{env}"
-    # The one secret the script gives to a service is the backend's, never as a plain variable.
+    # #262: no service receives a secret any more.
     code = script_code()
-    assert code.count("--set-secrets") == 1
-    assert "API_SECRET=" not in code.replace('--set-secrets="API_SECRET=', "")
+    assert "--set-secrets" not in code and "API_SECRET=" not in code
     for name in ("dev", "prod"):
         # Only the name of the secret (API_SECRET_NAME) is there, never the token.
         assert not re.search(r"^API_SECRET=", (REPO_ROOT / "config" / f"{name}.env").read_text(encoding="utf-8"), flags=re.MULTILINE)
@@ -769,3 +768,53 @@ def test_the_entry_is_checked_with_a_wrong_token_that_must_get_401():
     body = function("check_wrong_token")
     assert '"Authorization: Bearer wrong-token"' in body and '$code == "401"' in body
     assert "/links" in body and "API_SECRET" not in body
+
+
+# ------------------------------------------------- the page for each user (#262)
+
+
+def test_the_backend_loses_its_secret_and_gets_the_audience_of_iap():
+    deploy = function("step_deploy")
+    backend = deploy[deploy.index("if (( DEPLOY_UI_API )); then") : deploy.index("if (( DEPLOY_UI )); then")]
+    assert "--clear-secrets" in backend and "--set-secrets" not in backend
+    assert "@IAP_AUDIENCE=${audience}@" in backend
+    assert "@ENTRY_URL=${entry_url}@" in backend
+
+
+def test_the_entry_knows_the_account_of_the_backend():
+    deploy = command(script_code(), 'gcloud run deploy "linkcast-entry-')
+    assert "BACKEND_ACCOUNT=${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" in deploy
+
+
+def test_the_frontend_gets_the_two_addresses_and_stops_when_one_is_missing():
+    deploy = function("step_deploy")
+    frontend = deploy[deploy.index("if (( DEPLOY_UI )); then") :]
+    assert "@FEED_URL=${feed_url}@ENTRY_URL=${entry_url}" in frontend
+    # Both are read before the deploy, and ``service_url`` stops on an empty one.
+    for variable, service in (("feed_url", "linkcast-feed-"), ("entry_url", "linkcast-entry-")):
+        read = frontend.index(f'{variable}=$(service_url "{service}${{ENVIRONMENT}}")')
+        assert read < frontend.index("deploy_ui_service ui ")
+    assert '[[ -n $url ]] || die' in function("service_url")
+
+
+AUDIENCE = """
+die() { printf '%s\\n' "$*" >&2; exit 1; }
+gcloud() { printf '%s\\n' "$NUMBER"; }
+ENVIRONMENT=dev REGION=europe-west1 PROJECT_ID=p
+"""
+
+
+@pytest.mark.parametrize("number, audience", [
+    ("123456", "/projects/123456/locations/europe-west1/services/linkcast-ui-dev"),
+    ("", None), ("p-1", None), ("12 34", None),
+])
+def test_the_audience_holds_the_numeric_project_number_and_nothing_else_is_printed(number, audience):
+    program = AUDIENCE + function("iap_audience") + "\n}\niap_audience\n"
+    result = subprocess.run(
+        ["bash", "-c", program], capture_output=True, text=True, env={"NUMBER": number, "PATH": "/usr/bin:/bin"}
+    )
+    if audience:
+        assert (result.returncode, result.stdout) == (0, audience)
+    else:
+        assert result.returncode == 1 and result.stdout == ""
+        assert not number or number not in result.stderr

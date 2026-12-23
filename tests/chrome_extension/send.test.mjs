@@ -29,7 +29,7 @@ const UNKNOWN = "No valid answer from LinkCast; the link may have been received"
 const ANSWERS = [
   [202, "sent", "Sent to LinkCast"],
   [400, "rejected", "This address was not accepted"],
-  [401, "unauthorized", "The token was not accepted: check the settings"],
+  [401, "unauthorized", "The sending token was not accepted: check the settings"],
   [429, "limit", "Daily limit reached, the link was not sent"],
   [503, "unavailable", "LinkCast could not start the episode, try again"],
   [200, "unknown", UNKNOWN],
