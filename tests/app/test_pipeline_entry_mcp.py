@@ -44,7 +44,8 @@ def world(monkeypatch):
     w.store = FakeFirestore()
     add_user(w.store, ALICE, sending_token="alice-own", service_sending_token=SECRET)
     add_user(w.store, BOB, sending_token="bob-own")
-    monkeypatch.setattr(entry_main, "find_user", lambda env, token: users.find(w.store, env, "sending", token))
+    # The client is faked, so find_user of the entry runs as it is.
+    monkeypatch.setattr("google.cloud.firestore.Client", lambda: w.store)
 
     def count_link(document, limit, record=None):
         w.counter_calls += 1

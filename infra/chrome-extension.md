@@ -54,7 +54,7 @@ Then, on `chrome://extensions`, click the reload button of LinkCast. The setting
 
 ## Extension 5: Rotation
 
-After your sending token is replaced ([users.md](users.md), "A leaked token"), the old token gets "The token was not accepted". Repeat [Settings](#extension-2-settings): the address stays, type the new token and click "Save".
+After your sending token is deleted ([users.md](users.md), "A leaked token"), it gets "The token was not accepted". The maintainer then uses the value of the secret `API_SECRET_NAME` in its place: repeat [Settings](#extension-2-settings), where the address stays, type that value and click "Save".
 
 ## Extension 6: Removal
 

@@ -772,10 +772,11 @@ def user_add(args, config: Config, build_clients, run) -> int:
             )
             return 1
     hashes = {field: users.hash_token(value) for field, value in tokens.items()}
+    from google.api_core.exceptions import Conflict  # the real client raises a subclass, AlreadyExists
     try:
         users.create(database, env, address, hashes, datetime.now(timezone.utc))
     except Exception as error:  # noqa: BLE001 - no entry: the same command runs again
-        if type(error).__name__ == "Conflict":
+        if isinstance(error, Conflict):
             print(f"linkcast-ctl: {exists}", file=sys.stderr)
         else:
             print(

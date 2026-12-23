@@ -1540,7 +1540,7 @@ def test_the_three_real_clients_get_the_same_credentials(monkeypatch):
 
 # --- users (#260) ----------------------------------------------------------
 
-from google.api_core.exceptions import Conflict  # noqa: E402
+from google.api_core.exceptions import AlreadyExists  # noqa: E402
 from google.cloud.firestore_v1 import DELETE_FIELD  # noqa: E402
 
 from linkcast.pipeline.entry import users as user_entries  # noqa: E402
@@ -1559,7 +1559,7 @@ class UserRef:
 
     def create(self, data):
         if self.id in self.db.documents:
-            raise Conflict("exists")
+            raise AlreadyExists("exists")
         self.db.order.append("entry")
         self.db.documents[self.id] = dict(data)
 
@@ -1669,6 +1669,18 @@ def test_user_add_refuses_a_user_that_exists_and_changes_no_secret(cloud, capsys
     assert cloud.main("user", "add", ADDRESS, "--env", "dev", "--service-tokens") == 1
     assert "exists already" in capsys.readouterr().err
     assert entry_of(cloud) == before and cloud.secrets == {}
+
+
+def test_a_user_created_meanwhile_is_reported_as_existing(cloud, capsys, monkeypatch):
+    cloud.main("user", "add", PERSON, "--env", "dev")
+    before = dict(entry_of(cloud))
+    capsys.readouterr()
+    # The check finds no entry, then the creation meets the one made meanwhile.
+    monkeypatch.setattr(UserRef, "get", lambda self: FakeDocumentSnapshot(None))
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 1
+    err = capsys.readouterr().err
+    assert "exists already" in err and "again" not in err
+    assert entry_of(cloud) == before
 
 
 def test_a_revoked_user_exists_too(cloud):

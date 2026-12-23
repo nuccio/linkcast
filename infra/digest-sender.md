@@ -27,7 +27,7 @@ pbpaste > ~/.config/linkcast/api-secret-dev
 chmod 600 ~/.config/linkcast/api-secret-dev
 ```
 
-To replace a lost or leaked token, see [users.md](users.md), "A leaked token".
+For a lost or leaked sending token, see [users.md](users.md), "A leaked token": you delete it, and the maintainer then uses the value of the secret `API_SECRET_NAME` in its place.
 
 ## Digest 3: Entry address file
 
@@ -76,11 +76,11 @@ The task needs permission to run `scripts/send-link.sh` and nothing else in the 
 
 ## Digest 7: Accepted risk
 
-The digest task reads untrusted web pages and has write access to the local checkout, so a prompt injection could make it alter the script. The impact is bounded: the script can only add links to the entry within the daily limit of #14. If the secret leaks, it is revoked as described in #3, then Rotation below is repeated.
+The digest task reads untrusted web pages and has write access to the local checkout, so a prompt injection could make it alter the script. The impact is bounded: the script can only add links to the entry within the daily limit of #14. If the token leaks, delete it ([users.md](users.md), "A leaked token"), then follow Rotation below.
 
 ## Digest 8: Rotation
 
-After a new version of the secret (#3), repeat the Secret file step. The old value then gets `401`. If the Chrome extension is installed, give it the new token too: [chrome-extension.md](chrome-extension.md#extension-5-rotation).
+After your sending token is deleted ([users.md](users.md), "A leaked token"), it gets `401`. The maintainer then uses the value of the secret `API_SECRET_NAME` in its place: repeat the Secret file step with it. If the Chrome extension is installed, give it that value too: [chrome-extension.md](chrome-extension.md#extension-5-rotation).
 
 ## Digest 9: Removal
 

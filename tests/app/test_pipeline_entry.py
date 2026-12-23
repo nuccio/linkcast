@@ -37,8 +37,8 @@ def store(monkeypatch):
         "20261222-190512-nouser": {"environment": "dev"},
         "20261222-190512-proddd": {"environment": "prod", "user": ALICE},
     }
-    monkeypatch.setattr(entry_main, "find_user", lambda env, token: users.find(store, env, "sending", token))
-    monkeypatch.setattr(entry_main, "read_link", lambda link_id: store.collection("links").document(link_id).get(**users.call_options()).to_dict())
+    # The client is faked, so find_user and read_link of the entry run as they are.
+    monkeypatch.setattr("google.cloud.firestore.Client", lambda: store)
     return store
 
 
@@ -504,11 +504,15 @@ def test_firestore_down_is_503_and_counts_and_starts_nothing(store, started, cou
     assert started == [] and counters == {}
 
 
-def test_a_link_that_cannot_be_read_is_503(monkeypatch, started, counters):
-    def broken(link_id):
-        raise RuntimeError("secret detail")
+def test_a_link_that_cannot_be_read_is_503(store, monkeypatch, started, counters):
+    collection = store.collection
 
-    monkeypatch.setattr(entry_main, "read_link", broken)
+    def broken(name):
+        if name == "links":
+            raise RuntimeError("secret detail")
+        return collection(name)
+
+    monkeypatch.setattr(store, "collection", broken)
     assert post(RETRY, "/retry") == ({"error": "could not check the token"}, 503)
     assert started == [] and counters == {}
 

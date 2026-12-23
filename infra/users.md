@@ -42,7 +42,12 @@ It applies at the next link. The most the environment can process in a day is th
 
 ## A leaked token
 
-- **An own token:** in the Firestore console, delete its field (`feed_token` or `sending_token`) from the entry of the user. It stops at once. The maintainer can use the service token meanwhile.
+- **An own token:** in the Firestore console, delete its field (`feed_token` or `sending_token`) from the entry of the user. It stops at once, and no command gives a new one until #262. Until then the maintainer uses the service token in its place: for the podcast app, the address that `scripts/feed-url.sh` copies; for the senders, the value of the secret `API_SECRET_NAME`, which this copies without printing it. A second user gets a new token with #262.
+
+  ```bash
+  gcloud secrets versions access latest --secret="$API_SECRET_NAME" --project "$PROJECT_ID" | pbcopy
+  ```
+
 - **A service token:** delete its field (`service_feed_token` or `service_sending_token`). Add a new random value to the secret ([setup.md](setup.md#regenerating-the-token) has the command), then write its hash in the field. This command prints the hash, which is not a secret; set `SECRET` to the name of one of the two secrets:
 
   ```bash

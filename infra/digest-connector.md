@@ -1,6 +1,6 @@
 # Runbook: the digest connector (#200)
 
-The digest task of the Claude app hands its links to LinkCast through a personal custom connector of the maintainer's Claude account. The connector calls `POST /mcp` of the entry function `linkcast-entry-<env>`, with the API secret as `Authorization: Bearer`, the header the entry already checks. The route has one tool, `send_links`, which takes a list of items (`url` and an optional `brief`), at most `DIGEST_MAX_ITEMS` (`config/<env>.env`), and answers one line per item: `started` with the execution id, `duplicate`, `rejected: <reason>`, `limit_reached` or `error`. Each item counts against the same daily limit as `POST /links`; a URL already accepted the same day (Europe/Rome) is skipped, recorded in the Firestore collection `digest_links` (a hash of the URL, never the URL). **The maintainer runs this runbook by hand**, from their own terminal and their Claude account. Sessions never run it, and never read or change the digest task.
+The digest task of the Claude app hands its links to LinkCast through a personal custom connector of the maintainer's Claude account. The connector calls `POST /mcp` of the entry function `linkcast-entry-<env>`, with the user's sending token as `Authorization: Bearer`, the header the entry already checks. The route has one tool, `send_links`, which takes a list of items (`url` and an optional `brief`), at most `DIGEST_MAX_ITEMS` (`config/<env>.env`), and answers one line per item: `started` with the execution id, `duplicate`, `rejected: <reason>`, `limit_reached` or `error`. Each item counts against the same daily limit as `POST /links`; a URL already accepted the same day (Europe/Rome) is skipped, recorded in the Firestore collection `digest_links` (a hash of the URL, never the URL). **The maintainer runs this runbook by hand**, from their own terminal and their Claude account. Sessions never run it, and never read or change the digest task.
 
 The commands are for `dev`; `prod` gets its own connector, with its own address and token, in a later issue. Load the variables as [setup.md](setup.md#loading-the-variables) says.
 
@@ -35,4 +35,4 @@ If your Claude account belongs to a Team or Enterprise organisation, an Owner ad
 
 ## Revoking the token
 
-Replace the sending token as in [users.md](users.md), "A leaked token", then remove the connector and add it again with the new value. No deploy is needed.
+Delete the sending token ([users.md](users.md), "A leaked token"). The maintainer then uses the value of the secret `API_SECRET_NAME` in its place: remove the connector and add it again with it. No deploy is needed.

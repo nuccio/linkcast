@@ -101,7 +101,7 @@ Each link is its own execution, started only within the daily limit. A step serv
 | `FEED_SA` | `roles/storage.objectViewer` | the feed bucket: contents under `<env>/`; the listing covers the whole bucket |
 | `FEED_SA` | `roles/datastore.viewer` | the project (read-only: `users`, `links`) |
 | `UI_SA` | `roles/run.invoker` | `linkcast-ui-api-<env>` only; it has no other role |
-| `UI_API_SA` | `roles/datastore.user` | the project (`links`) |
+| `UI_API_SA` | `roles/datastore.user` | the project (`users`, `links`) |
 | `UI_API_SA` | `roles/storage.objectUser` | the pipeline bucket, `<env>/` only, with listing; the feed bucket, `<env>/` only |
 | `UI_API_SA` | `roles/secretmanager.secretAccessor` | the secret `API_SECRET_NAME` |
 | The IAP service agent | `roles/run.invoker` | `linkcast-ui-<env>` |

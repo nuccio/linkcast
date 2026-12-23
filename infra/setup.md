@@ -27,7 +27,7 @@ The variables of `gcp.env`:
 | `BUCKET_NAME` | A globally unique bucket name you choose (used in step 5) |
 | `PIPELINE_BUCKET` | The bucket of the pipeline, see [pipeline.md](pipeline.md) |
 
-Two more values are read from GCP into the shell and are never written in a file: `FEED_TOKEN` (step 7) and `SERVICE_URL` (step 10). The image of step 9 has no variable: its address is `${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1`.
+Two more values are read from GCP into the shell and are never written in a file: `FEED_TOKEN` and `SERVICE_URL` (both in step 10). The image of step 9 has no variable: its address is `${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1`.
 
 ### Loading the variables
 
@@ -118,7 +118,7 @@ printf '%s\n' 'resource.type="cloud_run_revision"' 'resource.labels.service_name
 
 An equivalent form of the last line is `log_id("run.googleapis.com/requests")`.
 
-Expected: the exclusion is listed on the `_Default` sink, enabled. The service's own one-line logs (route, status, size, user agent; never the path) are in a different log and are not excluded. If this step is missed and the service has already been used, the token is in the logs: regenerate it (see "Regenerating the token").
+Expected: the exclusion is listed on the `_Default` sink, enabled. The service's own one-line logs (route, status, size, user agent; never the path) are in a different log and are not excluded. If this step is missed and the service has already been used, the token is in the logs: delete it ([users.md](users.md), "A leaked token").
 
 ### Addresses sent to the web page
 
@@ -468,7 +468,7 @@ It reads the address of `linkcast-feed-<env>` from Cloud Run and the secret `FEE
 
 ## Regenerating the token
 
-This replaces the maintainer's feed service token. A user's own token is replaced as in [users.md](users.md), "A leaked token". Add a new random version of the secret:
+This replaces the maintainer's feed service token. For a user's own token see [users.md](users.md), "A leaked token". Add a new random version of the secret:
 
 ```bash
 python3 -c "import secrets; print(secrets.token_urlsafe(32), end='')" \
@@ -481,7 +481,7 @@ Then write its hash in the field `service_feed_token` of your entry, in the Fire
 gcloud secrets versions access latest --secret="$FEED_TOKEN_SECRET" | shasum -a 256
 ```
 
-The old address stops working at once, with no deploy: Castamatic must be subscribed again. Before running the checks of step 11 again, read the new token into the shell variable:
+The old service token stops working at once, with no deploy. Before running the checks of step 11 again, read the new token into the shell variable:
 
 ```bash
 FEED_TOKEN=$(gcloud secrets versions access latest --secret="$FEED_TOKEN_SECRET")

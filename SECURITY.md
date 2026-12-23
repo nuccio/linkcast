@@ -28,7 +28,7 @@ The page (#15) lists, adds, retries, plays and deletes the links of the maintain
 ## The tokens
 
 - The code makes every token from 256 random bits. `linkcast-ctl user add` shows a user's two tokens once; the maintainer's two service tokens are also in Secret Manager, never in the repository, in the logs, in an issue or in a pull request. The runbooks use placeholders only.
-- Every token is checked by its hash, at every request, so a revoked user is refused at once. A wrong token, a missing one, an unknown address and the files of another user get the same `404` from the feed service, and `401` from the entry. If Firestore cannot be read, the answer is `503`.
+- Every token is checked by its hash, at every request, so a revoked user is refused at once. The feed service gives the same `404` for a wrong token, a missing one, an unknown address and the files of another user. The entry answers `401` to a wrong or missing token. If Firestore cannot be read, the answer is `503`.
 - The Cloud Run services of the feed and of the entry allow unauthenticated calls (`roles/run.invoker` for `allUsers`) because a podcast app cannot log in. The token is the protection, and the bucket stays private.
 - A leaked token is removed by hand: [infra/users.md](infra/users.md), "A leaked token".
 
