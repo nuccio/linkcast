@@ -20,7 +20,7 @@ A feed token never sends links, and a sending token never reads a feed. Firestor
 
 ## A new user
 
-In `dev`, give their Google account access to the page. Type the address when asked, then send them the address of the page:
+In `dev`, give their Google account access to the page. Type the address when asked, then send them the address of the page. The command needs one API, [enabled once](ui.md#before-block-a-the-api):
 
 ```bash
 printf 'Address: '; read -r NEW_USER; gcloud iap web add-iam-policy-binding --project "$PROJECT_ID" --region="$REGION" --resource-type=cloud-run --service=linkcast-ui-dev --member="user:$NEW_USER" --role=roles/iap.httpsResourceAccessor

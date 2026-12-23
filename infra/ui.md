@@ -8,10 +8,10 @@ set -a; source gcp.env; source config/dev.env; set +a
 
 ## Round 1: the maintainer, after the merge
 
-Enable IAP and create the two accounts:
+Enable IAP and the Cloud Resource Manager API, which `gcloud iap web` needs, and create the two accounts:
 
 ```bash
-gcloud services enable iap.googleapis.com --project "$PROJECT_ID"
+gcloud services enable iap.googleapis.com cloudresourcemanager.googleapis.com --project "$PROJECT_ID"
 gcloud iam service-accounts create "$UI_SA" --project "$PROJECT_ID" --display-name="LinkCast UI (dev)"
 gcloud iam service-accounts create "$UI_API_SA" --project "$PROJECT_ID" --display-name="LinkCast UI backend (dev)"
 ```
@@ -110,6 +110,14 @@ Before the merge, M confirms two things, which GitHub does not record: the rollo
 - The feed service and the workflow do not change and are not deployed.
 - **If step 3 opens on the welcome**, your entry in `users` has another address than the one IAP gives. Stop there: the old entry is intact.
 - **The second account must have no entry in `users`.** The one used in block C of #260 has one, so it would open on the list. Use another account.
+
+### Before block A: the API
+
+`gcloud iap web` needs the Cloud Resource Manager API. On a project set up before this change, enable it once. It is safe to repeat.
+
+```bash
+gcloud services enable cloudresourcemanager.googleapis.com --project "$PROJECT_ID"
+```
 
 ### Block A: who is admitted
 

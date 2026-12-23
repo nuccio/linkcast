@@ -45,7 +45,7 @@ The resources exist only once the maintainer has run the runbook; this page does
 
 The core workflow adds a bucket and a BigQuery dataset, shared by the environments, and for each environment three service accounts (`ENTRY_SA`, `WORKFLOW_SA`, `STEP_SA`, named in `config/<env>.env`), a Workflows workflow `linkcast-episode-<env>`, a Cloud Run function `linkcast-entry-<env>` and five Cloud Run services `linkcast-step-<step>-<env>`. The pipeline bucket deletes its objects 30 days after they were created. The design is in [`docs/core-workflow.md`](core-workflow.md) and the steps the maintainer runs by hand are in [`infra/pipeline.md`](../infra/pipeline.md).
 
-The web page of #15 adds, in `dev` only: the services `linkcast-ui-dev` (behind Identity-Aware Proxy, API `iap.googleapis.com`, one OAuth client, for the accounts the maintainer admits) and `linkcast-ui-api-dev` (private), their accounts `UI_SA` and `UI_API_SA`, and the images `linkcast-ui` and `linkcast-ui-api` in the repository `linkcast`. No instance runs when the page is not used. Steps: [`infra/ui.md`](../infra/ui.md).
+The web page of #15 adds, in `dev` only: the services `linkcast-ui-dev` (behind Identity-Aware Proxy, APIs `iap.googleapis.com` and `cloudresourcemanager.googleapis.com` (for `gcloud iap web`), one OAuth client, for the accounts the maintainer admits) and `linkcast-ui-api-dev` (private), their accounts `UI_SA` and `UI_API_SA`, and the images `linkcast-ui` and `linkcast-ui-api` in the repository `linkcast`. No instance runs when the page is not used. Steps: [`infra/ui.md`](../infra/ui.md).
 
 ## The agents' account
 
