@@ -5,6 +5,7 @@ Firestore and BigQuery clients and the ``gcloud`` runner are fakes.
 """
 
 import importlib.util
+import io
 import json
 import os
 import re
@@ -1616,9 +1617,26 @@ class Cloud:
         self.page, self.page_error = PAGE, ""
         # What admitting an address in IAP answers: an error text makes it fail.
         self.access_error, self.accesses = "", []
+        # Who the policy of the page admits; an error text makes reading it fail.
+        self.members, self.policy_error, self.policy_reads = ["user:other@example.com"], "", []
+        # What ``pbcopy`` got, and how it fails: "missing" or an exit code.
+        self.clipboard, self.clipboard_failure = [], None
 
     def run(self, argv, input=None, **options):
         self.argv.append(argv)
+        if argv == ["pbcopy"]:
+            if self.clipboard_failure == "missing":
+                raise FileNotFoundError("pbcopy")
+            if self.clipboard_failure:
+                return subprocess.CompletedProcess(argv, self.clipboard_failure, "", "")
+            self.clipboard.append(input)
+            return subprocess.CompletedProcess(argv, 0, "", "")
+        if argv[1:4] == ["iap", "web", "get-iam-policy"]:
+            self.policy_reads.append(argv)
+            if self.policy_error:
+                return subprocess.CompletedProcess(argv, 1, "", self.policy_error)
+            bindings = [{"role": "roles/iap.httpsResourceAccessor", "members": self.members}]
+            return subprocess.CompletedProcess(argv, 0, json.dumps({"bindings": bindings}), "")
         if argv[1:4] == ["run", "services", "describe"]:
             url = FEED_URL
             if argv[4].startswith("linkcast-ui-"):
@@ -1631,6 +1649,7 @@ class Cloud:
                 return subprocess.CompletedProcess(argv, 1, "", self.access_error)
             self.order.append("access")
             self.accesses.append(argv)
+            self.members.append(f"user:{ADDRESS}")
             # gcloud prints the whole policy, with the addresses of the others.
             return subprocess.CompletedProcess(argv, 0, POLICY, "Updated IAM policy.")
         assert argv[1:4] == ["secrets", "versions", "add"] and "--data-file=-" in argv
@@ -1669,7 +1688,8 @@ def entry_of(cloud):
 
 def printed_tokens(out):
     feed = re.search(rf"{FEED_URL}/feed/([A-Za-z0-9_-]+)/feed.xml", out).group(1)
-    sending = re.search(r"sending token: (\S+)", out).group(1)
+    # On a line of its own in the email, after a label otherwise.
+    sending = re.search(r"(?:sending token: |^)([A-Za-z0-9_-]{43})$", out, re.MULTILINE).group(1)
     return feed, sending
 
 
@@ -1744,7 +1764,7 @@ def test_user_add_dry_run_makes_the_checks_and_writes_nothing(cloud, capsys):
     assert "Dry run" in capsys.readouterr().out
     assert cloud.database.documents == {} and cloud.secrets == {}
     cloud.main("user", "add", PERSON, "--env", "dev")
-    assert cloud.main("user", "add", PERSON, "--env", "dev", "--dry-run") == 1
+    assert cloud.main("user", "add", PERSON, "--env", "dev", "--service-tokens", "--dry-run") == 1
 
 
 @pytest.mark.parametrize("address", ["person", "person@example", "a b@example.com", ""])
@@ -1875,8 +1895,12 @@ def test_a_failure_after_the_access_says_that_the_page_is_open_to_the_address(cl
 def test_user_add_with_no_page_gives_no_access_and_says_so(cloud, capsys):
     cloud.page_error = NOT_FOUND
     assert cloud.main("user", "add", PERSON, "--env", "dev") == 0
-    assert cloud.accesses == []
-    assert "No access to a web page was given: dev has none." in capsys.readouterr().out
+    assert cloud.accesses == [] and cloud.clipboard == []
+    out = capsys.readouterr().out
+    assert "No access to a web page was given: dev has none." in out
+    assert "sending token: " in out and "Oggetto" not in out
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 1
+    assert "exists already" in capsys.readouterr().err and cloud.policy_reads == []
 
 
 @pytest.mark.parametrize("page_error, line", [
@@ -1887,13 +1911,6 @@ def test_user_add_dry_run_names_the_access_and_gives_none(cloud, capsys, page_er
     cloud.page_error = page_error
     assert cloud.main("user", "add", PERSON, "--env", "dev", "--dry-run") == 0
     assert line in capsys.readouterr().out
-    assert cloud.accesses == []
-
-
-def test_user_add_of_a_user_that_exists_gives_no_access(cloud):
-    cloud.main("user", "add", PERSON, "--env", "dev")
-    cloud.accesses.clear()
-    assert cloud.main("user", "add", PERSON, "--env", "dev") == 1
     assert cloud.accesses == []
 
 
@@ -1962,3 +1979,188 @@ def test_reset_leaves_the_users_alone():
     for part in ctl.PARTS:
         ctl.PLANNERS[part]("dev", ctl.load_config(ENVIRON), clients).delete()
     assert db.docs["users"] == {"dev-abc": {"state": "active"}}
+
+
+# --- the invitation email (#269) -------------------------------------------
+
+
+def state_of(cloud):
+    return (
+        dict(entry_of(cloud)), dict(cloud.database.links), dict(cloud.secrets),
+        list(cloud.bucket.writes), list(cloud.accesses), list(cloud.clipboard),
+    )
+
+
+def existing(cloud, capsys):
+    """A user who is there already and cannot open the page."""
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 0
+    cloud.members.remove(f"user:{ADDRESS}")
+    cloud.accesses.clear()
+    cloud.clipboard.clear()
+    capsys.readouterr()
+
+
+def test_user_add_prints_and_copies_the_invitation_email(cloud, capsys):
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 0
+    out = capsys.readouterr().out
+    (email,) = cloud.clipboard
+    assert email in out and email.startswith("Oggetto: ")
+    feed, sending = printed_tokens(out)
+    lines = email.splitlines()
+    # Each value is alone on its line, so no punctuation becomes part of a link.
+    for value in (f"{FEED_URL}/feed/{feed}/feed.xml", PAGE, sending):
+        assert lines.count(value) == 1
+    assert out.count(sending) == 1 and out.count(feed) == 1
+    assert "{" not in email and "feed address:" not in out and "sending token: " not in out
+
+
+def test_the_values_of_the_email_are_in_no_argument_and_no_file(cloud, capsys, monkeypatch):
+    real_open, written = io.open, []
+
+    def watching_open(file, mode="r", *args, **kwargs):
+        if set(mode) & set("wax+"):
+            written.append(file)
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(io, "open", watching_open)
+    monkeypatch.setattr("builtins.open", watching_open)
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 0
+    feed, sending = printed_tokens(capsys.readouterr().out)
+    assert written == []
+    for argv in cloud.argv:
+        assert not any(value in part for value in (feed, sending, PAGE) for part in argv)
+    assert ["pbcopy"] in cloud.argv
+
+
+@pytest.mark.parametrize("failure", ["missing", 1])
+def test_a_clipboard_that_fails_gives_one_line_and_success(cloud, capsys, failure):
+    cloud.clipboard_failure = failure
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 0
+    captured = capsys.readouterr()
+    assert printed_tokens(captured.out) and "Oggetto" in captured.out
+    assert len(captured.err.splitlines()) == 1 and "clipboard" in captured.err
+
+
+@pytest.mark.parametrize("failure", ["access", "entry"])
+def test_no_email_when_the_user_is_not_created(cloud, capsys, failure):
+    if failure == "access":
+        cloud.access_error = "ERROR: (gcloud.iap.web.add-iam-policy-binding) no\n"
+    else:
+        cloud.bucket.fail = {".mp3"}
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 1
+    assert "Oggetto" not in capsys.readouterr().out and cloud.clipboard == []
+
+
+def test_a_user_that_exists_without_the_access_gets_it_and_nothing_else(cloud, capsys):
+    existing(cloud, capsys)
+    before = state_of(cloud)
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 0
+    assert len(cloud.accesses) == 1 and f"--member=user:{ADDRESS}" in cloud.accesses[0]
+    assert state_of(cloud) == (*before[:4], cloud.accesses, [])
+    captured = capsys.readouterr()
+    assert "Gave the address access" in captured.out and "No email" in captured.out
+    assert "Oggetto" not in captured.out and "other@example.com" not in captured.out + captured.err
+    assert cloud.policy_reads[-1] == [
+        "gcloud", "iap", "web", "get-iam-policy",
+        "--project", "proj-x", "--region", "europe-west1",
+        "--resource-type=cloud-run", "--service=linkcast-ui-dev",
+        "--format=json", "--quiet",
+    ]
+
+
+def test_a_user_that_exists_with_the_access_changes_nothing(cloud, capsys):
+    cloud.main("user", "add", PERSON, "--env", "dev")
+    cloud.members[-1] = f"user:{PERSON}"  # the case of the policy does not matter
+    capsys.readouterr()
+    before = state_of(cloud)
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 0
+    captured = capsys.readouterr()
+    assert "can open the page" in captured.out and "nothing changed" in captured.out
+    assert "other@example.com" not in captured.out + captured.err
+    assert state_of(cloud) == before
+
+
+def test_another_role_or_another_member_is_not_the_access(cloud, capsys, monkeypatch):
+    existing(cloud, capsys)
+    policy = {"bindings": [
+        {"role": "roles/owner", "members": [f"user:{ADDRESS}"]},
+        {"role": "roles/iap.httpsResourceAccessor", "members": [f"user:x{ADDRESS}"]},
+    ]}
+    real = cloud.run
+
+    def run(argv, **options):
+        if argv[1:4] == ["iap", "web", "get-iam-policy"]:
+            return subprocess.CompletedProcess(argv, 0, json.dumps(policy), "")
+        return real(argv, **options)
+
+    monkeypatch.setattr(cloud, "run", run)
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 0
+    assert len(cloud.accesses) == 1
+
+
+@pytest.mark.parametrize("dry_run", [[], ["--dry-run"]])
+def test_a_revoked_user_is_refused_before_any_call_to_iap(cloud, capsys, dry_run):
+    existing(cloud, capsys)
+    entry_of(cloud)["state"] = "revoked"
+    cloud.argv.clear()
+    cloud.policy_reads.clear()
+    before = state_of(cloud)
+    assert cloud.main("user", "add", PERSON, "--env", "dev", *dry_run) == 1
+    captured = capsys.readouterr()
+    assert "revoked" in captured.err and "reopen" not in captured.err and captured.out == ""
+    assert state_of(cloud) == before and cloud.policy_reads == []
+    assert not any(argv[1:2] == ["iap"] for argv in cloud.argv)
+
+
+@pytest.mark.parametrize("error", ["ERROR: (gcloud.iap.web.get-iam-policy) PERMISSION_DENIED\n", None])
+def test_a_policy_that_cannot_be_read_changes_nothing(cloud, capsys, monkeypatch, error):
+    existing(cloud, capsys)
+    if error:
+        cloud.policy_error = error
+    else:
+        real = cloud.run
+
+        def run(argv, **options):
+            if argv[1:4] == ["iap", "web", "get-iam-policy"]:
+                return subprocess.CompletedProcess(argv, 0, "not json other@example.com", "")
+            return real(argv, **options)
+
+        monkeypatch.setattr(cloud, "run", run)
+    before = state_of(cloud)
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 1
+    err = capsys.readouterr().err
+    assert ("PERMISSION_DENIED" if error else "did not return a policy") in err
+    assert "other@example.com" not in err
+    assert state_of(cloud) == before
+
+
+def test_an_access_refused_for_a_user_that_exists_changes_nothing(cloud, capsys):
+    existing(cloud, capsys)
+    cloud.access_error = "ERROR: (gcloud.iap.web.add-iam-policy-binding) no such account\n"
+    before = state_of(cloud)
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 1
+    captured = capsys.readouterr()
+    assert "no such account" in captured.err and "nothing changed" in captured.err.lower()
+    assert state_of(cloud) == before
+
+
+def test_a_dry_run_for_a_user_that_exists_names_the_access_and_gives_none(cloud, capsys):
+    existing(cloud, capsys)
+    before = state_of(cloud)
+    assert cloud.main("user", "add", PERSON, "--env", "dev", "--dry-run") == 0
+    assert "would give the address access" in capsys.readouterr().out
+    assert state_of(cloud) == before
+
+
+@pytest.mark.parametrize("flags, named", [([], True), (["--service-tokens"], False)])
+def test_a_dry_run_says_that_it_would_prepare_the_email(cloud, capsys, flags, named):
+    assert cloud.main("user", "add", PERSON, "--env", "dev", "--dry-run", *flags) == 0
+    assert ("would prepare the invitation email" in capsys.readouterr().out) == named
+    assert cloud.clipboard == []
+
+
+def test_the_service_tokens_come_with_no_email(cloud, capsys):
+    assert cloud.main("user", "add", PERSON, "--env", "dev", "--service-tokens") == 0
+    out = capsys.readouterr().out
+    assert "feed address: " in out and "sending token: " in out
+    assert "Oggetto" not in out and cloud.clipboard == []

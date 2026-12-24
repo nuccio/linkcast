@@ -1,0 +1,18 @@
+Oggetto: Il tuo accesso a LinkCast
+
+Ciao!
+Ti ho dato accesso a LinkCast, che trasforma gli articoli in episodi da ascoltare nella tua app di podcast.
+
+1. Aggiungi questo indirizzo alla tua app di podcast:
+{feed_address}
+Trovi già l'episodio di benvenuto.
+2. Apri la pagina di LinkCast ed entra con l'account Google a cui ho mandato questa email:
+{page_address}
+3. Incolla l'indirizzo di un articolo: dopo qualche minuto lo ascolti nell'app.
+
+Per inviare articoli da Chrome o da Claude, segui le istruzioni in "Connections", nella pagina. Ti servirà questo token:
+{sending_token}
+
+L'indirizzo del feed e il token sono personali: non condividerli. Se li perdi, puoi rigenerarli in "Connections".
+
+Buon ascolto!

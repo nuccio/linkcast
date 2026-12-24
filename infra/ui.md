@@ -16,7 +16,7 @@ gcloud iam service-accounts create "$UI_SA" --project "$PROJECT_ID" --display-na
 gcloud iam service-accounts create "$UI_API_SA" --project "$PROJECT_ID" --display-name="LinkCast UI backend (dev)"
 ```
 
-The roles of the backend: Firestore, the files of `dev/` in the two buckets and, to read only, the template in `welcome/` of the feed bucket. It reads no secret. The frontend has no role on the project. An account that IAP admits gets its own list, feed and tokens, and can use up to the daily limit at your cost. `linkcast-ctl user add` admits an account and creates its user ([users.md](users.md), "A new user").
+The roles of the backend: Firestore, the files of `dev/` in the two buckets and, to read only, the template in `welcome/` of the feed bucket. It reads no secret. The frontend has no role on the project. An account that IAP admits gets its own list, feed and tokens, and can use up to the daily limit at your cost. `linkcast-ctl user add` admits an account, creates its user and prepares their invitation email ([users.md](users.md), "A new user"); for a user without access it only admits them.
 
 ```bash
 gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/datastore.user --condition=None
