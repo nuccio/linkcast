@@ -283,3 +283,30 @@ def test_no_colour_is_outside_the_list():
     css = re.sub(r"/\*.*?\*/", "", static("site.css"), flags=re.DOTALL)
     root = css[css.index(":root {") : css.index("}", css.index(":root {"))]
     assert not re.findall(r"#[0-9A-Fa-f]{3,8}\b", css.replace(root, ""))
+
+
+# ---------------------------------------------------------------- hosting
+
+
+def hosting() -> dict:
+    return json.loads((WEBSITE / "firebase.json").read_text(encoding="utf-8"))["hosting"]
+
+
+def test_a_deploy_builds_the_site_and_publishes_only_it():
+    assert hosting()["public"] == "dist"
+    assert hosting()["predeploy"] == "python3 build.py"
+
+
+def test_the_browser_is_told_to_load_only_from_the_site():
+    (rule,) = hosting()["headers"]
+    assert rule["source"] == "**"
+    policy = {header["key"]: header["value"] for header in rule["headers"]}["Content-Security-Policy"]
+    rules = dict(part.strip().split(" ", 1) for part in policy.split(";"))
+    assert rules["default-src"] == "'none'"
+    assert set(rules.values()) == {"'none'", "'self'"}
+
+
+def test_terraform_describes_the_same_site():
+    code = (ROOT / "infra" / "terraform" / "prod" / "website.tf").read_text(encoding="utf-8")
+    assert re.findall(r'site_id\s*=\s*"([^"]+)"', code) == [hosting()["site"]]
+    assert builder.ADDRESS == "https://linkcast.it"

@@ -142,18 +142,42 @@ def test_firestore_has_its_own_delete_protection():
 # ---------------------------------------------------------------- versions
 
 
-def test_terraform_and_the_provider_are_pinned_to_one_version():
+def test_terraform_and_the_providers_are_pinned_to_one_version():
     main = (PROD / "main.tf").read_text(encoding="utf-8")
     assert re.search(r'required_version\s*=\s*"= 1\.17\.3"', main)
-    assert re.search(r'version\s*=\s*"= 8\.12\.0"', main)
+    assert len(re.findall(r'^\s*version\s*=\s*"= 8\.12\.0"', main, re.MULTILINE)) == 2
 
 
-def test_the_lock_file_has_the_provider_for_the_two_platforms():
+def test_the_lock_file_has_the_providers_for_the_two_platforms():
     lock = LOCK_FILE.read_text(encoding="utf-8")
-    assert 'provider "registry.terraform.io/hashicorp/google"' in lock
-    assert re.search(r'version\s*=\s*"8\.12\.0"', lock)
-    # One "h1" hash for each platform: the Mac (darwin_arm64) and CI (linux_amd64).
-    assert len(re.findall(r'"h1:', lock)) == 2
+    blocks = dict(re.findall(r'^provider "([^"]+)" \{\n(.*?)^\}', lock, flags=re.DOTALL | re.MULTILINE))
+    names = ("google", "google-beta")
+    assert set(blocks) == {f"registry.terraform.io/hashicorp/{name}" for name in names}
+    for block in blocks.values():
+        assert re.search(r'version\s*=\s*"8\.12\.0"', block)
+        # One "h1" hash for each platform: the Mac (darwin_arm64) and CI (linux_amd64).
+        assert len(re.findall(r'"h1:', block)) == 2
+
+
+# ---------------------------------------------------------------- the website (#291)
+
+
+def test_the_website_has_one_address_and_three_redirects():
+    main = resource("google_firebase_hosting_custom_domain", "main")
+    assert re.search(r'custom_domain\s*=\s*"linkcast\.it"', main)
+    assert "redirect_target" not in main
+    redirect = resource("google_firebase_hosting_custom_domain", "redirect")
+    domains = re.search(r"for_each\s*=\s*toset\(\[(.*?)\]\)", redirect, flags=re.DOTALL).group(1)
+    assert re.findall(r'"([^"]+)"', domains) == ["www.linkcast.it", "linkcast.online", "linkcast.org"]
+    assert re.search(
+        r"redirect_target\s*=\s*google_firebase_hosting_custom_domain\.main\.custom_domain", redirect
+    )
+
+
+def test_an_apply_does_not_wait_for_the_dns():
+    for name in ("main", "redirect"):
+        body = resource("google_firebase_hosting_custom_domain", name)
+        assert re.search(r"wait_dns_verification\s*=\s*false", body)
 
 
 def test_the_runbook_enables_early_the_apis_that_the_code_declares():

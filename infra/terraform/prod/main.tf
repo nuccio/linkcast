@@ -9,6 +9,11 @@ terraform {
       source  = "hashicorp/google"
       version = "= 8.12.0"
     }
+    # Only for the website: the resources of Firebase Hosting are not in "google".
+    google-beta = {
+      source  = "hashicorp/google-beta"
+      version = "= 8.12.0"
+    }
   }
 
   # The bucket is named on the command line of "terraform init".
@@ -20,6 +25,13 @@ terraform {
 # The credentials are the token in GOOGLE_OAUTH_ACCESS_TOKEN. With the login of a
 # person the Budget API needs to know the project that makes the request.
 provider "google" {
+  project               = var.PROJECT_ID
+  region                = var.REGION
+  billing_project       = var.PROJECT_ID
+  user_project_override = true
+}
+
+provider "google-beta" {
   project               = var.PROJECT_ID
   region                = var.REGION
   billing_project       = var.PROJECT_ID
