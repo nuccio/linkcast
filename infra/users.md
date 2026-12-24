@@ -20,7 +20,7 @@ A feed token never sends links, and a sending token never reads a feed. Firestor
 
 ## A new user
 
-The address must be their Google account, where the environment has the web page (`dev`). Type it when asked:
+The address must be their Google account, where the environment has the web page. Type it when asked:
 
 ```bash
 printf 'Address: '; read -r NEW_USER; ./linkcast-ctl.sh user add "$NEW_USER" --env dev
@@ -28,7 +28,7 @@ printf 'Address: '; read -r NEW_USER; ./linkcast-ctl.sh user add "$NEW_USER" --e
 
 The command admits the address to the page in IAP, then creates the user. It prints an invitation email in Italian, with the address of the page, the feed address and the sending token, and copies it to the clipboard (#269). Paste it in your mail and send it to that address. The values are shown once, and LinkCast sends nothing. Nothing else is needed by hand for a new user: no `gcloud` command, no role, no deploy. The test user of [`linkcast-ctl verify --env dev`](ctl.md#verifying-dev) has the mark `test_user`: that command creates and removes it, so `user add` is not used for it.
 
-With no page (`prod`) it gives no access and no email, and prints the two values: give them to the user by a private channel. It does the same with `--service-tokens`, where it gives the access. The access needs one API, [enabled in "Round 1" of ui.md](ui.md). `--dry-run` only checks. If it fails, run it again; a message says when the address can already open the page. The user works at once, with no deploy, and their feed holds the welcome episode (#267): [publish its template](ctl.md#the-welcome-episode) first, or the command creates nothing. Its title links to the page of the environment, when there is one. Users created before #267 get none.
+With no page it gives no access and no email, and prints the two values: give them to the user by a private channel. It does the same with `--service-tokens`, where it gives the access. The access needs one API, [enabled in "Round 1" of ui.md](ui.md). `--dry-run` only checks. If it fails, run it again; a message says when the address can already open the page. The user works at once, with no deploy, and their feed holds the welcome episode (#267): [publish its template](ctl.md#the-welcome-episode) first, or the command creates nothing. Its title links to the page of the environment, when there is one. Users created before #267 get none.
 
 From then on the account can use up to `DAILY_EPISODE_LIMIT` links a day, at your cost: see [The limit of a user](#the-limit-of-a-user).
 
@@ -88,4 +88,4 @@ It applies at the next link. The most the environment can process in a day is th
 
 ## A new project
 
-[setup.md](setup.md) and [pipeline.md](pipeline.md) create the two secrets empty and deploy the feed service, then [the welcome episode](ctl.md#the-welcome-episode) is published and `user add --service-tokens` writes the first versions.
+[setup.md](setup.md) and [pipeline.md](pipeline.md) create the two secrets empty and deploy the feed service, then [the welcome episode](ctl.md#the-welcome-episode) is published and `user add --service-tokens` writes the first versions. For `prod`, follow [prod-deploy.md](prod-deploy.md).

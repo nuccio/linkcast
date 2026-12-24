@@ -3,7 +3,7 @@
 # with Cloud Build, deploys it, runs the checks of step 11 of infra/setup.md and
 # cleans up. Run by the maintainer, from their own terminal, for dev or prod; a
 # worker session runs it for dev only, in agents' mode (set when AGENT_ROLE is
-# set); see "Updating the service" in infra/setup.md and "GCP access of the
+# set); see "Updating the service" in infra/setup.md, infra/prod-deploy.md and "GCP access of the
 # sessions" in docs/maintainer-agent-workflow.md.
 # Usage: ./gcp-deploy.sh --env dev|prod
 #
@@ -18,6 +18,10 @@
 # build runs as AGENT_SA with its source and logs under dev/build/ of the
 # pipeline bucket; it never reads the feed service token, so the checks with it
 # are skipped.
+#
+# In the maintainer's mode the service is deployed public, the cover and the test
+# episode are uploaded to <env>/ of the feed bucket if missing, and the checks with
+# the feed token run only once that secret has an enabled version.
 #
 # The script never logs in or out. It prints step names, statuses, exit codes,
 # API names, the image tag (the commit) and the revision name, and nothing else.
@@ -56,6 +60,7 @@ IMAGE_REPO=""
 COMMIT=""
 SERVICE_URL=""
 FEED_TOKEN=""
+WITH_TOKEN=0
 CHECK_FAILED=0
 
 say() { printf '%s\n' "$*"; }
@@ -64,7 +69,7 @@ die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
 # Progress lines: a counter, the local time and what is about to run; the
 # command output that goes to a log file never reaches the terminal.
 PROGRESS_N=0
-PROGRESS_TOTAL=7 # set again by step_terminal in agents' mode
+PROGRESS_TOTAL=8 # set again by step_terminal in agents' mode
 PROGRESS_START=0
 progress() {
   PROGRESS_N=$((PROGRESS_N + 1))
@@ -165,8 +170,9 @@ step_confirm() {
     say "then run the checks that need no feed token. It never logs in or out of gcloud."
     return 0
   fi
-  say "with Cloud Build, deploy the service ${SERVICE} with --max-instances=1 --max=1, run the checks,"
-  say "then delete the Cloud Build buckets. It never logs in or out of gcloud."
+  say "with Cloud Build, deploy the service ${SERVICE}, public, with --max-instances=1 --max=1,"
+  say "upload the cover and the test episode if they are missing, run the checks, then delete the"
+  say "Cloud Build buckets. It never logs in or out of gcloud."
   local answer=""
   printf 'Type deploy to continue: '
   read -r answer </dev/tty || true
@@ -298,12 +304,19 @@ step_deploy() {
   STEP="deploy"
   progress "Deploying the service ${SERVICE} (usually 1-2 minutes)..."
   say "log: $LOGDIR/deploy.log"
+  # The feed is public, also when this run creates the service: a podcast app
+  # cannot sign in, and the token in the address is the protection. Agents' mode
+  # sets no invoker policy.
+  local invoker_args=()
+  if (( ! AGENTS )); then
+    invoker_args=(--allow-unauthenticated)
+  fi
   gcloud run deploy "$SERVICE" \
     --image="${IMAGE_REPO}:${COMMIT}" \
     --region="$REGION" --project "$PROJECT_ID" \
     --service-account="${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
     --update-env-vars="AUDIO_BUCKET=${BUCKET_NAME},AUDIO_PREFIX=${ENVIRONMENT}/,FEED_TITLE=${FEED_TITLE}" \
-    --clear-secrets \
+    --clear-secrets ${invoker_args[@]+"${invoker_args[@]}"} \
     --min-instances=0 --max-instances=1 --max=1 \
     --memory=512Mi --cpu=1 --cpu-throttling \
     </dev/null >"$LOGDIR/deploy.log" 2>&1 || die "the deploy failed"
@@ -321,6 +334,40 @@ step_deploy() {
     || die "could not read the live service maximum of instances"
   [[ $service_max == "1" ]] || die "the live service maximum of instances is not 1"
   progress_done
+}
+
+step_files() {
+  # The cover of the podcast and the MP3 of the checks, in the folder of the
+  # environment: uploaded if missing, never overwritten. Maintainer's mode only.
+  STEP="files"
+  if (( AGENTS )); then
+    return 0
+  fi
+  progress "Uploading the cover and the test episode if missing (a few seconds)..."
+  local source name
+  for source in assets/cover-art/linkcast-cover-3000.png:linkcast-cover-v1.png infra/test-episode.mp3:test-episode.mp3; do
+    name=${source#*:}
+    gcloud storage cp --no-clobber "${source%%:*}" "gs://${BUCKET_NAME}/${ENVIRONMENT}/${name}" --project "$PROJECT_ID" \
+      </dev/null >"$LOGDIR/upload.log" 2>&1 || die "could not upload $name"
+  done
+  progress_done
+}
+
+read_feed_token() {
+  # The secret has no version until the first user is created (#288): the checks
+  # with the token wait for it. A read that fails is an error, not "no version".
+  local versions
+  versions=$(gcloud secrets versions list "$FEED_TOKEN_SECRET" --project "$PROJECT_ID" \
+    --filter='state=ENABLED' --limit=1 --format='value(name)' 2>/dev/null) \
+    || die "could not read the versions of the feed token secret"
+  if [[ -z $versions ]]; then
+    say "checks with the feed token skipped: the secret has no enabled version, so no user exists yet"
+    return 0
+  fi
+  FEED_TOKEN=$(gcloud secrets versions access latest --secret="$FEED_TOKEN_SECRET" --project "$PROJECT_ID" 2>/dev/null) \
+    || die "could not read the feed token"
+  [[ -n $FEED_TOKEN ]] || die "the feed token is empty"
+  WITH_TOKEN=1
 }
 
 check_status() {
@@ -342,12 +389,9 @@ step_checks() {
   progress "Running the checks (about 30 seconds)..."
   SERVICE_URL=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
     --format='value(status.url)' 2>/dev/null) || die "could not read the service address"
-  if (( AGENTS )); then
-    [[ -n $SERVICE_URL ]] || die "the service address is empty"
-  else
-    FEED_TOKEN=$(gcloud secrets versions access latest --secret="$FEED_TOKEN_SECRET" --project "$PROJECT_ID" 2>/dev/null) \
-      || die "could not read the feed token"
-    [[ -n $SERVICE_URL && -n $FEED_TOKEN ]] || die "the service address or the feed token is empty"
+  [[ -n $SERVICE_URL ]] || die "the service address is empty"
+  if (( ! AGENTS )); then
+    read_feed_token
   fi
   env_text=$(gcloud run services describe "$SERVICE" --region "$REGION" --project "$PROJECT_ID" \
     --format='value(spec.template.spec.containers[0].env)' 2>/dev/null) || die "could not read the live environment"
@@ -356,7 +400,7 @@ step_checks() {
   [[ $cover =~ ^[A-Za-z0-9._-]+\.png$ ]] || die "the live COVER_FILE has an invalid form"
 
   local plain='%{http_code}'
-  if (( ! AGENTS )); then
+  if (( WITH_TOKEN )); then
     check_status "feed with the right token" 200 "$plain" "/feed/$FEED_TOKEN/feed.xml"
     check_status "mp3 with a byte range" 206 "$plain" "/feed/$FEED_TOKEN/episodes/test-episode.mp3" 'header = "Range: bytes=0-1023"'
   fi
@@ -365,11 +409,11 @@ step_checks() {
   check_status "no token, feed" 404 "$plain" "/feed/feed.xml"
   check_status "empty token, feed" 404 "$plain" "/feed//feed.xml"
   check_status "no token, mp3" 404 "$plain" "/episodes/test-episode.mp3"
-  if (( ! AGENTS )); then
+  if (( WITH_TOKEN )); then
     check_status "cover with the right token" "200 image/png" '%{http_code} %{content_type}' "/feed/$FEED_TOKEN/$cover"
   fi
   check_status "cover with a wrong token" 404 "$plain" "/feed/wrong-token/$cover"
-  if (( ! AGENTS )); then
+  if (( WITH_TOKEN )); then
     check_status "mp3 through the file route" 404 "$plain" "/feed/$FEED_TOKEN/test-episode.mp3"
 
     if ( set +o pipefail; printf 'url = "%s%s"\n' "$SERVICE_URL" "/feed/$FEED_TOKEN/feed.xml" \
@@ -379,7 +423,7 @@ step_checks() {
       say "check FAILED: the feed has no itunes:image"
       CHECK_FAILED=1
     fi
-  else
+  elif (( AGENTS )); then
     say "checks with the feed token skipped (agents' mode never reads it)"
   fi
 
@@ -411,6 +455,7 @@ main() {
   step_account
   step_build
   step_deploy
+  step_files
   step_checks
   step_result
 }

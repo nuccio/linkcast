@@ -46,7 +46,7 @@ The only angle-bracket placeholders left are in prose, where a value is typed in
 
 ## Environments
 
-Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. `prod` gets a GCP project of its own: its foundations are created with Terraform ([terraform.md](terraform.md)), and its services come in a later step of #274. Do not run the commands of this runbook for `prod`.
+Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. `prod` gets a GCP project of its own: its foundations are created with Terraform ([terraform.md](terraform.md)), and its services are deployed with [prod-deploy.md](prod-deploy.md). Do not run the commands of this runbook for `prod`.
 
 ## Choices of the design
 
@@ -124,7 +124,7 @@ Expected: the exclusion is listed on the `_Default` sink, enabled. The service's
 
 ### Addresses sent to the web page
 
-The bookmark and the iPhone shortcut of the web page ([ui.md](ui.md), `dev` only) put the address of an article in the URL of a request. Add a second exclusion to the same sink before deploying the page that reads it. The other requests of the page stay in the log.
+The bookmark and the iPhone shortcut of the web page ([ui.md](ui.md); in `prod` Terraform creates the exclusion) put the address of an article in the URL of a request. Add a second exclusion to the same sink before deploying the page that reads it. The other requests of the page stay in the log.
 
 - Name: `linkcast-ui-address`
 - Filter:
@@ -438,7 +438,7 @@ Run it from your own terminal, logged in with `gcloud` there. The script never l
 ./gcp-deploy.sh --env dev
 ```
 
-`--env` takes `dev` or `prod`, with no default; anything else is refused. Do not use `prod` yet: it waits for the second PR of #288. The script deploys `linkcast-feed-<env>` with `AUDIO_PREFIX=<env>/`, the `FEED_TITLE` of `config/<env>/app.env`, the account `FEED_SA` of `config/<env>/app.env` and no secret, and its checks read `<env>/test-episode.mp3`, so that file and the cover must be in the folder. It does not make a new service public: the first deploy of an environment is step 10.
+`--env` takes `dev` or `prod`, with no default; anything else is refused. For `prod`, see [prod-deploy.md](prod-deploy.md). The script deploys `linkcast-feed-<env>` with `AUDIO_PREFIX=<env>/`, the `FEED_TITLE` of `config/<env>/app.env`, the account `FEED_SA` of `config/<env>/app.env` and no secret, and its checks read `<env>/test-episode.mp3`, so that file and the cover must be in the folder: your run uploads each if missing, never over an existing one, and deploys the service public. The checks with the feed token run only when that secret has an enabled version.
 
 What it needs:
 
@@ -447,7 +447,7 @@ What it needs:
 - A clean checkout: the script brings it to the latest `main` and refuses to run with local changes.
 - An active gcloud account in your own terminal, and no application default credentials in the default configuration `~/.config/gcloud`. `linkcast-ctl` uses the same login and needs none.
 
-What it does and prints: the steps run in this order: `terminal` (refuses to run in a session or without a terminal), `checkout` (clean tree, then the pull of `main`), `config`, `confirm`, `variables`, `account`, `build`, `deploy`, `checks`, `result` and `cleanup`. The `confirm` step comes after the pull: it prints what the run will do and asks you to type `deploy`; anything else ends the run with nothing changed. The script does not print a line for each step: it prints `check ok` or `check FAILED` for each check of step 11, and on a failure `FAILED at step: <name>`. The image is tagged with the commit. The service is deployed with a maximum of one instance, and the checks of step 11 must pass. At the end it prints the revision name and the image tag. The feed token, the service address and the project id are never printed. The cleanup deletes the Cloud Build bucket; the Cloud Build API stays enabled. In agents' mode the script asks for no `deploy`, deploys only a clean checkout at `origin/main` and only to `dev`, refuses unless `gcloud` impersonates `AGENT_SA`, builds as `AGENT_SA` with its source and logs under `dev/build/` of the pipeline bucket, never enables or lists APIs, and never reads the feed token: it runs the checks that need no token and says it skipped the others.
+What it does and prints: the steps run in this order: `terminal` (refuses to run in a session or without a terminal), `checkout` (clean tree, then the pull of `main`), `config`, `confirm`, `variables`, `account`, `build`, `deploy`, `files`, `checks`, `result` and `cleanup`. The `confirm` step comes after the pull: it prints what the run will do and asks you to type `deploy`; anything else ends the run with nothing changed. The script does not print a line for each step: it prints `check ok` or `check FAILED` for each check of step 11, and on a failure `FAILED at step: <name>`. The image is tagged with the commit. The service is deployed with a maximum of one instance, and the checks of step 11 must pass. At the end it prints the revision name and the image tag. The feed token, the service address and the project id are never printed. The cleanup deletes the Cloud Build bucket; the Cloud Build API stays enabled. In agents' mode the script asks for no `deploy`, deploys only a clean checkout at `origin/main` and only to `dev`, refuses unless `gcloud` impersonates `AGENT_SA`, builds as `AGENT_SA` with its source and logs under `dev/build/` of the pipeline bucket, never enables or lists APIs, and never reads the feed token: it runs the checks that need no token and says it skipped the others.
 
 If it fails:
 

@@ -4,8 +4,6 @@
 
 **Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards. The help needs no variables and touches nothing.
 
-**`--env prod` waits for the second PR of #288.** `prod` is not deployed yet.
-
 **Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, and the Google Cloud SDK (`gcloud`). Load no variable: the tool reads `config/<env>/gcp.env` of the `--env` given, and needs `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME`, for `verify` also `TEST_USER`.
 
 **One login.** Your `gcloud` login is enough (`gcloud auth login`): you need no Application Default Credentials. `start`, `stop` and `status` call `gcloud` and need only `PROJECT_ID` and `REGION`. `reset`, `settings show|set`, `user`, `welcome publish`, `watch` and `verify` ask `gcloud` for a short-lived access token, keep it in memory, renew it when it expires and ignore any application default credentials file; `settings` and `watch` need only `PROJECT_ID`. Without a login they print one line that names `gcloud auth login` and change nothing. Your login lives in your own configuration: `CLOUDSDK_CONFIG` is set in that terminal (item 6 of the owner's set-up in [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)). A worker session uses the impersonated credentials of [agents-access.md](agents-access.md) instead.

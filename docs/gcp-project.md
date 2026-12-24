@@ -29,7 +29,7 @@ In the project of `dev`, the maintainer creates these resources by hand, followi
 | Firestore `(default)` database, Native mode | The users and the links, read by the feed service |
 | Secret `FEED_TOKEN_SECRET` (name in `config/<env>/app.env`) in Secret Manager | The maintainer's feed service token of an environment; no service reads it |
 | Artifact Registry repository `linkcast`, keeping the last 2 images | Holds the container image |
-| Cloud Run service `linkcast-feed-<env>` | Serves the feed and the MP3 files of its folder, only with the right token. Its channel title is `LinkCast (dev)` or `LinkCast` |
+| Cloud Run service `linkcast-feed-<env>` | Serves the feed and the MP3 files of its folder, only with the right token. Its channel title is `LinkCast (dev)` or `LinkCast Pro` |
 | Cloud Build API | Stays enabled ([`infra/agents-access.md`](../infra/agents-access.md), step 3): the deploy scripts and the fallback of step 9 use it. Its bucket (`<project id>_cloudbuild` or `<project id>_<region>_cloudbuild`) is temporary: the maintainer's runs of the deploy scripts delete it at the end. The image tag is the commit for every deploy made with the script |
 
 IAM roles of `FEED_SA`: `roles/storage.objectViewer` on the feed bucket with a condition (it lists the whole bucket, so it sees the names and metadata of every object, and reads the contents under `<env>/` only) and `roles/datastore.viewer` on the project (read-only: `users` and `links`). It reads no secret. No account reads the secret `API_SECRET_NAME` of an environment: the maintainer copies its value for the scripts. `roles/run.invoker` for `allUsers` is on `linkcast-feed-<env>` and `linkcast-entry-<env>` only. No service account key is created.
@@ -40,7 +40,7 @@ The APIs of #1 do not include Text-to-Speech or Vertex AI. Step 10 of [`infra/se
 
 ## The `prod` project
 
-[`infra/terraform/`](../infra/terraform/foundations) describes its foundations (#276): the APIs, the two buckets, Firestore, the BigQuery dataset and table, the Artifact Registry repository, the six service accounts of `config/prod/app.env` with the grants that do not depend on a service, the two secrets with no value, the two log exclusions and a budget of 10 per month, in the currency of the billing account. The buckets and Firestore are protected from deletion. It creates no service, and the account of the worker sessions gets no role there. The maintainer runs it by hand: [`infra/terraform.md`](../infra/terraform.md).
+[`infra/terraform/`](../infra/terraform/foundations) describes its foundations (#276): the APIs, the two buckets, Firestore, the BigQuery dataset and table, the Artifact Registry repository, the six service accounts of `config/prod/app.env` with the grants that do not depend on a service, the two secrets with no value, the two log exclusions and a budget of 10 per month, in the currency of the billing account. The buckets and Firestore are protected from deletion. It creates no service (the services are deployed with [`infra/prod-deploy.md`](../infra/prod-deploy.md)), and the account of the worker sessions gets no role there. The maintainer runs it by hand: [`infra/terraform.md`](../infra/terraform.md).
 
 ## Status
 
@@ -50,7 +50,7 @@ The resources exist only once the maintainer has run the runbook; this page does
 
 The core workflow adds, in the project of each environment, a bucket, a BigQuery dataset, three service accounts (`ENTRY_SA`, `WORKFLOW_SA`, `STEP_SA`, named in `config/<env>/app.env`), a Workflows workflow `linkcast-episode-<env>`, a Cloud Run function `linkcast-entry-<env>` and five Cloud Run services `linkcast-step-<step>-<env>`. The pipeline bucket deletes its objects 30 days after they were created. The design is in [`docs/core-workflow.md`](core-workflow.md) and the steps the maintainer runs by hand are in [`infra/pipeline.md`](../infra/pipeline.md).
 
-The web page of #15 adds, in `dev` only: the services `linkcast-ui-dev` (behind Identity-Aware Proxy, APIs `iap.googleapis.com` and `cloudresourcemanager.googleapis.com` (for `gcloud iap web`), one OAuth client, for the accounts the maintainer admits, by hand or with `linkcast-ctl user add`, and removes with `user remove`) and `linkcast-ui-api-dev` (private), their accounts `UI_SA` and `UI_API_SA`, and the images `linkcast-ui` and `linkcast-ui-api` in the repository `linkcast`. `UI_API_SA` may also read, and only read, `welcome/` of the feed bucket, to give a new user the welcome episode (#267). No instance runs when the page is not used. Steps: [`infra/ui.md`](../infra/ui.md).
+The web page of #15 adds, in each environment (`dev` shown here): the services `linkcast-ui-dev` (behind Identity-Aware Proxy, APIs `iap.googleapis.com` and `cloudresourcemanager.googleapis.com` (for `gcloud iap web`), one OAuth client, for the accounts the maintainer admits, by hand or with `linkcast-ctl user add`, and removes with `user remove`) and `linkcast-ui-api-dev` (private), their accounts `UI_SA` and `UI_API_SA`, and the images `linkcast-ui` and `linkcast-ui-api` in the repository `linkcast`. `UI_API_SA` may also read, and only read, `welcome/` of the feed bucket, to give a new user the welcome episode (#267). No instance runs when the page is not used. Steps: [`infra/ui.md`](../infra/ui.md).
 
 ## What stays after a user is removed
 

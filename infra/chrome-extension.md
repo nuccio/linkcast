@@ -2,7 +2,7 @@
 
 One click on the LinkCast icon sends the address of the current tab to `POST /links` of `linkcast-entry-<env>`, with your sending token, as [send-link.sh](digest-sender.md) does with no brief. The code is in [chrome-extension/](../chrome-extension/manifest.json). **The maintainer runs this runbook by hand** on the Mac. Sessions never run it.
 
-The commands are for `dev`. For `prod`, first run the loading line with `config/prod/app.env` (`set -a; source config/prod/gcp.env; source config/prod/app.env; set +a`), then run the same commands with `prod` in place of `dev` in the names.
+The commands are for `dev`. For `prod`, follow [prod-deploy.md](prod-deploy.md), step 16: it needs no command.
 
 ## Extension 1: Install
 
@@ -22,10 +22,10 @@ set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
 ```
 
 - [ ] Right-click the icon, choose "Options".
-- [ ] Copy the address for the extension from "Connections" and paste it into the first field. For `prod`, which has no page, read it with `gcloud`:
+- [ ] Copy the address for the extension from "Connections" and paste it into the first field. For `dev` it can also be read with `gcloud`:
 
 ```bash
-gcloud run services describe linkcast-entry-dev --region="$REGION" --format='value(status.url)' | pbcopy
+gcloud run services describe linkcast-entry-dev --project="$PROJECT_ID" --region="$REGION" --format='value(status.url)' | pbcopy
 ```
 
 - [ ] Paste your sending token into the second field. "Connections" shows it once; "Regenerate" gives a new one.
