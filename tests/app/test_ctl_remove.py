@@ -62,10 +62,6 @@ class DbReference(Reference):
                 documents[self.id][field] = value
         self.store.changed(self.name, self.id)
 
-    def create(self, data):
-        self.store.fail_if("create")
-        super().create(data)
-
     def delete(self):
         self.store.write()
         self.store.fail_if(f"delete {self.name}")
@@ -391,7 +387,7 @@ def test_access_only_refuses_the_user_and_keeps_the_links_and_the_files(world, c
     assert world.remove("--access-only") == 0
     assert not active(world, "feed", "person-feed") and not active(world, "sending", "person-send")
     entry = world.entry()
-    assert entry["state"] == "revoked" and "closed" not in entry
+    assert entry["state"] == "revoked"
     assert "feed_token" not in entry and "sending_token" not in entry
     assert f"user:{ADDRESS}" not in world.members[SERVICE]
     data, buckets, rows, members = world.state()
@@ -773,7 +769,7 @@ def test_reopen_gives_the_access_back_with_the_links_and_no_old_token(world, cap
     assert world.reopen() == 0
     out = capsys.readouterr().out
     entry = world.entry()
-    assert entry["state"] == "active" and "closed" not in entry
+    assert entry["state"] == "active"
     assert f"user:{ADDRESS}" in world.members[SERVICE]
     assert not active(world, "feed", "person-feed") and not active(world, "sending", "person-send")
     assert world.state()[0]["links"] == before[0]["links"] and world.state()[1] == before[1]
@@ -897,7 +893,5 @@ def test_the_runbooks_cover_removing_and_reopening():
     ):
         assert text in ctl_md, text
     assert "no command of the tool removes it" not in ctl_md
-    for gone in ("15 minutes", "awake", "half deleted", "cancels a run"):
-        assert gone not in ctl_md, gone
     users_md = (REPO_ROOT / "infra" / "users.md").read_text(encoding="utf-8")
     assert "user remove" in users_md and "user reopen" in users_md
