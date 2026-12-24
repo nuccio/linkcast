@@ -1,6 +1,6 @@
 # Runbook: the web page behind IAP
 
-The web page of #15 (design #240) is two Cloud Run services of `dev`: `linkcast-ui-dev` serves the page behind [Identity-Aware Proxy](https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run) (IAP), `linkcast-ui-api-dev` is private and does the work. Each user sees and changes only their own links, and creates their user, with a [welcome episode](#rollout-of-267), at the first sign-in (#262, #267): the backend checks the identity that IAP signs. The accounts are `UI_SA` and `UI_API_SA` of `config/dev.env`. Each section says who runs it. Every command of the maintainer runs from the owner's terminal, at the root of the checkout on `main`, after:
+The web page of #15 (design #240) is two Cloud Run services of `dev`: `linkcast-ui-dev` serves the page behind [Identity-Aware Proxy](https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run) (IAP), `linkcast-ui-api-dev` is private and does the work. Each user sees and changes only their own links, and creates their user, with a [welcome episode](ctl.md#the-welcome-episode), at the first sign-in (#262, #267): the backend checks the identity that IAP signs. The accounts are `UI_SA` and `UI_API_SA` of `config/dev.env`. Each section says who runs it. Every command of the maintainer runs from the owner's terminal, at the root of the checkout on `main`, after:
 
 ```bash
 set -a; source gcp.env; source config/dev.env; set +a
@@ -91,40 +91,9 @@ Expected: both services exist, and the script reports that each refuses a reques
 
 6. Open the address with your account. In a private window, check that another Google account is refused.
 
-## Rollout of #262
+## Pending from #262: the maintainer
 
-One time. **M** is the maintainer in their own terminal, **W** a worker session in agents' mode.
-
-Before the merge, M confirms two things, which GitHub does not record: the rollout of #260 is finished ([users.md](users.md), blocks A to D), and only your account is admitted in IAP (block A).
-
-| Step | Who | What | Check |
-|---|---|---|---|
-| 1. Merge, update `main` | M | on GitHub | CI is green; nothing is deployed |
-| 2. Deploy | W | `./pipeline-deploy.sh dev entry ui-api ui` | the script ends without errors and says that IAP is on |
-| 3. Check with your account | M | open the page, add a link, send one with the extension | the list of before, with no welcome; both links arrive |
-| 4. Service token for the scripts, once | M | [block B](#block-b-the-service-token) | `scripts/send-link.sh` sends a link |
-| 5. Access for a second account, real run | M | [users.md](users.md#the-access-alone), "The access alone", then [the real run](#real-run-of-262) | the checks of the real run |
-| 6. Logs | W | read the logs since step 2 | no address, no token: counts only |
-| 7. Remove the role | M | [block D](#block-d-remove-the-role) | the page still opens and adds a link |
-
-- No moment shows one user's links to another: only you are admitted until step 5. During step 2 the page may say for some minutes that the list is not available: old and new parts do not understand each other, and they refuse.
-- The feed service and the workflow do not change and are not deployed.
-- **If step 3 opens on the welcome**, your entry in `users` has another address than the one IAP gives. Stop there: the old entry is intact.
-- **The second account must have no entry in `users`.** The one used in block C of #260 has one, so it would open on the list. Use another account.
-
-### Before block A: the API
-
-`gcloud iap web` needs the Cloud Resource Manager API. On a project set up before this change, enable it once. It is safe to repeat.
-
-```bash
-gcloud services enable cloudresourcemanager.googleapis.com --project "$PROJECT_ID"
-```
-
-### Block A: who is admitted
-
-```bash
-gcloud iap web get-iam-policy --project "$PROJECT_ID" --region="$REGION" --resource-type=cloud-run --service=linkcast-ui-dev
-```
+Two steps of the rollout of #262 are not recorded as done. Once, for `dev`.
 
 ### Block B: the service token
 
@@ -136,60 +105,11 @@ The file of `send-link.sh` and `send-digest.sh` gets the sending service token, 
 
 ### Block D: remove the role
 
+After block B. The page must still open and add a link.
+
 ```bash
 gcloud secrets remove-iam-policy-binding "$API_SECRET_NAME" --project "$PROJECT_ID" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/secretmanager.secretAccessor
 ```
-
-### Going back
-
-If a deploy fails, fix it and deploy again: the page stays closed meanwhile, and the feed and the tools keep working. To return to the old code:
-
-1. **First, M removes the access of every other account.** The old page shows your links to whoever enters.
-
-   ```bash
-   printf 'Address: '; read -r OLD_USER; gcloud iap web remove-iam-policy-binding --project "$PROJECT_ID" --region="$REGION" --resource-type=cloud-run --service=linkcast-ui-dev --member="user:$OLD_USER" --role=roles/iap.httpsResourceAccessor
-   ```
-
-2. Only if step 7 was done, M gives the role back:
-
-   ```bash
-   gcloud secrets add-iam-policy-binding "$API_SECRET_NAME" --project "$PROJECT_ID" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/secretmanager.secretAccessor
-   ```
-
-3. Revert the PR, then W runs `./pipeline-deploy.sh dev entry ui-api ui`.
-
-Users created meanwhile stay, and their tokens keep working.
-
-## Rollout of #267
-
-A new user starts with a welcome episode. One time, after the merge, in this order. With the backend deployed first, a first sign-in shows the temporary error. **M** is the maintainer in their own terminal, **W** a worker session.
-
-| Step | Who | What | Check |
-|---|---|---|---|
-| 1. Role of `UI_API_SA` | M | [the command below](#the-role-on-welcome) | the policy of the feed bucket lists it, with its condition |
-| 2. Template | M | [publish it](ctl.md#the-welcome-episode) | the command names `welcome/` and the duration |
-| 3. Deploy | W | `./pipeline-deploy.sh dev ui-api` | the script ends without errors |
-| 4. Real run | M | [below](#real-run-of-267) | the checks of the real run |
-
-### The role on `welcome/`
-
-```bash
-gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectViewer --condition="title=linkcast-ui-welcome-folder,expression=resource.name.startsWith('projects/_/buckets/${BUCKET_NAME}/objects/welcome/')"
-```
-
-### Going back from #267
-
-Revert the PR, then W runs `./pipeline-deploy.sh dev ui-api`. The episodes already created stay, as any other. Then M removes the role:
-
-```bash
-gcloud storage buckets remove-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectViewer --all
-```
-
-### Real run of #267
-
-- [ ] Publish the template.
-- [ ] Sign in to the page with an account never used in LinkCast, and subscribe with Apple Podcasts before sending any link.
-- [ ] The episode is there: hear it. Its title and notes link to the page.
 
 ## The bookmark and the iPhone shortcut: the maintainer
 
@@ -222,14 +142,6 @@ The bookmark did not work on the iPhone in the real run; the cause was not estab
 
 If the field is empty, the address was not an `http` or `https` one. A very long address (about 4,000 characters once encoded) is refused with an error: paste it by hand.
 
-## Real run of #262
-
-- [ ] Your account: the list and the feed are those of before, and the extension still sends.
-- [ ] A second Google account, never used in LinkCast: sign in, then set up the podcast app, the extension and the connector following only the page. Note every step that does not match the screens.
-- [ ] Add a link from the page, one with the extension and one from Claude. The three episodes are only in the feed of the second account.
-- [ ] With the second account only, regenerate the two values. The old feed address and the old sending token are refused; the other values, the episodes and the links stay.
-- [ ] Reload "Connections" and go back to it, in Safari on the Mac and on the iPhone too: no value is shown again.
-
 ## Real run
 
 - [ ] The maintainer: add a link from the page, see it become processed, listen to it and seek, find the episode in the feed, delete it, check that it is gone from the list and from the feed, then retry a link that failed.
@@ -240,9 +152,7 @@ If the field is empty, the address was not an `http` or `https` one. A very long
 ## What to expect
 
 - A first sign-in from the bookmark opens "Connections" and loses the address of the article: use the bookmark again.
-- A link processed before #15 shows its URL instead of the title, and no duration. This is not an error. A link that failed at a step that no longer exists is deleted by hand.
 - The list stays on the page named in its address, also after a deletion or a reload. A link in progress is at the top of every page; once it has finished, it is on page 1 with the newest ones.
-- The retry of a link extracted before #177 fails while its old extraction file exists: delete the link and add it again.
 - A retry uses the results of the steps that finished. After a fix to an earlier step, delete the link and add it again.
 - While `linkcast-ctl stop` keeps the entry closed, adding and retrying give the temporary error.
 

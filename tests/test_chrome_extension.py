@@ -117,4 +117,4 @@ def test_runbook_links_resolve():
 
 def test_the_sender_rotation_points_to_the_runbook():
     body = (ROOT / "infra" / "digest-sender.md").read_text(encoding="utf-8")
-    assert "chrome-extension.md" in body.split("## Digest 8: Rotation")[1].split("\n## ")[0]
+    assert "chrome-extension.md" in body.split("## Digest 6: Rotation")[1].split("\n## ")[0]
