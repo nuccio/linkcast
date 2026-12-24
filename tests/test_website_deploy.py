@@ -198,6 +198,8 @@ def test_a_dry_run_fails_with_the_build(checkout):
     result = run(checkout, "--dry-run", BUILD_RC="1")
     assert result.returncode == 1
     assert "the build failed" in result.stderr
+    # The login output, which names projects, does not stay behind.
+    assert not list((checkout / "tmp").iterdir())
 
 
 def test_a_deploy_publishes_checks_the_address_and_prints_the_commit(checkout):

@@ -95,13 +95,12 @@ main() {
   read_project
   step_login
   if (( DRY_RUN )); then
+    rm -rf "${LOG%/*}"
     step_build
     say "Dry run: nothing was published."
   else
     step_deploy
-  fi
-  rm -rf "${LOG%/*}"
-  if (( ! DRY_RUN )); then
+    rm -rf "${LOG%/*}"
     step_check
   fi
 }
