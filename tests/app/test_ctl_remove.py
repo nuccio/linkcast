@@ -1,8 +1,8 @@
 """``linkcast-ctl user remove`` and ``user reopen`` (#263, design #273), with fake stores.
 
 Nothing here touches the network or the real GCP project: Firestore, the two
-buckets, BigQuery, Workflows, IAP, the clipboard and the clock are fakes. The
-clock moves only when the tool pauses.
+buckets, BigQuery, IAP and the clipboard are fakes. The time does not move: the
+command never waits.
 """
 
 import copy
@@ -20,7 +20,7 @@ from google.cloud.firestore_v1 import DELETE_FIELD
 from google.cloud.firestore_v1.base_query import FieldFilter
 
 from identity_fakes import keys, keys_of_the_session  # noqa: F401
-from linkcast import ctl, removal
+from linkcast import ctl
 from linkcast.pipeline.entry import users
 from user_fakes import Collection, FakeFirestore, Reference, add_user
 
@@ -41,7 +41,7 @@ PROD_UID = users.user_id("prod", ADDRESS)
 
 # Link ids, of the form of the workflow.
 L1, L2, GONE = "20261220-100000-aaaaaa", "20261221-100000-bbbbbb", "20261001-100000-cccccc"
-ORPHAN_RUN_LINK = "20261222-100000-dddddd"
+NO_ADDRESS_LINK = "20261222-100000-dddddd"
 OTHER_LINK, PROD_LINK, OWNER_LINK = "20261220-110000-eeeeee", "20261220-120000-ffffff", "20261220-130000-abcdef"
 
 SERVICE = "linkcast-ui-dev"
@@ -62,12 +62,8 @@ class DbReference(Reference):
                 documents[self.id][field] = value
         self.store.changed(self.name, self.id)
 
-    def create(self, data):
-        self.store.fail_if("create")
-        super().create(data)
-
     def delete(self):
-        self.store.write(deletion=True)
+        self.store.write()
         self.store.fail_if(f"delete {self.name}")
         self.store.data.setdefault(self.name, {}).pop(self.id, None)
         self.store.log.append(("firestore", self.name, self.id))
@@ -89,7 +85,7 @@ class Database(FakeFirestore):
     def __init__(self):
         super().__init__()
         self.failures, self.log = set(), []
-        self.write = lambda deletion=False: None
+        self.write = lambda: None
 
     def check(self, options):
         if self.down:
@@ -108,7 +104,7 @@ class Blob:
         self.world, self.bucket, self.name = world, bucket, name
 
     def delete(self):
-        self.world.write(deletion=True)
+        self.world.write()
         if "files" in self.world.failures:
             raise google_exceptions.ServiceUnavailable("secret.example")
         if self.name not in self.world.buckets[self.bucket]:
@@ -128,66 +124,19 @@ class Bucket:
         return Blob(self.world, self.name, name) if name in self.world.buckets[self.name] else None
 
 
-class Run:
-    def __init__(self, id, argument, active=False, started=OLD):
-        self.value = removal.Run(f"projects/p/locations/l/workflows/w/executions/{id}", active, started, argument)
-
-
-class Workflows:
-    """The runs of the workflow of each environment."""
-
-    def __init__(self, world):
-        self.world = world
-
-    def __call__(self, env):
-        self.world.run_environments.append(env)
-        return self
-
-    def list(self):
-        if "runs" in self.world.failures:
-            raise google_exceptions.ServiceUnavailable("secret.example")
-        env = self.world.run_environments[-1]
-        return [copy.deepcopy(r) for r in self.world.runs[env]]
-
-    def cancel(self, name):
-        self.world.cancelled.append((self.world.clock.now(), name))
-        env = self.world.run_environments[-1]
-        for run in self.world.runs[env]:
-            if run.name == name:
-                run.active = False
-
-
-class Clock:
-    def __init__(self):
-        self.time, self.sleeps, self.hooks = START, [], []
-
-    def now(self):
-        return self.time
-
-    def sleep(self, seconds):
-        assert seconds > 0
-        assert len(self.sleeps) < 200, "the command waits without end"
-        self.sleeps.append(seconds)
-        self.time += timedelta(seconds=seconds)
-        for hook in list(self.hooks):
-            hook(self)
-
-
 class World:
     """Two users and the maintainer in ``dev``, the same address in ``prod``."""
 
     def __init__(self):
-        self.db, self.clock = Database(), Clock()
+        self.db = Database()
         self.db.log = self.log = []
         self.db.write = self.write
-        self.writes, self.stop_at, self.first_deletion = 0, None, None
+        self.writes, self.stop_at, self.on_write = 0, None, None
         self.failures = set()
         self.buckets = {"feed-b": set(), "pipe-b": set()}
         self.rows = []
         self.queries = []
-        self.streaming = 0  # how many history deletions still meet recent rows
-        self.runs = {"dev": [], "prod": []}
-        self.run_environments, self.cancelled = [], []
+        self.recent = False  # BigQuery still refuses the rows
         self.gcloud = []
         self.members = {SERVICE: [f"user:{ADDRESS}", f"user:{OTHER}", f"user:{OWNER}"]}
         self.remove_fails = False
@@ -200,19 +149,19 @@ class World:
                  service_feed_token="svc-feed", service_sending_token="svc-send")
         add_user(self.db, ADDRESS, "prod", **TOKENS)
         links = self.db.data.setdefault("links", {})
-        for env, link, address, run in (
-            ("dev", L1, ADDRESS, "r1"), ("dev", L2, ADDRESS, ""), ("dev", OTHER_LINK, OTHER, "r-other"),
-            ("dev", OWNER_LINK, OWNER, "r-owner"), ("prod", PROD_LINK, ADDRESS, "r-prod"),
+        for env, link, address in (
+            ("dev", L1, ADDRESS), ("dev", L2, ADDRESS), ("dev", OTHER_LINK, OTHER),
+            ("dev", OWNER_LINK, OWNER), ("prod", PROD_LINK, ADDRESS),
         ):
             links[link] = {
-                "environment": env, "user": address, "execution": run, "status": "processed",
+                "environment": env, "user": address, "status": "processed",
                 "updated": OLD, "url": "https://secret.example/a", "brief": "secret",
             }
             self.buckets["feed-b"] |= {f"{env}/{link}.mp3", f"{env}/{link}.vtt"}
-            self.rows.append({"environment": env, "execution": run or "r-welcome", "link_id": link})
+            self.rows.append({"environment": env, "link_id": link})
             self.buckets["pipe-b"].add(f"{env}/request/{link}.txt")
-        # A link deleted from the page: only its history and its run are left.
-        self.rows.append({"environment": "dev", "execution": "r-gone", "link_id": GONE})
+        # A link deleted from the page: only its history is left.
+        self.rows.append({"environment": "dev", "link_id": GONE})
         self.buckets["feed-b"] |= {
             "dev/test-episode.mp3", "prod/test-episode.mp3", "dev/cover.png",
             "welcome/welcome.mp3", "welcome/welcome.vtt", "welcome/welcome.txt",
@@ -222,22 +171,14 @@ class World:
             f"{uid}-2026-12-{day}": {"count": 1} for uid in (UID, OTHER_UID, PROD_UID) for day in ("23", "24")
         }
         self.db.data["digest_links"] = {f"{uid}-2026-12-24-{'0' * 32}": {} for uid in (UID, OTHER_UID, PROD_UID)}
-        self.runs["dev"] = [
-            Run("r1", {"url": "u", "brief": "", "user_id": UID}).value,
-            Run("r-gone", {"url": "u", "brief": "", "user_id": UID}).value,
-            Run("r-other", {"url": "u", "brief": "", "user_id": OTHER_UID}).value,
-            Run("r-owner", {"url": "u", "brief": "", "user_id": users.user_id("dev", OWNER)}).value,
-        ]
-        self.runs["prod"] = [Run("r-prod", {"url": "u", "brief": "", "user_id": PROD_UID}).value]
-
-    def write(self, deletion=False):
+    def write(self):
         """Every change of a store passes here; ``stop_at`` interrupts before that one."""
         if self.writes == self.stop_at:
             self.writes += 1
             raise KeyboardInterrupt
         self.writes += 1
-        if deletion and self.first_deletion is None:
-            self.first_deletion = self.clock.now()
+        if self.on_write:
+            self.on_write()
 
     # ---------------------------------------------------------------- BigQuery
 
@@ -247,21 +188,17 @@ class World:
         for values in arrays.values():
             assert values and all(values)
             assert ADDRESS not in values and UID not in values
-        rows = [r for r in self.rows if r["environment"] == env]
-        if sql.startswith("SELECT DISTINCT link_id"):
-            assert "execution IN UNNEST(@executions)" in sql
-            return [(i,) for i in sorted({r["link_id"] for r in rows if r["execution"] in arrays["executions"]}, key=str)]
         assert "link_id IN UNNEST(@links)" in sql
+        of_env = [r for r in self.rows if r["environment"] == env and r["link_id"] in arrays["links"]]
         if sql.startswith("SELECT COUNT(*)"):
-            return [(sum(r["link_id"] in arrays["links"] for r in rows),)]
+            return [(len(of_env),)]
         assert sql.startswith("DELETE")
-        self.write(deletion=True)
+        self.write()
         if "history" in self.failures:
             raise google_exceptions.ServiceUnavailable("secret.example")
-        if self.streaming:
-            self.streaming -= 1
+        if self.recent:
             raise google_exceptions.BadRequest("would affect rows in the streaming buffer")
-        self.rows = [r for r in self.rows if not (r["environment"] == env and r["link_id"] in arrays["links"])]
+        self.rows = [r for r in self.rows if r not in of_env]
         self.log.append(("bigquery", env, tuple(arrays["links"])))
         return []
 
@@ -314,10 +251,7 @@ class World:
 
     def clients(self, config, credentials=None):
         storage = types.SimpleNamespace(bucket=lambda name: Bucket(self, name))
-        return ctl.Clients(
-            storage=storage, firestore=self.db, query=self.query, field_filter=FieldFilter,
-            runs=Workflows(self),
-        )
+        return ctl.Clients(storage=storage, firestore=self.db, query=self.query, field_filter=FieldFilter)
 
     def ask(self, prompt):
         self.prompts.append(prompt)
@@ -326,7 +260,7 @@ class World:
     def main(self, *argv, environ=ENVIRON):
         return ctl.main(
             list(argv), environ=environ, build_clients=self.clients, run=self.run_command,
-            ask=self.ask, now=self.clock.now, sleep=self.clock.sleep,
+            ask=self.ask, now=lambda: START,
         )
 
     def remove(self, *flags, address=PERSON, env="dev", answer=None):
@@ -361,7 +295,7 @@ def without_the_dev_user(state):
         for key in [k for k in data[name] if k.startswith(f"{UID}-")]:
             del data[name][key]
     buckets["feed-b"] -= {f"dev/{link}.{ext}" for link in (L1, L2) for ext in ("mp3", "vtt")}
-    rows = [r for r in rows if not (r["environment"] == "dev" and r["link_id"] in (L1, L2, GONE))]
+    rows = [r for r in rows if not (r["environment"] == "dev" and r["link_id"] in (L1, L2))]
     members[SERVICE].remove(f"user:{ADDRESS}")
     return data, buckets, rows, members
 
@@ -425,10 +359,10 @@ def test_dry_run_shows_the_counts_and_changes_nothing(world, flag, capsys):
     before = world.state()
     assert world.remove(flag, "--dry-run") == 0
     out = capsys.readouterr().out
-    assert world.state() == before and not world.prompts and not world.clock.sleeps
+    assert world.state() == before and not world.prompts and not world.writes
     assert "can open the page" in out
     assert "state: active" in out
-    for line in ("links: 2", "episodes: 2", "transcripts: 2", "rows of the run history: 3"):
+    for line in ("links: 2", "episodes: 2", "transcripts: 2", "rows of the run history: 2"):
         assert line in out
     assert "email" not in out.lower().replace(ADDRESS, "")
     assert not world.clipboard
@@ -453,14 +387,13 @@ def test_access_only_refuses_the_user_and_keeps_the_links_and_the_files(world, c
     assert world.remove("--access-only") == 0
     assert not active(world, "feed", "person-feed") and not active(world, "sending", "person-send")
     entry = world.entry()
-    assert entry["state"] == "revoked" and entry["closed"] == START
+    assert entry["state"] == "revoked"
     assert "feed_token" not in entry and "sending_token" not in entry
     assert f"user:{ADDRESS}" not in world.members[SERVICE]
     data, buckets, rows, members = world.state()
     assert buckets == before[1] and rows == before[2]
     assert data["links"] == before[0]["links"] and data["daily_limits"] == before[0]["daily_limits"]
     assert users.get(world.db, "dev", UID).active is False
-    assert not world.clock.sleeps
     assert "What stays" in capsys.readouterr().out
 
 
@@ -496,27 +429,11 @@ def test_all_deletes_only_what_is_of_the_user(world):
     assert world.state() == without_the_dev_user(before)
 
 
-def test_all_after_access_only_does_not_wait_and_ends_the_same(world):
+def test_all_after_access_only_ends_the_same(world):
     before = world.state()
     assert world.remove("--access-only") == 0
-    world.clock.time += timedelta(days=1)
     assert world.remove("--all") == 0
-    assert not world.clock.sleeps
     assert world.state() == without_the_dev_user(before)
-
-
-def test_all_waits_15_minutes_from_the_closing(world):
-    assert world.remove("--all") == 0
-    assert sum(world.clock.sleeps) == 15 * 60
-    assert world.first_deletion - START == removal.WAIT == timedelta(minutes=15)
-
-
-def test_an_access_given_back_by_hand_starts_the_15_minutes_again(world):
-    assert world.remove("--access-only") == 0
-    world.clock.time += timedelta(days=1)
-    world.members[SERVICE].append(f"user:{ADDRESS}")
-    assert world.remove("--all") == 0
-    assert sum(world.clock.sleeps) == 15 * 60
 
 
 def test_the_order_of_the_deletions(world):
@@ -545,34 +462,20 @@ def test_a_file_already_missing_is_not_an_error(world):
     assert f"dev/{L1}.mp3" not in world.buckets["feed-b"]
 
 
-def test_a_link_with_no_address_from_a_run_of_the_user_is_deleted(world):
-    world.db.data["links"][ORPHAN_RUN_LINK] = {"environment": "dev", "execution": "r-orphan", "status": "failed", "updated": OLD}
-    world.rows.append({"environment": "dev", "execution": "r-orphan", "link_id": ORPHAN_RUN_LINK})
-    world.runs["dev"].append(Run("r-orphan", {"user_id": UID}).value)
+def test_the_history_of_a_link_deleted_from_the_page_stays(world):
     assert world.remove("--all") == 0
-    assert ORPHAN_RUN_LINK not in world.db.data["links"]
-    assert all(r["link_id"] != ORPHAN_RUN_LINK for r in world.rows)
+    assert {"environment": "dev", "link_id": GONE} in world.rows
 
 
-def test_a_link_with_no_address_and_no_run_of_the_user_stays(world):
-    world.db.data["links"][ORPHAN_RUN_LINK] = {"environment": "dev", "execution": "", "status": "failed", "updated": OLD}
+def test_a_link_with_no_address_stays(world):
+    world.db.data["links"][NO_ADDRESS_LINK] = {"environment": "dev", "status": "failed", "updated": OLD}
     assert world.remove("--all") == 0
-    assert ORPHAN_RUN_LINK in world.db.data["links"]
+    assert NO_ADDRESS_LINK in world.db.data["links"]
 
 
-def test_a_run_that_leads_to_the_link_of_another_user_deletes_nothing_of_it(world):
-    world.rows.append({"environment": "dev", "execution": "r1", "link_id": OTHER_LINK})
-    before = world.state()
-    assert world.remove("--all") == 0
-    data, buckets, rows, _ = world.state()
-    assert data["links"][OTHER_LINK] == before[0]["links"][OTHER_LINK]
-    assert f"dev/{OTHER_LINK}.mp3" in buckets["feed-b"]
-    assert [r for r in rows if r["link_id"] == OTHER_LINK] == [r for r in before[2] if r["link_id"] == OTHER_LINK]
-
-
-@pytest.mark.parametrize("bad", ["", None, "../x", "20261220-100000-aaaaaa/", "welcome"])
-def test_a_missing_or_malformed_id_stops_and_deletes_nothing(world, bad, capsys):
-    world.rows.append({"environment": "dev", "execution": "r1", "link_id": bad})
+@pytest.mark.parametrize("bad", ["", "welcome", "20261220-100000-aaaaaa.x"])
+def test_a_malformed_link_id_stops_and_deletes_nothing(world, bad, capsys):
+    world.db.data["links"][bad] = dict(world.db.data["links"][L1])
     before = world.state()
     assert world.remove("--all") == 1
     data, buckets, rows, _ = world.state()
@@ -585,85 +488,67 @@ def test_no_query_holds_the_address_or_the_user_id(world):
     assert world.queries  # the fake refuses the address and the id in the SQL and in the parameters
 
 
-def test_the_same_address_in_prod_and_its_runs_are_not_read(world):
+# ------------------------------------------------------------- what stops --all
+
+
+def running(world, updated=START, status="running"):
+    world.db.data["links"][L1].update(status=status, updated=updated)
+
+
+def assert_closed(world):
+    assert world.entry()["state"] == "revoked" and "feed_token" not in world.entry()
+    assert f"user:{ADDRESS}" not in world.members[SERVICE]
+
+
+@pytest.mark.parametrize("status", ["pending", "running"])
+def test_a_link_in_progress_stops_before_anything_is_deleted(world, status, capsys):
+    running(world, status=status)
+    before = world.state()
+    assert world.remove("--all") == 1
+    data, buckets, rows, _ = world.state()
+    assert (data["links"], buckets, rows) == (before[0]["links"], before[1], before[2])
+    assert data["daily_limits"] == before[0]["daily_limits"]
+    assert_closed(world)
+    assert not world.clipboard
+    err = capsys.readouterr().err
+    assert "in progress" in err and "files" in err.split("Left:")[1] and "Run the same command again later" in err
+    running(world, status="processed")
     assert world.remove("--all") == 0
-    assert set(world.run_environments) == {"dev"}
-    assert {env for _, env, _ in world.queries} == {"dev"}
+    assert world.entry() is None and L1 not in world.db.data["links"]
 
 
-# ------------------------------------------------------------ links in progress
+def test_the_links_are_read_after_the_access_is_closed(world, monkeypatch):
+    def answer(prompt):
+        running(world)  # accepted while the command was asking
+        return ADDRESS
+
+    monkeypatch.setattr(world, "ask", answer)
+    assert world.main("user", "remove", ADDRESS, "--env", "dev", "--all") == 1
+    assert f"dev/{L1}.mp3" in world.buckets["feed-b"]
 
 
-def in_progress(world, run="r-live", link=ORPHAN_RUN_LINK, argument=None, updated=None, started=None):
-    """A run that is not finished, with its document when ``updated`` is given."""
-    value = Run(run, argument or {"user_id": UID}, active=True, started=started or START).value
-    world.runs["dev"].append(value)
-    if updated is not None:
-        world.db.data["links"][link] = {
-            "environment": "dev", "user": ADDRESS, "execution": run, "status": "running", "updated": updated,
-        }
-    return value
-
-
-def end_after(world, value, minutes, link=None):
-    """The run ends ``minutes`` after the start of the test."""
-    def hook(clock):
-        if clock.now() >= START + timedelta(minutes=minutes):
-            value.active = False
-            for live in world.runs["dev"]:
-                if live.name == value.name:
-                    live.active = False
-            if link:
-                world.db.data["links"][link]["status"] = "processed"
-        elif link:
-            world.db.data["links"][link]["updated"] = clock.now()
-    world.clock.hooks.append(hook)
-
-
-def test_a_link_in_progress_is_waited_for_and_then_deleted(world):
-    run = in_progress(world, updated=START)
-    end_after(world, run, 40, ORPHAN_RUN_LINK)
+def test_a_run_with_no_update_for_an_hour_does_not_stop_the_removal(world):
+    running(world, updated=START - timedelta(hours=1, seconds=1))
     assert world.remove("--all") == 0
-    assert world.first_deletion >= START + timedelta(minutes=40)
-    assert not world.cancelled
-    assert ORPHAN_RUN_LINK not in world.db.data["links"]
 
 
-def test_a_link_accepted_just_before_with_no_document_yet_is_waited_for(world):
-    run = in_progress(world)
-    end_after(world, run, 30)
+def test_a_link_in_progress_does_not_stop_access_only(world):
+    running(world)
+    assert world.remove("--access-only") == 0
+
+
+def test_rows_too_recent_stop_and_a_second_run_finishes(world, capsys):
+    before = world.state()
+    world.recent = True
+    assert world.remove("--all") == 1
+    err = capsys.readouterr().err
+    assert "30 minutes" in err and "Run the same command again later" in err and not world.clipboard
+    assert "files" in err.split("Left:")[0] and "run history" in err.split("Left:")[1]
+    assert_closed(world)
+    assert world.db.data["links"][L1]
+    world.recent = False
     assert world.remove("--all") == 0
-    assert world.clock.now() >= START + timedelta(minutes=30)
-
-
-def test_a_retry_in_progress_is_waited_for(world):
-    world.db.data["links"][L1].update(status="running", execution="r-retry", updated=START)
-    run = in_progress(world, "r-retry", argument={"link_id": L1, "update_time": "x"})
-    end_after(world, run, 25, L1)
-    assert world.remove("--all") == 0
-    assert world.clock.now() >= START + timedelta(minutes=25)
-
-
-def test_a_run_of_another_user_is_not_waited_for(world):
-    in_progress(world, "r-live", argument={"user_id": OTHER_UID})
-    assert world.remove("--all") == 0
-    assert sum(world.clock.sleeps) == 15 * 60 and not world.cancelled
-
-
-def test_a_dead_run_is_cancelled_and_the_command_waits_10_minutes_more(world):
-    run = in_progress(world, started=START - timedelta(hours=3), updated=START - timedelta(hours=2))
-    assert world.remove("--all") == 0
-    assert [name for _, name in world.cancelled] == [run.name]
-    cancelled_at = world.cancelled[0][0]
-    assert world.clock.now() - cancelled_at >= timedelta(minutes=10)
-    assert ORPHAN_RUN_LINK not in world.db.data["links"]
-
-
-def test_a_run_that_stops_updating_is_dead_after_one_hour(world):
-    in_progress(world, updated=START)
-    assert world.remove("--all") == 0
-    (cancelled_at, _), = world.cancelled
-    assert cancelled_at - START > timedelta(hours=1)
+    assert world.state() == without_the_dev_user(before)
 
 
 # ----------------------------------------------------------- failures and reruns
@@ -682,10 +567,9 @@ def fail(world, step):
         world.failures = {step}
 
 
-# The closing (entry, IAP, time), the state, 6 files (2 are of a link deleted from
-# the page, so missing), the history, 2 links, 3 counters and the entry.
-WRITES = 17
-STEPS = ["entry", "iap", "runs", "files", "history", "links", "counters", "entry-delete"]
+# The entry, IAP, 4 files, the history, 2 links, 3 counters and the entry.
+WRITES = 13
+STEPS = ["entry", "iap", "files", "history", "links", "counters", "entry-delete"]
 
 
 @pytest.mark.parametrize("step", STEPS)
@@ -744,16 +628,11 @@ def test_after_access_only_fails_only_its_own_steps_are_left(world, capsys):
     assert "IAP" in left and "files" not in left
 
 
-def test_an_interruption_is_reported_and_the_job_can_be_finished(world, capsys):
-    before = world.state()
-    def interrupt(clock):
-        raise KeyboardInterrupt
-    world.clock.hooks.append(interrupt)
+def test_an_interruption_says_so(world, capsys):
+    world.stop_at = 3
     assert world.remove("--all") == 1
-    assert "Run the same command again" in capsys.readouterr().err
-    world.clock.hooks.clear()
-    assert world.remove("--all") == 0
-    assert world.state() == without_the_dev_user(before)
+    err = capsys.readouterr().err
+    assert "interrupted" in err and "Run the same command again" in err
 
 
 def test_a_second_run_after_a_complete_removal_finds_nothing(world, capsys):
@@ -764,45 +643,11 @@ def test_a_second_run_after_a_complete_removal_finds_nothing(world, capsys):
     assert world.state() == after
 
 
-def test_rows_too_recent_are_tried_again_every_5_minutes(world):
-    before = world.state()
-    world.streaming = 3
-    assert world.remove("--all") == 0
-    assert world.clock.sleeps.count(300) == 3
-    assert world.state() == without_the_dev_user(before)
-
-
-def test_rows_still_too_recent_after_2_hours_say_to_run_again(world, capsys):
-    world.streaming = 1000
+def test_reopen_after_a_removal_that_stopped_gives_back_what_is_left(world):
+    world.recent = True
     assert world.remove("--all") == 1
-    assert sum(world.clock.sleeps) - 15 * 60 <= 2 * 3600
-    assert "Run the same command again" in capsys.readouterr().err
-    assert world.entry()["state"] == "deleting" and world.db.data["links"][L1]
-    world.streaming = 0
-    assert world.remove("--all") == 0
-
-
-def test_a_half_deleted_user_is_not_reopened_or_closed_again(world, capsys):
-    fail(world, "links")
-    assert world.remove("--all") == 1
-    assert world.entry()["state"] == "deleting"
-    world.db.failures = set()
-    before = world.state()
-    assert world.reopen() == 1
-    assert world.remove("--access-only") == 1
-    assert world.main("user", "add", PERSON, "--env", "dev") == 1
-    err = capsys.readouterr().err
-    assert "user remove" in err and world.state() == before
-
-
-def test_a_user_reopened_during_the_wait_is_not_deleted(world):
-    before = world.state()
-    def reopen(clock):
-        world.db.data["users"][UID]["state"] = "active"
-    world.clock.hooks.append(reopen)
-    assert world.remove("--all") == 1
-    data, buckets, rows, _ = world.state()
-    assert (data["links"], buckets, rows) == (before[0]["links"], before[1], before[2])
+    assert world.reopen() == 0
+    assert world.entry()["state"] == "active" and world.db.data["links"][L1]
 
 
 # ------------------------------------------------------------------------- IAP
@@ -830,7 +675,7 @@ def test_an_account_admitted_another_way_is_revoked_and_nothing_is_deleted(world
     assert world.remove(flag) == 1
     captured = capsys.readouterr()
     assert said in captured.out + captured.err
-    assert world.entry()["state"] == "revoked" and "closed" not in world.entry()
+    assert world.entry()["state"] == "revoked"
     data, buckets, rows, members = world.state()
     assert (data["links"], buckets, rows) == (before[0]["links"], before[1], before[2])
     assert f"user:{ADDRESS}" not in members[SERVICE] and not world.clipboard
@@ -853,7 +698,7 @@ def test_an_access_that_cannot_be_removed_stops_and_prints_no_other_address(worl
     assert world.remove("--all") == 1
     captured = capsys.readouterr()
     assert OTHER not in captured.out + captured.err
-    assert world.entry()["state"] == "revoked" and "closed" not in world.entry()
+    assert world.entry()["state"] == "revoked"
     data, buckets, rows, _ = world.state()
     assert (data["links"], buckets, rows) == (before[0]["links"], before[1], before[2])
 
@@ -876,62 +721,24 @@ def test_without_a_web_page_the_access_in_iap_is_skipped_and_there_is_no_email(w
 
 
 @pytest.mark.parametrize("flag", ["--access-only", "--all"])
-def test_an_account_that_never_signed_in_loses_the_access_and_leaves_no_entry(world, flag, capsys):
+def test_an_account_that_never_signed_in_only_loses_the_access(world, flag, capsys):
     newcomer = "new@example.com"
     world.members[SERVICE].append(f"user:{newcomer}")
     before = world.state()
     assert world.remove(flag, address=newcomer) == 0
-    assert sum(world.clock.sleeps) == 15 * 60
     data, buckets, rows, members = world.state()
-    assert f"user:{newcomer}" not in members[SERVICE]
     assert (data, buckets, rows) == (before[0], before[1], before[2])
+    assert f"user:{newcomer}" not in members[SERVICE] and world.writes == 1
     assert not world.clipboard and "no email" in capsys.readouterr().out.lower()
 
 
-def test_an_account_that_never_signed_in_cannot_sign_in_during_the_wait(world):
-    newcomer = "new@example.com"
-    world.members[SERVICE].append(f"user:{newcomer}")
-    seen = []
-
-    def check(clock):
-        entry = world.db.data["users"].get(users.user_id("dev", newcomer))
-        seen.append(entry and (entry["state"], sorted(entry)))
-
-    world.clock.hooks.append(check)
-    assert world.remove("--all", address=newcomer) == 0
-    assert seen == [("revoked", ["closed", "email", "environment", "state"])]
-
-
-def test_an_interrupted_removal_of_an_account_that_never_signed_in_is_finished(world, capsys):
-    newcomer = "new@example.com"
-    world.members[SERVICE].append(f"user:{newcomer}")
-
-    def interrupt(clock):
-        raise KeyboardInterrupt
-
-    world.clock.hooks.append(interrupt)
-    assert world.remove("--access-only", address=newcomer) == 1
-    world.clock.hooks.clear()
-    assert world.reopen(newcomer) == 1
-    assert world.remove("--access-only", address=newcomer) == 0
-    assert users.user_id("dev", newcomer) not in world.db.data["users"]
-    assert not world.clipboard
-
-
-def test_a_user_who_signs_in_while_the_command_starts_is_revoked(world, monkeypatch):
-    newcomer = "new@example.com"
-    world.members[SERVICE].append(f"user:{newcomer}")
-    original = DbReference.create
-
-    def create(self, data):
-        if self.name == "users":
-            add_user(world.db, newcomer, feed_token="t1")
-        original(self, data)
-
-    monkeypatch.setattr(DbReference, "create", create)
-    assert world.remove("--access-only", address=newcomer) == 0
-    assert world.db.data["users"][users.user_id("dev", newcomer)]["state"] == "revoked"
-    assert not active(world, "feed", "t1")
+def test_an_account_that_never_signed_in_admitted_through_a_group_gets_no_entry(world, capsys):
+    world.members[SERVICE] = ["group:team@example.com"]
+    before = world.state()
+    assert world.remove("--all", address="new@example.com") == 1
+    assert world.state() == before
+    err = capsys.readouterr().err
+    assert "a group" in err and "first" in err and not world.clipboard
 
 
 def test_a_request_of_the_page_during_the_removal_creates_nothing(world, keys):
@@ -942,15 +749,14 @@ def test_a_request_of_the_page_during_the_removal_creates_nothing(world, keys):
     page = backend.create_app(config, object(), object(), object(), world.db, lambda audience: "t").test_client()
     answers = []
 
-    def visit(clock):
-        headers = {"X-LinkCast-Identity": keys.assertion(ADDRESS)}
-        answers.append(page.get("/user", headers=headers).status_code)
-        answers.append(page.post("/user", headers=headers).status_code)
+    def visit():  # before each write after the closing
+        if world.entry() and world.entry()["state"] == "revoked":
+            headers = {"X-LinkCast-Identity": keys.assertion(ADDRESS)}
+            answers.append(page.get("/user", headers=headers).status_code)
 
-    world.clock.hooks.append(visit)
+    world.on_write = visit
     assert world.remove("--all") == 0
-    assert answers == [403, 403]
-    assert world.entry() is None
+    assert set(answers) == {403} and world.entry() is None
 
 
 # ------------------------------------------------------------------- reopening
@@ -963,7 +769,7 @@ def test_reopen_gives_the_access_back_with_the_links_and_no_old_token(world, cap
     assert world.reopen() == 0
     out = capsys.readouterr().out
     entry = world.entry()
-    assert entry["state"] == "active" and "closed" not in entry
+    assert entry["state"] == "active"
     assert f"user:{ADDRESS}" in world.members[SERVICE]
     assert not active(world, "feed", "person-feed") and not active(world, "sending", "person-send")
     assert world.state()[0]["links"] == before[0]["links"] and world.state()[1] == before[1]
@@ -1032,6 +838,8 @@ def test_the_last_message_lists_what_stays_and_for_how_long(world, capsys):
     for period in ("400 days", "180 days", "90 days", "30 days", "7 days", "1 hour"):
         assert period in out
     assert "pipeline bucket" in out
+    (history,) = [line for line in out.splitlines() if "deleted from the page" in line]
+    assert "with no end" in history and "90 days" not in history
 
 
 def test_the_tool_logs_no_address_and_no_token(world, capsys, caplog):
@@ -1042,49 +850,7 @@ def test_the_tool_logs_no_address_and_no_token(world, capsys, caplog):
         assert token not in captured.out + captured.err
 
 
-# --------------------------------------------------------- the real adapters
-
-
-def test_the_runs_are_listed_whole_with_their_argument(monkeypatch):
-    from google.cloud.workflows import executions_v1
-
-    asked, cancelled = [], []
-
-    class Client:
-        def __init__(self, credentials=None):
-            assert credentials == "c"
-
-        def list_executions(self, request):
-            asked.append(request)
-            make = lambda n, state, argument: executions_v1.Execution(
-                name=f"wf/executions/{n}", state=state, argument=argument, start_time=OLD
-            )
-            state = executions_v1.Execution.State
-            # The pager of the library yields the runs of every page.
-            return [
-                make("a", state.ACTIVE, '{"user_id": "u"}'),
-                make("b", state.QUEUED, '{"link_id": "l"}'),
-                make("c", state.SUCCEEDED, "not json"),
-                make("d", state.FAILED, '["list"]'),
-            ]
-
-        def cancel_execution(self, name):
-            cancelled.append(name)
-
-    monkeypatch.setattr(executions_v1, "ExecutionsClient", Client)
-    adapter = removal.WorkflowRuns("proj-x", "europe-west1", "dev", "c")
-    runs = adapter.list()
-    assert asked == [{
-        "parent": "projects/proj-x/locations/europe-west1/workflows/linkcast-episode-dev",
-        "view": executions_v1.ExecutionView.FULL,
-        "page_size": 100,
-    }]
-    assert [(r.id, r.active, r.argument) for r in runs] == [
-        ("a", True, {"user_id": "u"}), ("b", True, {"link_id": "l"}), ("c", False, {}), ("d", False, {}),
-    ]
-    assert runs[0].started == OLD
-    adapter.cancel(runs[0].name)
-    assert cancelled == ["wf/executions/a"]
+# --------------------------------------------------------- the real client
 
 
 def test_the_query_parameters_of_the_real_client(monkeypatch):
@@ -1122,7 +888,7 @@ def test_the_query_parameters_of_the_real_client(monkeypatch):
 def test_the_runbooks_cover_removing_and_reopening():
     ctl_md = (REPO_ROOT / "infra" / "ctl.md").read_text(encoding="utf-8")
     for text in (
-        "user remove", "--access-only", "--all", "--dry-run", "user reopen", "15 minutes", "awake",
+        "user remove", "--access-only", "--all", "--dry-run", "user reopen", "in progress", "later",
         "run the same command again", "400 days", "group",
     ):
         assert text in ctl_md, text

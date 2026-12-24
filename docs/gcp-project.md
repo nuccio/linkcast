@@ -62,7 +62,7 @@ The web page of #15 adds, in `dev` only: the services `linkcast-ui-dev` (behind 
 | BigQuery time travel, then Google's support | deleted history rows | 7 days, then 7 |
 | Firestore recovery | old versions of documents | 1 hour |
 
-The history rows of links deleted from the page whose run is older than 90 days stay with no end: they hold a link id, times and results, no address. Emails sent and episodes already downloaded are outside the project.
+The history of links deleted from the page stays with no end: link ids, times and results, no address and no article. Emails sent and episodes already downloaded are outside the project.
 
 ## The agents' account
 

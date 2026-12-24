@@ -24,7 +24,7 @@
 # user add also admits the address to the web page in IAP, where there is one, and there
 # prints an invitation email and copies it with pbcopy (not with --service-tokens).
 # user remove needs PROJECT_ID, REGION and BUCKET_NAME, user reopen PROJECT_ID and
-# REGION; remove --all takes at least 15 minutes, with the Mac awake.
+# REGION; remove --all stops while a link is in progress: run it again later.
 # Runbook: infra/ctl.md.
 set -euo pipefail
 
