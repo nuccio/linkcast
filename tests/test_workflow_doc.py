@@ -459,3 +459,24 @@ def test_workflow_doc_has_the_gcp_access_section_after_the_protected_paths():
     assert "Read(~/.config/gcloud-agents/**)" in settings["permissions"]["deny"]
     assert "Bash(*linkcast-ctl.sh reset*)" in settings["permissions"]["ask"]
     assert not [entry for entry in settings["permissions"]["deny"] if "gcp-deploy.sh" in entry]
+
+
+def test_both_files_state_the_verify_rules():
+    """A session may delete stored data only of the marked test user, through ``linkcast-ctl verify`` (#278)."""
+    workflow = WORKFLOW_DOC.read_text(encoding="utf-8")
+    for required in (
+        "anything stored about the user (except the test user of `linkcast-ctl verify --env dev`);",
+        "except what `linkcast-ctl verify --env dev` deletes of its own test user;",
+        "| hard stop (stored data), except through `linkcast-ctl verify --env dev` |",
+        "| `linkcast-ctl status`, `start`, `stop`, `settings show`, `watch`, `verify`, all with `--env dev` | no stop.",
+        "It deletes only a user with the mark `test_user`. A session never sets that mark or deletes that data in another way |",
+        "a worker runs `linkcast-ctl verify --env dev` once and reports its lines. A `FAILED` line is an error found by the real run.",
+    ):
+        assert required in workflow, f"the document does not state {required!r}"
+    claude = CLAUDE_MD.read_text(encoding="utf-8")
+    for required in (
+        "run `linkcast-ctl verify --env dev`, which deletes only its own marked test user",
+        "(except the test user of `linkcast-ctl verify --env dev`)",
+        "a worker runs `linkcast-ctl verify --env dev` once.",
+    ):
+        assert required in claude, f"CLAUDE.md does not state {required!r}"

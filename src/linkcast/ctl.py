@@ -73,7 +73,7 @@ the title, the rest the text, read with the ``TTS_VOICE`` of
 ``reset`` never touches ``welcome/``.
 
 The commands that read or write data (``reset``, ``settings``, ``user``,
-``watch``) use the ``gcloud`` login in the owner's terminal (``AGENT_ROLE``
+``watch``, ``verify``) use the ``gcloud`` login in the owner's terminal (``AGENT_ROLE``
 empty, #158): a short-lived token from ``gcloud``, kept in memory and never
 printed. In a worker session the Google libraries find the impersonated
 Application Default Credentials of ``infra/agents-access.md``.

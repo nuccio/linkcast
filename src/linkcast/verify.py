@@ -28,8 +28,8 @@ ARTICLE_URL = "https://peps.python.org/pep-0274/"
 WORDS_PER_MINUTE = (100, 190)
 CHECKS = ("User", "Run", "Feed and MP3", "Duration", "Transcript", "Access", "Removal", "Logs")
 STEPS = ("extraction", "rewrite", "audio", "mp3", "feed")
-# The states of an execution that has not ended.
-RUNNING = ("ACTIVE", "QUEUED")
+# The states of an execution that has not ended, or may not have: ``UNKNOWN`` when it could not be read.
+RUNNING = ("ACTIVE", "QUEUED", "UNKNOWN")
 RUN_POLLS, RUN_WAIT = 60, 10  # the 10 minutes of a run
 STOP_POLLS, STOP_WAIT = 60, 5
 LOG_WAIT = 30
@@ -247,7 +247,7 @@ class Verification:
         if result.returncode != 0:
             if "NOT_FOUND" in (result.stderr or ""):
                 return "NOT_FOUND"
-            raise Failed("the state of the execution could not be read")
+            return "UNKNOWN"
         return result.stdout.strip()
 
     def check_run(self) -> None:
@@ -263,6 +263,7 @@ class Verification:
         mine = ((i, d) for i, d in self.my_links().items() if d.get("execution") == self.execution)
         self.link_id, link = next(mine, ("", {}))
         stage = link.get("stage") or "no step"
+        expect(state != "UNKNOWN", "the state of the execution could not be read in 10 minutes")
         expect(state not in RUNNING, f"the time limit of 10 minutes passed at {stage}")
         error = link.get("error")
         if error:

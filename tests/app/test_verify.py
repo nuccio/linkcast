@@ -201,6 +201,8 @@ class World:
         transcript = webvtt([("First.\nSecond.", mp3_seconds(self.audio))])
         self.put("feed-b", f"dev/{RUN_LINK}.mp3", self.audio, {"title": "Secret title", "duration": "100"})
         self.put("feed-b", f"dev/{RUN_LINK}.vtt", self.vtt or transcript.encode())
+        self.executions[EXECUTION] = self.end_state or "SUCCEEDED"
+        link.update(self.end_link)
 
     vtt = None
 
@@ -216,6 +218,9 @@ class World:
                 "status": {"url": url},
             })
         elif argv[1:4] == ["workflows", "executions", "describe"]:
+            if self.failed_describes:
+                self.failed_describes -= 1
+                return subprocess.CompletedProcess(argv, 1, "", f"ERROR: proj-secret {ADDRESS}")
             execution = argv[4]
             assert "--workflow=linkcast-episode-dev" in argv
             if execution == EXECUTION and self.executions.get(execution) == "ACTIVE" and execution not in self.cancelled:
@@ -244,6 +249,8 @@ class World:
         return subprocess.CompletedProcess(argv, 0, out + "\n", "")
 
     hang = False
+    failed_describes = 0
+    end_state, end_link = None, {}
 
     def main(self, *argv, environ=ENVIRON):
         return ctl.main(
@@ -361,13 +368,16 @@ def test_a_user_created_in_the_normal_way_has_no_mark():
 # ------------------------------------------------------------------ refusals
 
 
-@pytest.mark.parametrize("environ", [ENVIRON, {**ENVIRON, "AGENT_ROLE": "worker"}], ids=["owner", "worker"])
-def test_prod_is_refused(world, environ, capsys):
-    environ = {k: v for k, v in environ.items()}
-    with pytest.raises(SystemExit) as stop:
+@pytest.mark.parametrize("role", [None, "worker"], ids=["owner", "worker"])
+def test_prod_is_refused(world, role, capsys):
+    environ = {name: value for name, value in ENVIRON.items() if name != "AGENT_ROLE"}
+    if role:
+        environ["AGENT_ROLE"] = role
+    try:
         code = world.main("verify", "--env", "prod", environ=environ)
-        raise SystemExit(code)
-    assert stop.value.code == 2
+    except SystemExit as stop:
+        code = stop.code
+    assert code == 2
     assert world.gcloud == [] and world.requests == []
 
 
@@ -475,6 +485,39 @@ def test_a_run_over_the_time_limit_names_the_step_in_progress(world, capsys):
     assert world.sleeps.count(10) >= 60
     assert world.cancelled == [EXECUTION]
     assert world.mine() == []
+
+
+def test_one_failed_describe_does_not_fail_the_run(world, capsys):
+    world.failed_describes = 1
+    code, result, text = run(world, capsys)
+    assert code == 0, text
+    assert result["Run"] == "ok"
+
+
+def test_a_state_that_is_never_read_fails_the_run_and_deletes_nothing(world, capsys):
+    world.failed_describes = 10_000
+    code, result, text = run(world, capsys)
+    assert code == 1
+    assert result["Run"] == "FAILED (the state of the execution could not be read in 10 minutes)"
+    assert result["Removal"] == "FAILED (an execution did not stop: nothing deleted)"
+    assert world.sleeps.count(10) == 60
+    assert UID in world.db.data["users"] and RUN_LINK in world.db.data["links"]
+    assert_private_stays_private(text, world)
+
+
+@pytest.mark.parametrize(
+    "end_state,end_link,line",
+    [
+        ("CANCELLED", {}, "the execution ended CANCELLED at feed"),
+        (None, {"status": "running"}, "the link is not processed"),
+    ],
+    ids=["not succeeded, no stored error", "link not processed"],
+)
+def test_a_run_that_did_not_end_well_fails(world, capsys, end_state, end_link, line):
+    world.end_state, world.end_link = end_state, end_link
+    code, result, _ = run(world, capsys)
+    assert code == 1
+    assert result["Run"] == f"FAILED ({line})"
 
 
 def test_a_refused_link_fails_the_run(world, capsys):
@@ -590,8 +633,11 @@ def test_transcript_check_fails(world, capsys, content):
     failed(result, "Transcript")
 
 
-def test_transcript_check_fails_on_the_content_type_and_status(world, capsys):
-    break_answer(world, RUN_LINK + ".vtt", headers={"Content-Type": "text/plain"})
+@pytest.mark.parametrize(
+    "changes", [{"headers": {"Content-Type": "text/plain"}}, {"status": 404}], ids=["content type", "status"]
+)
+def test_transcript_check_fails_on_the_answer(world, capsys, changes):
+    break_answer(world, RUN_LINK + ".vtt", **changes)
     _, result, _ = run(world, capsys)
     failed(result, "Transcript")
 
@@ -622,12 +668,30 @@ def test_access_check_fails_when_a_refusal_is_missing(world, capsys, part, when,
     failed(result, "Access")
 
 
-def test_access_check_accepts_the_other_kind_of_token_only_as_a_refusal(world, capsys):
-    """A sending token on the feed, and a feed token on the entry, are refused."""
+@pytest.mark.parametrize(
+    "service,line",
+    [("feed", "the feed answered 200 to the sending token"), ("entry", "the entry answered 400 to the feed token")],
+)
+def test_access_check_fails_on_a_token_of_the_other_kind(world, capsys, service, line):
+    original, tokens = world.request, {}
+
+    def request(method, url, headers=None, json=None, **options):
+        bearer = (headers or {}).get("Authorization", "").removeprefix("Bearer ")
+        if json is not None:
+            tokens["sending"] = bearer
+        if url.endswith("feed.xml"):
+            tokens.setdefault("feed", url.split("/")[-2])
+        response = original(method, url, headers=headers, json=json, **options)
+        if service == "feed" and url.endswith("feed.xml") and url.split("/")[-2] == tokens.get("sending"):
+            return Response(200)
+        if service == "entry" and url.endswith("/links") and bearer == tokens["feed"]:
+            return Response(400)
+        return response
+
+    world.request = request
     code, result, _ = run(world, capsys)
-    assert result["Access"] == "ok"
-    refused = [u for _, u in world.requests if u.endswith("feed.xml")]
-    assert len(refused) >= 3
+    assert code == 1
+    assert result["Access"] == f"FAILED ({line})"
 
 
 def test_access_without_an_episode_of_another_user_is_not_checked(world, capsys):
@@ -711,6 +775,66 @@ def test_a_removal_that_leaves_something_is_failed(world, capsys, monkeypatch):
     code, result, _ = run(world, capsys)
     assert code == 1
     failed(result, "Removal")
+
+
+def accept_after_removal(world, part, status):
+    """The service still accepts the token once the user is gone."""
+    world.patch_http = lambda method, url, response: (
+        Response(status) if part in url and UID not in world.db.data["users"] else response
+    )
+
+
+def leave_after_removal(world, leave):
+    """Put something back at the last request of the removal, after the deletions."""
+
+    def change(method, url, response):
+        if url.endswith("/links") and UID not in world.db.data["users"]:
+            leave()
+        return response
+
+    world.patch_http = change
+
+
+@pytest.mark.parametrize(
+    "break_it,line",
+    [
+        (lambda w: accept_after_removal(w, "feed.xml", 200), "the feed still accepts the token"),
+        (lambda w: accept_after_removal(w, "/links", 400), "the entry still accepts the token"),
+        (
+            lambda w: leave_after_removal(w, lambda: w.db.data["users"].update({UID: {"test_user": True}})),
+            "the user is still there",
+        ),
+        (
+            lambda w: leave_after_removal(
+                w, lambda: w.db.data["links"].update({RUN_LINK: {"environment": "dev", "user": ADDRESS}})
+            ),
+            "a link is left",
+        ),
+        (lambda w: leave_after_removal(w, lambda: w.put("feed-b", f"dev/{RUN_LINK}.mp3", b"x")), "a file is left"),
+        (
+            lambda w: leave_after_removal(w, lambda: w.put("pipe-b", f"dev/audio/{RUN_LINK}.mp3", b"x")),
+            "a file is left",
+        ),
+    ],
+    ids=["feed token", "sending token", "user", "link", "feed file", "pipeline file"],
+)
+def test_removal_check_fails_when_something_is_left(world, capsys, break_it, line):
+    break_it(world)
+    code, result, _ = run(world, capsys)
+    assert code == 1
+    assert result["Removal"] == f"FAILED ({line})"
+
+
+def test_an_entry_that_changed_after_the_last_read_is_not_deleted(world, capsys):
+    def write_option(last_update_time):
+        world.db.changed("users", UID)
+        return last_update_time
+
+    world.db.write_option = write_option
+    code, result, _ = run(world, capsys)
+    assert code == 1
+    assert result["Removal"] == "FAILED (FailedPrecondition)"
+    assert UID in world.db.data["users"]
 
 
 # ------------------------------------------------------------------ logs
