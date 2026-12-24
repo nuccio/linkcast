@@ -1,11 +1,11 @@
 """The welcome episode (#267): a new user starts with one episode.
 
-The template is in the feed bucket under ``welcome/``, shared by the
-environments: the title and the body (``welcome.txt``), the MP3, with its title
-and duration as metadata, and the transcript. ``linkcast-ctl welcome publish``
-writes it. ``create_user``, the one way a user is created, copies it into the
-folder of the environment and creates the user and the link of that episode in
-one write. It never logs a text, an address or a token.
+The template is in the feed bucket under ``welcome/``, one per project: the
+title and the body (``welcome.txt``), the MP3, with its title and duration as
+metadata, and the transcript. ``linkcast-ctl welcome publish`` writes it.
+``create_user``, the one way a user is created, copies it into the folder of the
+environment and creates the user and the link of that episode in one write. It
+never logs a text, an address or a token.
 """
 
 import secrets

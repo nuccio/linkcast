@@ -55,3 +55,26 @@ def test_voice_compare_results_are_ignored_but_the_scripts_and_the_readme_are_no
     assert is_ignored("scouting/voice-compare/results/compare.html")
     for name in ("README.md", "samples.py", "costs.py", "page.py", "sample-text.txt", "prompt-it.txt"):
         assert not is_ignored(f"scouting/voice-compare/{name}")
+
+
+def test_the_local_file_of_prod_and_the_files_terraform_writes_are_ignored():
+    for path in (
+        "infra/terraform/prod/gcp.env",
+        "infra/terraform/prod/.terraform/terraform.tfstate",
+        "infra/terraform/prod/.terraform/providers/x",
+        "infra/terraform/prod/terraform.tfstate",
+        "infra/terraform/prod/terraform.tfstate.backup",
+        "infra/terraform/prod/prod.tfplan",
+    ):
+        assert is_ignored(path), path
+
+
+def test_the_terraform_code_its_template_and_its_lock_file_are_not_ignored():
+    for path in (
+        "infra/terraform/prod/gcp.example.env",
+        "infra/terraform/prod/.terraform.lock.hcl",
+        "infra/terraform/prod/main.tf",
+        "infra/terraform/foundations/main.tf",
+        "infra/terraform.md",
+    ):
+        assert not is_ignored(path), path

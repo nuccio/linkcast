@@ -244,6 +244,12 @@ entry-url-*
 # setup.sh is the file it replaced: an old local copy must never be committed.
 gcp.env
 setup.sh
+# What Terraform writes in infra/terraform/: the downloaded providers, a copy of
+# the state and a saved plan hold the values of the project.
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
 .DS_Store
 
 # Voice comparison (#166): generated audio, page and usage listings, never committed

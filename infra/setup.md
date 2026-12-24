@@ -15,8 +15,9 @@ Nothing real is written in this repository, which is public. Every command uses 
 | File | Tracked | Holds |
 |---|---|---|
 | `config/dev.env`, `config/prod.env` | yes | The parameters of an environment and the names of its secrets and service accounts: `FEED_TOKEN_SECRET`, `API_SECRET_NAME`, `FEED_SA`, `STEP_SA`, `WORKFLOW_SA`, `ENTRY_SA`. The service accounts are short names: the address is `<name>@<project id>.iam.gserviceaccount.com`. |
-| `gcp.env` | no, ignored by git | The real values of your project, shared by both environments |
+| `gcp.env` | no, ignored by git | The real values of the project of `dev` |
 | `gcp.example.env` | yes | The template of `gcp.env`, with placeholders |
+| `infra/terraform/prod/gcp.env` | no, ignored by git | The real values of the project of `prod` ([terraform.md](terraform.md)) |
 
 The variables of `gcp.env`:
 
@@ -38,13 +39,13 @@ cd linkcast
 set -a; source gcp.env; source config/dev.env; set +a
 ```
 
-It exports the variables of both files to the commands started from the shell. For the production environment the line is `set -a; source gcp.env; source config/prod.env; set +a`. **Run the line again every time you change environment**, in the same session or in a new one: the names of the secrets and of the accounts come from the file of the environment, and the ones of the other environment stay in the shell otherwise. The deploy scripts and `scripts/feed-url.sh` read the files themselves, for the environment you pass to them, and ignore these variables.
+It exports the variables of both files to the commands started from the shell. For the production environment the line is `set -a; source infra/terraform/prod/gcp.env; source config/prod.env; set +a`. **Run the line again every time you change environment**, in the same session or in a new one: the names of the secrets and of the accounts come from the file of the environment, and the ones of the other environment stay in the shell otherwise. The deploy scripts and `scripts/feed-url.sh` read the files themselves, for the environment you pass to them, and ignore these variables.
 
 The only angle-bracket placeholders left are in prose, where a value is typed in the console (step 1: the project id in the budget scope; step 9: the name `<project id>_cloudbuild` of the Cloud Build bucket) or described in words (the full feed address of step 12). They are never in a command.
 
 ## Environments
 
-Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. For `prod`, load `config/prod.env` with the line of "Loading the variables", then run the commands of steps 4, 5 (only the grant), 6 (only the grant), 7, 8, 10, 11 and 12 again with `prod` in place of `dev` everywhere (the names of the secret and of the accounts follow the file), `FEED_TITLE=LinkCast` in step 10, and the cover upload under `prod/`. The budget, the APIs, the Logging exclusion, the bucket, Firestore and the image are shared.
+Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. `prod` gets a GCP project of its own: its foundations are created with Terraform ([terraform.md](terraform.md)), and its services come in a later step of #274. Do not run the commands of this runbook for `prod`.
 
 ## Choices of the design
 
@@ -175,7 +176,7 @@ What the condition allows, exactly. Cloud Storage checks `storage.objects.list` 
 gcloud firestore databases create --location="$REGION" --type=firestore-native
 ```
 
-Expected: the `(default)` database is created in Native mode and stays empty. The database is shared by the environments, kept apart by the `environment` field of the documents; IAM does not limit it per environment.
+Expected: the `(default)` database is created in Native mode and stays empty. Each project has its own database; IAM does not limit it within the project.
 
 The feed service reads the users and the links of Firestore, and never writes:
 
@@ -522,7 +523,7 @@ gcloud storage ls | grep _cloudbuild
 
 The `grep` should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too. If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
 
-Then, in this order (if `prod` was set up, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then run again the lines that name `dev`, with `prod` in place of `dev`, and the lines that use the secret and account variables, which now point to `prod`; remove the [pipeline](pipeline.md#pipeline-teardown) first if it was set up):
+Then, in this order (these lines are for `dev`; for `prod`, see "Going back" in [terraform.md](terraform.md); remove the [pipeline](pipeline.md#pipeline-teardown) first if it was set up):
 
 ```bash
 gcloud run services delete linkcast-feed-dev --region="$REGION"
