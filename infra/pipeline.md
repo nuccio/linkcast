@@ -2,13 +2,13 @@
 
 This runbook creates what the core workflow needs in the GCP project, deploys the `dev` environment and checks it. It is for `dev`: `prod` gets a project of its own ([terraform.md](terraform.md)). Run the sections in order: the APIs, the bucket and the dataset, the accounts with every grant they need, the secret, the deploy, the grants that need the deployed services, then the checks. The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from a shell and, for the deploy, from Terminal.app on the Mac. Sessions never run the runbook; worker sessions run `pipeline-deploy.sh` for `dev` only, in agents' mode, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows.
 
-**Where the commands run.** In a shell logged in with `gcloud` as the owner of the project: Cloud Shell, or the owner's own terminal (one where `AGENT_ROLE` is empty). It needs the Google Cloud SDK with `gcloud` (its `gcloud storage` commands replace `gsutil`) and `bq`, plus `jq`, and the variables of `gcp.env` and `config/dev.env` loaded. Cloud Shell has all of these tools. The deploy scripts need the checkout and run in Terminal.app on the Mac.
+**Where the commands run.** In a shell logged in with `gcloud` as the owner of the project: Cloud Shell, or the owner's own terminal (one where `AGENT_ROLE` is empty). It needs the Google Cloud SDK with `gcloud` (its `gcloud storage` commands replace `gsutil`) and `bq`, plus `jq`, and the variables of `config/dev/gcp.env` and `config/dev/app.env` loaded. Cloud Shell has all of these tools. The deploy scripts need the checkout and run in Terminal.app on the Mac.
 
-It uses the variables of [setup.md](setup.md) and one more, `PIPELINE_BUCKET`: a globally unique bucket name you choose, added to your local `gcp.env` (see `gcp.example.env`). The names of the secrets and of the service accounts are variables of `config/<env>.env` (`API_SECRET_NAME`, `ENTRY_SA`, `WORKFLOW_SA`, `STEP_SA`); the commands below use them, and the actual names are in that file. Three values are read from GCP into the shell and never written in a file: `ENTRY_URL`, `API_SECRET` and `EXECUTION`. Nothing real is written in this repository. In a new shell session:
+It uses the variables of [setup.md](setup.md) and one more, `PIPELINE_BUCKET`: a globally unique bucket name you choose, added to your local `config/dev/gcp.env` (see `config/dev/gcp.example.env`). The names of the secrets and of the service accounts are variables of `config/<env>/app.env` (`API_SECRET_NAME`, `ENTRY_SA`, `WORKFLOW_SA`, `STEP_SA`); the commands below use them, and the actual names are in that file. Three values are read from GCP into the shell and never written in a file: `ENTRY_URL`, `API_SECRET` and `EXECUTION`. Nothing real is written in this repository. In a new shell session:
 
 ```bash
 cd linkcast
-set -a; source gcp.env; source config/dev.env; set +a
+set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
 gcloud config set project "$PROJECT_ID"
 gcloud config set run/region "$REGION"
 ```
@@ -159,15 +159,15 @@ Expected: `Created secret [...]`. The secret only lets a caller add and retry li
 
 ## Pipeline 6: Deploy the environment
 
-On the Mac, in your own terminal, logged in with `gcloud`, from the checkout with `gcp.env` and `config/dev.env` loaded (`gcp.env` must hold `PIPELINE_BUCKET` and `BUCKET_NAME`). The script never logs in or out:
+On the Mac, in your own terminal, logged in with `gcloud`, from the checkout. `config/dev/gcp.env` must hold `PIPELINE_BUCKET` and `BUCKET_NAME`. The script never logs in or out:
 
 ```bash
-./pipeline-deploy.sh dev
+./pipeline-deploy.sh --env dev
 ```
 
-Do not run it for `prod` yet: the script reads the `gcp.env` of `dev`. To deploy only some parts, name them after the environment: `workflow`, `entry`, `ui-api`, `ui` or `step:<name>` (one of `extraction`, `rewrite`, `audio`, `mp3`, `feed`), for example `./pipeline-deploy.sh dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when a step image or an image of the web page is built, or the entry function is deployed (its deploy from source uses it). The rest of this section describes a run with no part, which deploys everything but the web page: its parts are deployed only when named, only to `dev` for now, after the steps of [ui.md](ui.md).
+Do not run it for `prod` yet: `prod` waits for the second PR of #288. To deploy only some parts, name them after the environment: `workflow`, `entry`, `ui-api`, `ui` or `step:<name>` (one of `extraction`, `rewrite`, `audio`, `mp3`, `feed`), for example `./pipeline-deploy.sh --env dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when a step image or an image of the web page is built, or the entry function is deployed (its deploy from source uses it). The rest of this section describes a run with no part, which deploys everything but the web page: its parts are deployed only when named, only to `dev` for now, after the steps of [ui.md](ui.md).
 
-With the steps of "Pipeline 1" to "Pipeline 5" done, the first deploy of `dev` runs its real steps (`MOCK_STEPS` is empty in `config/dev.env`; `prod` keeps the mocks). The step services get `FEED_BUCKET`, `TTS_VOICE` and `GOOGLE_CLOUD_PROJECT` and a request timeout of 600 seconds (a step stops itself at `STEP_TIMEOUT_SECONDS`, 540 in `dev`). The script takes the latest `main`, asks you to type `deploy`, builds the one step image (shared by the five steps; the variable `STEP` chooses the module at deploy time) with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then deletes the buckets that Google creates along the way: the Cloud Build source buckets and the regional logs bucket (named with the project number) after a run that built an image. The bucket `run-sources-<project id>-<region>` of the function's uploaded source stays, with the lifecycle rule of [agents-access.md](agents-access.md), as does the Artifact Registry repository `cloud-run-source-deploy` (the teardown removes both). In agents' mode the script asks for no `deploy`, runs only for `dev` from a clean checkout at `origin/main`, refuses unless `gcloud` impersonates `AGENT_SA`, builds as `AGENT_SA` with source and logs under `dev/build/` of `PIPELINE_BUCKET`, sets no invoker policy (so it updates only services that exist, except `ui-api` and `ui`, whose first deploy creates them, private). If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
+With the steps of "Pipeline 1" to "Pipeline 5" done, the first deploy of `dev` runs its real steps (`MOCK_STEPS` is empty in `config/dev/app.env`; `prod` keeps the mocks). The step services get `FEED_BUCKET`, `TTS_VOICE` and `GOOGLE_CLOUD_PROJECT` and a request timeout of 600 seconds (a step stops itself at `STEP_TIMEOUT_SECONDS`, 540 in `dev`). The script takes the latest `main`, asks you to type `deploy`, builds the one step image (shared by the five steps; the variable `STEP` chooses the module at deploy time) with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev/app.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then deletes the buckets that Google creates along the way: the Cloud Build source buckets and the regional logs bucket (named with the project number) after a run that built an image. The bucket `run-sources-<project id>-<region>` of the function's uploaded source stays, with the lifecycle rule of [agents-access.md](agents-access.md), as does the Artifact Registry repository `cloud-run-source-deploy` (the teardown removes both). In agents' mode the script asks for no `deploy`, runs only for `dev` from a clean checkout at `origin/main`, refuses unless `gcloud` impersonates `AGENT_SA`, builds as `AGENT_SA` with source and logs under `dev/build/` of `PIPELINE_BUCKET`, sets no invoker policy (so it updates only services that exist, except `ui-api` and `ui`, whose first deploy creates them, private). If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
 
 ## Pipeline 7: Let the workflow call the steps
 
@@ -195,12 +195,12 @@ Expected: the updated policy with `allUsers` as `roles/run.invoker`. Without the
 
 ## Pipeline 8: Checks of the real steps
 
-`dev` runs the five real steps: the extraction downloads the page and takes its text and its blocks, the rewrite step (#177, #191) has Gemini on Vertex AI write the spoken text in Italian, the audio and mp3 steps use Cloud Text-to-Speech, and the feed step copies the episode into the feed bucket of [setup.md](setup.md) as `<environment>/<link id>.mp3`, with its transcript `<environment>/<link id>.vtt` (#182, #188), which the feed service of that environment lists. The model of the rewrite step is the setting `rewrite_model` (default `REWRITE_MODEL` of `config/<env>.env`, on the `global` location). The cost estimate is in [docs/core-workflow.md](../docs/core-workflow.md); the budget alerts of [setup.md](setup.md#step-1-budget-with-alerts) stay the second safety net behind the daily limit.
+`dev` runs the five real steps: the extraction downloads the page and takes its text and its blocks, the rewrite step (#177, #191) has Gemini on Vertex AI write the spoken text in Italian, the audio and mp3 steps use Cloud Text-to-Speech, and the feed step copies the episode into the feed bucket of [setup.md](setup.md) as `<environment>/<link id>.mp3`, with its transcript `<environment>/<link id>.vtt` (#182, #188), which the feed service of that environment lists. The model of the rewrite step is the setting `rewrite_model` (default `REWRITE_MODEL` of `config/<env>/app.env`, on the `global` location). The cost estimate is in [docs/core-workflow.md](../docs/core-workflow.md); the budget alerts of [setup.md](setup.md#step-1-budget-with-alerts) stay the second safety net behind the daily limit.
 
 Send one real link and its brief from the Mac with `scripts/send-link.sh` ([digest-sender.md](digest-sender.md)), choosing a public article of at least 150 words:
 
 ```bash
-scripts/send-link.sh "https://example.com/an-article" "A short brief"
+scripts/send-link.sh --env dev "https://example.com/an-article" "A short brief"
 ```
 
 Expected: `202` and the execution id. Within a few minutes:
@@ -228,7 +228,7 @@ Expected: `202` and the execution id. Within a few minutes:
 
 ## Pipeline 9: Checks with mock steps
 
-These checks apply only to a deployment whose steps are all in `MOCK_STEPS`: `prod`. **They wait for the release step of #274**, which deploys `prod` into its own project: run none of them before. The short example page, the mock lines in the `feed/` file and `mock_fail` only work with mock code; a mock run publishes no transcript. The real run of `dev` is checked in "Pipeline 8". The commands below are for `prod`: load its variables first (`set -a; source infra/terraform/prod/gcp.env; source config/prod.env; set +a`).
+These checks apply only to a deployment whose steps are all in `MOCK_STEPS`: `prod`. **They wait for the second PR of #288**, which deploys `prod` into its own project: run none of them before. The short example page, the mock lines in the `feed/` file and `mock_fail` only work with mock code; a mock run publishes no transcript. The real run of `dev` is checked in "Pipeline 8". The commands below are for `prod`: load its variables first (`set -a; source config/prod/gcp.env; source config/prod/app.env; set +a`).
 
 Read the address of the entry and send a link:
 
@@ -254,7 +254,7 @@ Checks of the mock run:
 - [ ] In the console, the Firestore document of the link has `status` `processed` and `stage` `feed`.
 - [ ] A link with `mock_reject` in its URL has only the `request/` and `outcome/` files, and no step rows. Its rows are `register` `rejected` and `finish` `rejected`, and its `status` is `rejected`.
 - [ ] A link with `?mock_fail=rewrite:permanent` in its URL has files up to `extraction/`, plus `outcome/`, which says it failed at `rewrite`. It has a `failed` row for `rewrite`, and its `status` is `failed`.
-- [ ] Each step service has the limits of `config/prod.env`: maximum instances 1, for the revision and for the service, and concurrency 1. Expected for each of the five: `1`, `1` and `1`:
+- [ ] Each step service has the limits of `config/prod/app.env`: maximum instances 1, for the revision and for the service, and concurrency 1. Expected for each of the five: `1`, `1` and `1`:
 
   ```bash
   for step in extraction rewrite audio mp3 feed; do
@@ -262,7 +262,7 @@ Checks of the mock run:
   done
   ```
 
-- [ ] The daily limit: the entry accepts `DAILY_EPISODE_LIMIT` links per calendar day in Rome (`20` in `config/prod.env`), counting the ones already sent today, and answers `429` with `{"error":"daily limit of 20 links reached"}` (for a user with no limit of their own, [users.md](users.md)) to the next, with no new execution. Send links until the first `429`:
+- [ ] The daily limit: the entry accepts `DAILY_EPISODE_LIMIT` links per calendar day in Rome (`20` in `config/prod/app.env`), counting the ones already sent today, and answers `429` with `{"error":"daily limit of 20 links reached"}` (for a user with no limit of their own, [users.md](users.md)) to the next, with no new execution. Send links until the first `429`:
 
   ```bash
   for n in $(seq 1 21); do curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $API_SECRET" -H "Content-Type: application/json" -d '{"url":"https://example.com/limit","brief":"Limit test"}' "$ENTRY_URL/links"; done

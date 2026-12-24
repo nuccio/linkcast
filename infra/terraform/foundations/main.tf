@@ -28,9 +28,9 @@ variable "billing_account" {
 
 locals {
   # The names of the service accounts and of the secrets are written only in
-  # config/<environment>.env: its NAME=value lines are read here.
+  # config/<environment>/app.env: its NAME=value lines are read here.
   config = {
-    for line in split("\n", file("${path.module}/../../../config/${var.environment}.env")) :
+    for line in split("\n", file("${path.module}/../../../config/${var.environment}/app.env")) :
     split("=", line)[0] => trim(split("=", line)[1], "\"")
     if can(regex("^[A-Z][A-Z0-9_]*=", line))
   }

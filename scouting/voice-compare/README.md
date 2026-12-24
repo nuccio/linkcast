@@ -22,7 +22,7 @@ Models: Chirp 3 HD (`it-IT-Chirp3-HD-Sadachbia`, the voice of the pipeline), Gem
 
 ## Commands
 
-Run from the repository root, with `$PROJECT_ID`, `$BUCKET_NAME` and `$PIPELINE_BUCKET` set from your local `gcp.env`, as the runbook does.
+Run from the repository root, with `$PROJECT_ID`, `$BUCKET_NAME` and `$PIPELINE_BUCKET` set from your local `config/dev/gcp.env`, as the runbook does.
 
 See what a run sends, without calling anything:
 

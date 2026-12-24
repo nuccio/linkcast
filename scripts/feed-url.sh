@@ -1,20 +1,15 @@
 #!/bin/bash
 # Copy the feed URL of one environment to the clipboard (#172).
 #
-# Usage: scripts/feed-url.sh [dev|prod] [--print]
+# Usage: scripts/feed-url.sh --env dev|prod [--print]
 #   The URL is <feed service address>/feed/<feed token>/feed.xml, with the
 #   maintainer's feed service token (#260), so their episodes only. It contains
 #   the token, so by default it is only copied, never printed; --print
 #   also shows it.
 #
-# Environment:
-#   LINKCAST_ENV  dev (default) or prod, used when no environment is given
-#   PROJECT_ID    the GCP project, from gcp.env (see "Loading the variables" in infra/setup.md)
-#   REGION        the region of the feed service, from gcp.env
-#
-# The name of the feed token secret is read as data from FEED_TOKEN_SECRET in
-# config/<env>.env of this checkout, never from the environment of the shell,
-# so that dev loaded in the shell cannot leak into a prod run.
+# The value of --env alone decides which files are read: PROJECT_ID and REGION
+# from config/<env>/gcp.env, FEED_TOKEN_SECRET from config/<env>/app.env, both
+# as data (scripts/read-env.sh). Values of the shell are never used.
 #
 # The script only reads: the address of linkcast-feed-<env> from Cloud Run and
 # the feed token secret of the environment from Secret Manager. The maintainer runs it by
@@ -30,52 +25,41 @@ fail() {
   exit "${2:-2}"
 }
 
+usage="usage: feed-url.sh --env dev|prod [--print]"
 environment=""
 show=0
-for arg in "$@"; do
-  case "$arg" in
+while [ "$#" -gt 0 ]; do
+  case "$1" in
     --print)
-      [ "$show" -eq 0 ] || fail "usage: feed-url.sh [dev|prod] [--print]"
+      [ "$show" -eq 0 ] || fail "$usage"
       show=1
       ;;
-    dev | prod)
-      [ -z "$environment" ] || fail "usage: feed-url.sh [dev|prod] [--print]"
-      environment=$arg
+    --env)
+      [ -z "$environment" ] || fail "$usage"
+      case "${2-}" in
+        dev | prod) environment=$2 ;;
+        *) fail "$usage" ;;
+      esac
+      shift
       ;;
-    *) fail "usage: feed-url.sh [dev|prod] [--print]" ;;
+    *) fail "$usage" ;;
   esac
+  shift
 done
-
-if [ -z "$environment" ]; then
-  environment=${LINKCAST_ENV-dev}
-  case "$environment" in
-    dev | prod) ;;
-    *) fail "LINKCAST_ENV must be dev or prod" ;;
-  esac
-fi
+[ -n "$environment" ] || fail "$usage"
 
 for tool in gcloud pbcopy; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is required but not installed"
 done
 
-[ -n "${PROJECT_ID-}" ] || fail "PROJECT_ID is not set: load gcp.env (Loading the variables in infra/setup.md)"
-[ -n "${REGION-}" ] || fail "REGION is not set: load gcp.env (Loading the variables in infra/setup.md)"
-
-# The secret name comes from the config file of the environment, as data.
-config_file=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)/config/$environment.env
-[ -f "$config_file" ] || fail "config/$environment.env not found"
-feed_token_secret=""
-while IFS= read -r line || [ -n "$line" ]; do
-  case $line in
-    FEED_TOKEN_SECRET=*) feed_token_secret=${line#*=} ;;
-  esac
-done <"$config_file"
-# One pair of quotes around the value is allowed; the check below rejects anything else.
-case $feed_token_secret in
-  \"*\" | \'*\') feed_token_secret=${feed_token_secret:1:${#feed_token_secret}-2} ;;
-esac
-[[ $feed_token_secret =~ ^[a-z][a-z0-9-]{4,98}[a-z0-9]$ ]] ||
-  fail "FEED_TOKEN_SECRET is missing or has an invalid form in config/$environment.env"
+# The project and the secret name come from the files of the environment, as data.
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+source "$root/scripts/read-env.sh"
+read_app_env "$root" "$environment" || fail "$ENV_ERROR"
+require_vars "config/$environment/app.env" FEED_TOKEN_SECRET || fail "$ENV_ERROR"
+read_gcp_env "$root" "$environment" || fail "$ENV_ERROR"
+require_vars "config/$environment/gcp.env" PROJECT_ID REGION || fail "$ENV_ERROR"
+feed_token_secret=$FEED_TOKEN_SECRET
 
 service_url=$(gcloud run services describe "linkcast-feed-$environment" \
   --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)' 2>/dev/null) ||

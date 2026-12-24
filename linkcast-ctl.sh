@@ -9,15 +9,16 @@
 #        ./linkcast-ctl.sh user limit <address> <number|default> --env dev|prod
 #        ./linkcast-ctl.sh user remove <address> --env dev|prod --access-only|--all [--dry-run]
 #        ./linkcast-ctl.sh user reopen <address> --env dev|prod
-#        ./linkcast-ctl.sh welcome publish <file> [--dry-run]
+#        ./linkcast-ctl.sh welcome publish <file> --env dev|prod [--dry-run]
 #        ./linkcast-ctl.sh verify --env dev
 #
 # Worker sessions (AGENT_ROLE set) may use --env dev only; the tool refuses prod,
 # and refuses `user` for dev too, and `welcome`.
-# When PROJECT_ID is not set, the names it needs are read from gcp.env as data (no
-# source, no printing), so a session never opens that file itself.
+# The value of --env alone decides which file is read: config/<env>/gcp.env, as
+# data (scripts/read-env.sh: no source, no printing), so a session never opens that
+# file itself. Values of the shell are never used.
 #
-# Needs PROJECT_ID and REGION (load `gcp.env`, see infra/setup.md); reset also needs
+# Needs PROJECT_ID and REGION from that file; reset also needs
 # PIPELINE_BUCKET and BUCKET_NAME; start, stop and status call gcloud; settings
 # show|set, watch and user limit need only PROJECT_ID; user add needs PROJECT_ID,
 # REGION and BUCKET_NAME; welcome publish needs PROJECT_ID and BUCKET_NAME. The login is the gcloud login of
@@ -33,22 +34,23 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-# In a worktree the file is in the root of the main checkout: read it there.
-env_file=gcp.env
-if [[ ! -f $env_file ]]; then
-  common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
-  if [[ -n $common && -f "$(dirname "$common")/gcp.env" ]]; then
-    env_file="$(dirname "$common")/gcp.env"
-  fi
-fi
-if [[ -z ${PROJECT_ID:-} && -f $env_file ]]; then
-  while IFS= read -r line || [[ -n $line ]]; do
-    if [[ $line =~ ^(PROJECT_ID|REGION|PIPELINE_BUCKET|BUCKET_NAME)=\"?([A-Za-z0-9._-]+)\"?$ ]]; then
-      export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
-    elif [[ $line =~ ^TEST_USER=\"?([A-Za-z0-9._%+@-]+)\"?$ ]]; then
-      export "TEST_USER=${BASH_REMATCH[1]}"
-    fi
-  done <"$env_file"
+# Without a valid --env, and for help, nothing is read: the tool prints its usage.
+environment="" previous="" help=0
+for arg in "$@"; do
+  case $arg in
+    --env=*) environment=${arg#--env=} ;;
+    -h | --help) help=1 ;;
+    *) if [[ $previous == --env ]]; then environment=$arg; fi ;;
+  esac
+  previous=$arg
+done
+unset PROJECT_ID REGION PIPELINE_BUCKET BUCKET_NAME TEST_USER
+if [[ ($environment == dev || $environment == prod) && $help -eq 0 ]]; then
+  source scripts/read-env.sh
+  read_gcp_env "$PWD" "$environment" || { printf 'linkcast-ctl: %s\n' "$ENV_ERROR" >&2; exit 2; }
+  for name in PROJECT_ID REGION PIPELINE_BUCKET BUCKET_NAME TEST_USER; do
+    if [[ -n ${!name} ]]; then export "$name"; fi
+  done
 fi
 
 PYTHONPATH=src exec uv run --group ctl python -m linkcast.ctl "$@"

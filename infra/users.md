@@ -5,7 +5,7 @@ Every link has a user, and each feed holds only the links of its user (#260). A 
 Every command runs from the root of the checkout on `main`, after:
 
 ```bash
-set -a; source gcp.env; source config/dev.env; set +a
+set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
 ```
 
 ## Tokens

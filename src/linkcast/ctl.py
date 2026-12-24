@@ -4,7 +4,7 @@
 ``python -m linkcast.ctl start|stop|status --env dev|prod``,
 ``python -m linkcast.ctl settings show|set ... --env dev|prod``,
 ``python -m linkcast.ctl user add|limit|remove|reopen ... --env dev|prod``,
-``python -m linkcast.ctl welcome publish <file> [--dry-run]``,
+``python -m linkcast.ctl welcome publish <file> --env dev|prod [--dry-run]``,
 ``python -m linkcast.ctl verify --env dev`` (#278, ``linkcast.verify``) and
 ``python -m linkcast.ctl watch --env dev|prod [link_id]`` (follows the links step by step).
 
@@ -27,7 +27,8 @@ accepts external traffic (a link accepted during the reset would leave its work
 files, episode or history rows behind); ``limits`` does not need it closed
 (#211). It reads
 ``PROJECT_ID``, ``REGION``, ``PIPELINE_BUCKET`` and ``BUCKET_NAME`` from the
-environment. Runbook: ``infra/ctl.md``.
+environment, which ``linkcast-ctl.sh`` fills from ``config/<env>/gcp.env`` of the
+``--env`` given. Runbook: ``infra/ctl.md``.
 
 ``user add <address> [--service-tokens] [--dry-run]`` creates a user (#260): the
 entry of ``users`` with the hashes of a new feed token and a new sending token,
@@ -66,10 +67,10 @@ never waits: a link in progress, or rows that BigQuery cannot delete yet, stop i
 and the same command run again finishes. ``user reopen <address>`` makes a revoked
 user active and gives the access back. It never removes the maintainer.
 
-``welcome publish <file> [--dry-run]`` writes that template, one per project,
+``welcome publish <file> --env dev|prod [--dry-run]`` writes that template, one per project,
 under ``gs://$BUCKET_NAME/welcome/``: the first line of the file is
 the title, the rest the text, read with the ``TTS_VOICE`` of
-``config/dev.env``. It never prints the text, and is refused in a worker session.
+``config/<env>/app.env``. It never prints the text, and is refused in a worker session.
 ``reset`` never touches ``welcome/``.
 
 The commands that read or write data (``reset``, ``settings``, ``user``,
@@ -103,7 +104,7 @@ when the ingress is exactly ``internal``.
 ``settings show`` prints the run-time settings of the environment, the fields
 of the Firestore document ``settings/<env>``, each with its value and ``(set)``
 when the document holds it or ``(default)`` when the value is the one of
-``config/<env>.env``. ``settings set <key> <value> [--dry-run]`` writes one
+``config/<env>/app.env``. ``settings set <key> <value> [--dry-run]`` writes one
 (merging, with an ``updated`` time); only known keys are accepted, for now
 ``rewrite_model`` (the Gemini model of the rewrite step, #177), and the value
 must be a model id. ``reset all`` does not touch the settings. It needs only
@@ -144,7 +145,7 @@ WELCOME_VARIABLES = ("PROJECT_ID", "BUCKET_NAME")
 VERIFY_VARIABLES = (*VARIABLES, "TEST_USER")
 DIGEST_LINKS = "digest_links"
 SETTINGS = "settings"
-# The one run-time setting: its name in Firestore, the line of config/<env>.env that
+# The one run-time setting: its name in Firestore, the line of config/<env>/app.env that
 # holds its default and the form a valid value has.
 SETTING_KEY = "rewrite_model"
 SETTING_DEFAULT_NAME = "REWRITE_MODEL"
@@ -187,8 +188,8 @@ Safeguards:
   - --dry-run prints the list and stops; it works while the entry is open.
   - Every part is idempotent: after a failure, run the same command again.
 
-Needs PROJECT_ID, REGION, PIPELINE_BUCKET and BUCKET_NAME (from `gcp.env`,
-loaded as infra/setup.md says) and your `gcloud` login (a worker session: its
+Needs PROJECT_ID, REGION, PIPELINE_BUCKET and BUCKET_NAME (linkcast-ctl.sh
+reads them from config/<env>/gcp.env) and your `gcloud` login (a worker session: its
 impersonated Application Default Credentials). The cover,
 test-episode.mp3 and the run-time settings (settings/<env>) are never deleted,
 and the other environment is never touched. Runbook: infra/ctl.md.
@@ -226,11 +227,11 @@ class ConfigError(Exception):
     pass
 
 
-def load_config(environ, names=VARIABLES) -> Config:
+def load_config(environ, env: str, names=VARIABLES) -> Config:
     missing = [name for name in names if not environ.get(name)]
     if missing:
         raise ConfigError(
-            f"missing environment variables: {', '.join(missing)} (load `gcp.env` first, as infra/setup.md says)"
+            f"missing in config/{env}/gcp.env: {', '.join(missing)} (infra/setup.md)"
         )
     return Config(
         project=environ["PROJECT_ID"],
@@ -676,6 +677,7 @@ def parse_args(argv):
         ),
     )
     publish_command.add_argument("file", help="a UTF-8 text file")
+    publish_command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
     publish_command.add_argument("--dry-run", action="store_true", help="check the file and stop")
     user = commands.add_parser(
         "user", help="create, remove or reopen a user, or set their daily limit (not for worker sessions)"
@@ -813,9 +815,9 @@ def watch(args, config: Config, build_clients, wait, now, login: GcloudToken | N
 
 
 def config_value(env: str, name: str, config_dir: Path = CONFIG_DIR) -> str:
-    """The value of ``name`` in ``config/<env>.env``, or an empty string."""
+    """The value of ``name`` in ``config/<env>/app.env``, or an empty string."""
     try:
-        text = (config_dir / f"{env}.env").read_text(encoding="utf-8")
+        text = (config_dir / env / "app.env").read_text(encoding="utf-8")
     except OSError:
         return ""
     match = re.search(rf"^{name}=(.*)$", text, flags=re.MULTILINE)
@@ -829,7 +831,7 @@ def config_value(env: str, name: str, config_dir: Path = CONFIG_DIR) -> str:
 
 
 def config_default(env: str, config_dir: Path = CONFIG_DIR) -> str:
-    """The default of the setting: its line in ``config/<env>.env``, or an empty string."""
+    """The default of the setting: its line in ``config/<env>/app.env``, or an empty string."""
     return config_value(env, SETTING_DEFAULT_NAME, config_dir)
 
 
@@ -1052,9 +1054,9 @@ def welcome_publish(args, config: Config, build_clients) -> int:
     if parsed is None:
         print("linkcast-ctl: the file needs a title on its first line and a text after it", file=sys.stderr)
         return 2
-    voice = config_value("dev", VOICE_NAME)
+    voice = config_value(args.env, VOICE_NAME)
     if not voice:
-        print(f"linkcast-ctl: {VOICE_NAME} is missing in config/dev.env", file=sys.stderr)
+        print(f"linkcast-ctl: {VOICE_NAME} is missing in config/{args.env}/app.env", file=sys.stderr)
         return 2
     target = f"gs://{config.feed_bucket}/{welcome.PREFIX}"
     if args.dry_run:
@@ -1083,7 +1085,7 @@ def user_add(args, config: Config, build_clients, run) -> int:
         for field, name in (("service_feed_token", "FEED_TOKEN_SECRET"), ("service_sending_token", "API_SECRET_NAME")):
             secrets_of[field] = config_value(env, name)
             if not secrets_of[field]:
-                print(f"linkcast-ctl: {name} is missing in config/{env}.env", file=sys.stderr)
+                print(f"linkcast-ctl: {name} is missing in config/{env}/app.env", file=sys.stderr)
                 return 2
     clients = build_clients(config)
     database = clients.firestore
@@ -1113,7 +1115,7 @@ def user_add(args, config: Config, build_clients, run) -> int:
     try:
         welcome.template(bucket)
     except welcome.NoTemplate as error:
-        print(f"linkcast-ctl: {error}: publish it first with `linkcast-ctl welcome publish`", file=sys.stderr)
+        print(f"linkcast-ctl: {error}: publish it first with `linkcast-ctl welcome publish <file> --env {env}`", file=sys.stderr)
         return 1
     page_service = f"linkcast-ui-{env}"
     if args.dry_run:
@@ -1518,7 +1520,7 @@ def main(
     else:
         names = SERVICE_VARIABLES if args.command in SERVICE_COMMANDS else VARIABLES
     try:
-        config = load_config(variables, names)
+        config = load_config(variables, args.env, names)
     except ConfigError as error:
         print(f"linkcast-ctl: {error}", file=sys.stderr)
         return 2

@@ -9,6 +9,7 @@ import io
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -813,7 +814,7 @@ def test_ctl_group_holds_bigquery_and_firestore_is_a_default_dependency():
 def test_runbook_covers_the_steps_and_has_no_identifiers():
     body = RUNBOOK.read_text(encoding="utf-8")
     for needle in (
-        "set -a; source gcp.env; source config/dev.env; set +a",
+        "set -a; source config/dev/gcp.env; source config/dev/app.env; set +a",
         "gcloud auth login",
         "gcloud auth application-default revoke",
         "--update-adc",
@@ -1108,22 +1109,27 @@ def test_reset_all_does_not_touch_the_settings(world):
     assert world.firestore.docs["settings"] == {"dev": {"rewrite_model": "gemini-3.5-flash"}}
 
 
+def app_env(config_dir, env):
+    (config_dir / env).mkdir(exist_ok=True)
+    return config_dir / env / "app.env"
+
+
 def test_config_default_reads_the_line_of_the_environment_file(tmp_path):
-    (tmp_path / "dev.env").write_text("ENVIRONMENT=dev\nREWRITE_MODEL=some-model.1\n", encoding="utf-8")
+    app_env(tmp_path, "dev").write_text("ENVIRONMENT=dev\nREWRITE_MODEL=some-model.1\n", encoding="utf-8")
     assert ctl.config_default("dev", tmp_path) == "some-model.1"
     assert ctl.config_default("prod", tmp_path) == ""
 
 
 def test_config_default_accepts_a_value_in_one_pair_of_quotes(tmp_path):
-    (tmp_path / "dev.env").write_text('ENVIRONMENT=dev\nREWRITE_MODEL="some-model.1"\n', encoding="utf-8")
+    app_env(tmp_path, "dev").write_text('ENVIRONMENT=dev\nREWRITE_MODEL="some-model.1"\n', encoding="utf-8")
     assert ctl.config_default("dev", tmp_path) == "some-model.1"
-    (tmp_path / "dev.env").write_text("REWRITE_MODEL='some-model.1'\n", encoding="utf-8")
+    app_env(tmp_path, "dev").write_text("REWRITE_MODEL='some-model.1'\n", encoding="utf-8")
     assert ctl.config_default("dev", tmp_path) == "some-model.1"
 
 
 def test_config_default_keeps_a_value_with_spaces_and_uses_the_file_of_the_environment(tmp_path):
-    (tmp_path / "dev.env").write_text('REWRITE_MODEL="a model name"\n', encoding="utf-8")
-    (tmp_path / "prod.env").write_text("REWRITE_MODEL=prod-model\n", encoding="utf-8")
+    app_env(tmp_path, "dev").write_text('REWRITE_MODEL="a model name"\n', encoding="utf-8")
+    app_env(tmp_path, "prod").write_text("REWRITE_MODEL=prod-model\n", encoding="utf-8")
     assert ctl.config_default("dev", tmp_path) == "a model name"
     assert ctl.config_default("prod", tmp_path) == "prod-model"
 
@@ -1300,61 +1306,117 @@ def test_prod_is_still_allowed_with_no_role(world):
     assert world.main("status", "--env", "prod") == 0
 
 
-def test_the_wrapper_reads_gcp_env_as_data_when_the_project_is_not_set(tmp_path):
-    body = WRAPPER.read_text(encoding="utf-8")
-    block = body[body.index("env_file=gcp.env") : body.index("PYTHONPATH=src exec")]
-    assert not re.search(r"\b(source|eval)\b", block.replace("`gcp.env`", ""))
-    assert "echo" not in block and "printf" not in block
-    (tmp_path / "gcp.env").write_text(
-        'PROJECT_ID="proj-x"\nREGION=europe-west1\nPIPELINE_BUCKET=pipe-b\n'
-        'BUCKET_NAME="feed-b"\nDIGEST_PARENT_PAGE_ID="not a page id"\n'
-        'DIGEST_TITLE_PREFIX=@ $(touch pwned)\nEVIL=$(touch pwned)\n'
-        "export REGION=other\n",
-        encoding="utf-8",
+def run_wrapper(tmp_path, files, *args, extra_env=None):
+    """A copy of the wrapper and the reader, with its own config folder and a fake ``uv``.
+
+    The fake prints the variables the tool would get, so nothing runs.
+    """
+    tree = tmp_path / "tree"
+    (tree / "scripts").mkdir(parents=True, exist_ok=True)
+    shutil.copy(WRAPPER, tree / "linkcast-ctl.sh")
+    shutil.copy(REPO_ROOT / "scripts" / "read-env.sh", tree / "scripts" / "read-env.sh")
+    for env, text in files.items():
+        (tree / "config" / env).mkdir(parents=True, exist_ok=True)
+        (tree / "config" / env / "gcp.env").write_text(text, encoding="utf-8")
+    shim = tmp_path / "shims"
+    shim.mkdir(exist_ok=True)
+    (shim / "uv").write_text(
+        "#!/bin/bash\n"
+        'printf "%s %s %s %s %s [%s]\\n" "${PROJECT_ID:-unset}" "${REGION:-unset}" "${PIPELINE_BUCKET:-unset}" '
+        '"${BUCKET_NAME:-unset}" "${TEST_USER:-unset}" "${EVIL:-}"\n'
     )
-    program = block + 'printf "%s %s %s %s [%s]\\n" "$PROJECT_ID" "$REGION" "$PIPELINE_BUCKET" "$BUCKET_NAME" "${EVIL:-}"\n'
-    env = {"PATH": os.environ["PATH"]}
-    result = subprocess.run(["bash", "-c", "set -euo pipefail\n" + program], cwd=tmp_path, env=env, capture_output=True, text=True)
+    (shim / "uv").chmod(0o755)
+    env = {"PATH": f"{shim}:{os.environ['PATH']}", "HOME": str(tmp_path), **(extra_env or {})}
+    return subprocess.run(
+        ["bash", str(tree / "linkcast-ctl.sh"), *args], env=env, capture_output=True, text=True, check=False
+    )
+
+
+def gcp_env(env):
+    return (
+        f'PROJECT_ID="proj-{env}"\nREGION=europe-west1\nPIPELINE_BUCKET=pipe-{env}\n'
+        f'BUCKET_NAME="feed-{env}"\nTEST_USER="{env}+a%b@example.com"\n'
+    )
+
+
+BOTH = {"dev": gcp_env("dev"), "prod": gcp_env("prod")}
+
+
+@pytest.mark.parametrize("env,other", [("dev", "prod"), ("prod", "dev")])
+def test_the_wrapper_reads_the_file_of_env_and_ignores_the_shell(tmp_path, env, other):
+    shell = {
+        "PROJECT_ID": f"proj-{other}", "REGION": "other-region", "BUCKET_NAME": f"feed-{other}",
+        "PIPELINE_BUCKET": f"pipe-{other}", "TEST_USER": "shell@example.com",
+    }
+    for args in (("status", "--env", env), ("status", f"--env={env}")):
+        result = run_wrapper(tmp_path, BOTH, *args, extra_env=shell)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == f"proj-{env} europe-west1 pipe-{env} feed-{env} {env}+a%b@example.com []\n"
+
+
+@pytest.mark.parametrize("args", [("status",), ("status", "--env", "staging"), ("status", "dev"), ("reset", "--help", "--env", "dev")])
+def test_the_wrapper_reads_nothing_without_a_valid_env(tmp_path, args):
+    # The tool then prints its usage; no value of the shell reaches it.
+    result = run_wrapper(tmp_path, BOTH, *args, extra_env={"PROJECT_ID": "proj-shell"})
     assert result.returncode == 0, result.stderr
-    assert result.stdout == "proj-x europe-west1 pipe-b feed-b []\n"
-    assert not (tmp_path / "pwned").exists()
-    # A value already in the environment is left alone: the file is read only when PROJECT_ID is unset.
-    env["PROJECT_ID"] = "already-set"
-    result = subprocess.run(["bash", "-c", "set -euo pipefail\n" + block + 'printf "%s\\n" "${REGION:-unset}"'], cwd=tmp_path, env=env, capture_output=True, text=True)
-    assert result.stdout == "unset\n"
-
-
-def test_the_wrapper_falls_back_to_the_main_checkout_in_a_worktree():
-    body = WRAPPER.read_text(encoding="utf-8")
-    block = body[body.index("env_file=gcp.env") : body.index("PYTHONPATH=src exec")]
-    assert "git rev-parse --path-format=absolute --git-common-dir" in block
-    assert 'env_file="$(dirname "$common")/gcp.env"' in block
-    assert 'done <"$env_file"' in block
-    assert not re.search(r"\b(source|eval)\b", block) and "echo" not in block and "printf" not in block
+    assert result.stdout == "unset unset unset unset unset []\n"
 
 
 @pytest.mark.parametrize(
-    "line,read",
+    "files,named",
     [
-        ('TEST_USER="a.b+c%d@example.com"', "a.b+c%d@example.com"),
-        ("TEST_USER=test@example.com", "test@example.com"),
-        ('TEST_USER="a b@example.com"', "unset"),
-        ("TEST_USER=a@example.com;touch pwned", "unset"),
-        ('TEST_USER="$(touch pwned)@example.com"', "unset"),
-        ('TEST_USER="<TEST_USER>"', "unset"),
+        ({"dev": gcp_env("dev")}, "config/prod/gcp.env"),
+        ({"prod": "PROJECT_ID=BAD_ID\n"}, "PROJECT_ID"),
+        ({"prod": "EVIL=$(touch pwned)\n"}, "line 1"),
     ],
 )
-def test_the_wrapper_reads_the_test_user_with_a_pattern_of_its_own(tmp_path, line, read):
-    body = WRAPPER.read_text(encoding="utf-8")
-    block = body[body.index("env_file=gcp.env") : body.index("PYTHONPATH=src exec")]
-    (tmp_path / "gcp.env").write_text(f"PROJECT_ID=proj-x\nBUCKET_NAME=a@b\n{line}\n", encoding="utf-8")
-    program = "set -euo pipefail\n" + block + 'printf "%s %s\\n" "${TEST_USER:-unset}" "${BUCKET_NAME:-unset}"\n'
-    result = subprocess.run(
-        ["bash", "-c", program], cwd=tmp_path, env={"PATH": os.environ["PATH"]}, capture_output=True, text=True
-    )
-    # The pattern of the other names stays narrow: BUCKET_NAME takes no @.
-    assert result.stdout == f"{read} unset\n", result.stderr
+def test_the_wrapper_stops_on_a_missing_or_bad_file(tmp_path, files, named):
+    result = run_wrapper(tmp_path, files, "status", "--env", "prod", extra_env={"PROJECT_ID": "proj-shell"})
+    assert result.returncode == 2
+    assert result.stdout == ""
+    assert named in result.stderr and "config/prod/gcp.env" in result.stderr
+    assert "BAD_ID" not in result.stderr
     assert not (tmp_path / "pwned").exists()
+
+
+def test_the_wrapper_reads_the_file_of_the_main_checkout_in_a_worktree(tmp_path):
+    main = tmp_path / "main"
+    worktree = tmp_path / "wt"
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"]
+    (main / "scripts").mkdir(parents=True)
+    shutil.copy(WRAPPER, main / "linkcast-ctl.sh")
+    shutil.copy(REPO_ROOT / "scripts" / "read-env.sh", main / "scripts" / "read-env.sh")
+    for command in (["init", "-q"], ["add", "."], ["commit", "-qm", "x"], ["worktree", "add", "-q", str(worktree)]):
+        subprocess.run([*git, *command], cwd=main, check=True, capture_output=True)
+    (main / "config" / "dev").mkdir(parents=True)
+    (main / "config" / "dev" / "gcp.env").write_text(gcp_env("dev"), encoding="utf-8")
+    shim = tmp_path / "shims"
+    shim.mkdir()
+    (shim / "uv").write_text('#!/bin/bash\necho "$PROJECT_ID"\n')
+    (shim / "uv").chmod(0o755)
+    result = subprocess.run(
+        ["bash", str(worktree / "linkcast-ctl.sh"), "status", "--env", "dev"],
+        env={"PATH": f"{shim}:{os.environ['PATH']}", "HOME": str(tmp_path)}, capture_output=True, text=True, check=False,
+    )
+    assert result.stdout == "proj-dev\n", result.stderr
+
+
+@pytest.mark.parametrize(
+    "args",
+    [("welcome", "publish", "x.txt"), ("welcome", "publish", "x.txt", "--env", "staging"), ("status",), ("status", "dev")],
+)
+def test_the_tool_refuses_a_missing_or_unknown_env(args, capsys):
+    with pytest.raises(SystemExit) as error:
+        ctl.main(list(args), environ=dict(ENVIRON))
+    assert error.value.code == 2
+    assert "usage:" in capsys.readouterr().err
+
+
+def test_welcome_publish_uses_the_voice_of_its_environment(cloud, text_file, monkeypatch):
+    asked = []
+    monkeypatch.setattr(ctl, "config_value", lambda env, name: asked.append((env, name)) or "")
+    assert cloud.main("welcome", "publish", str(text_file), "--env", "prod") == 2
+    assert asked == [("prod", "TTS_VOICE")]
 
 
 # --- the gcloud login of the owner (#158) ------------------------------------------
@@ -1953,7 +2015,7 @@ def text_file(tmp_path):
 
 def test_welcome_publish_writes_the_template_and_never_prints_the_text(cloud, capsys, text_file):
     cloud.bucket, cloud.speech = WelcomeBucket(), Speech()
-    assert cloud.main("welcome", "publish", str(text_file)) == 0
+    assert cloud.main("welcome", "publish", str(text_file), "--env", "dev") == 0
     assert cloud.bucket.writes == [welcome.TEXT, welcome.VTT, welcome.MP3]
     assert set(cloud.speech.voices) == {ctl.config_value("dev", "TTS_VOICE")}
     out = capsys.readouterr()
@@ -1962,7 +2024,7 @@ def test_welcome_publish_writes_the_template_and_never_prints_the_text(cloud, ca
 
 def test_welcome_publish_dry_run_writes_nothing(cloud, capsys, text_file):
     cloud.bucket, cloud.speech = WelcomeBucket(), Speech()
-    assert cloud.main("welcome", "publish", str(text_file), "--dry-run") == 0
+    assert cloud.main("welcome", "publish", str(text_file), "--env", "dev", "--dry-run") == 0
     assert "Dry run" in capsys.readouterr().out
     assert cloud.bucket.writes == [] and cloud.speech.spoken == []
 
@@ -1973,13 +2035,13 @@ def test_welcome_publish_refuses_a_file_with_no_title_or_body(cloud, capsys, tmp
     if content is not None:
         path.write_text(content, encoding="utf-8")
     cloud.bucket, cloud.speech = WelcomeBucket(), Speech()
-    assert cloud.main("welcome", "publish", str(path)) == 2
+    assert cloud.main("welcome", "publish", str(path), "--env", "dev") == 2
     assert cloud.bucket.writes == [] and cloud.speech.spoken == []
     assert "Only a title" not in capsys.readouterr().err
 
 
 def test_welcome_publish_is_refused_in_a_worker_session(cloud, capsys, text_file):
-    assert cloud.main("welcome", "publish", str(text_file), environ=WORKER_ENVIRON) == 2
+    assert cloud.main("welcome", "publish", str(text_file), "--env", "dev", environ=WORKER_ENVIRON) == 2
     assert "worker sessions" in capsys.readouterr().err and cloud.argv == []
 
 
@@ -1990,7 +2052,7 @@ def test_reset_all_leaves_the_welcome_template():
     clients = ctl.Clients(storage=storage, firestore=db, query=lambda sql, env: [[0]], field_filter=lambda f, o, v: (f, o, v))
     for env in ("dev", "prod"):
         for part in ctl.ALL_ORDER:
-            ctl.PLANNERS[part](env, ctl.load_config(ENVIRON), clients).delete()
+            ctl.PLANNERS[part](env, ctl.load_config(ENVIRON, "dev"), clients).delete()
     assert kept <= storage.objects["feed-b"]
 
 
@@ -2001,7 +2063,7 @@ def test_reset_leaves_the_users_alone():
     db.docs["users"] = {"dev-abc": {"state": "active"}}
     clients = ctl.Clients(storage=FakeStorage(), firestore=db, query=lambda sql, env: [[0]], field_filter=lambda f, o, v: (f, o, v))
     for part in ctl.PARTS:
-        ctl.PLANNERS[part]("dev", ctl.load_config(ENVIRON), clients).delete()
+        ctl.PLANNERS[part]("dev", ctl.load_config(ENVIRON, "dev"), clients).delete()
     assert db.docs["users"] == {"dev-abc": {"state": "active"}}
 
 

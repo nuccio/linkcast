@@ -16,6 +16,7 @@ import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = REPO_ROOT / "gcp-deploy.sh"
+READER = REPO_ROOT / "scripts" / "read-env.sh"
 SETTINGS = REPO_ROOT / ".claude" / "settings.json"
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -117,7 +118,9 @@ def test_gcp_env_is_read_as_data_and_never_sourced():
     for name in ("PROJECT_ID", "REGION", "BUCKET_NAME"):
         assert name in text
     assert "<<<" not in text.split("read_setup()")[1].split("step_account()")[0]
-    # It needs only these two names of config/<env>.env, besides the title.
+    reader = READER.read_text(encoding="utf-8")
+    assert "<<<" not in reader and not re.search(r"\b(source|eval)\b[^\n]*\$(root|path|file)", reader)
+    # It needs only these two names of config/<env>/app.env, besides the title.
     body = function_body("read_config")
     assert "FEED_SA" in body and "FEED_TOKEN_SECRET" in body
     assert "STEP_SA" not in text and "API_SECRET_NAME" not in text
@@ -347,25 +350,27 @@ def matches_deny_pattern(pattern: str, path: str) -> bool:
     "pattern", ["Read(**/setup.sh)", "Edit(**/setup.sh)", "Read(**/gcp.env)", "Edit(**/gcp.env)"]
 )
 def test_setup_deny_entries_match_the_local_files_and_not_the_runbook(pattern):
-    # infra/setup.md, gcp.example.env and config/*.env stay readable and editable.
+    # infra/setup.md, the templates and the app.env files stay readable and editable.
     assert not matches_deny_pattern(pattern, "infra/setup.md")
-    assert not matches_deny_pattern(pattern, "gcp.example.env")
-    assert not matches_deny_pattern(pattern, "config/dev.env")
+    assert not matches_deny_pattern(pattern, "config/dev/gcp.example.env")
+    assert not matches_deny_pattern(pattern, "config/dev/app.env")
     name = "setup.sh" if "setup" in pattern else "gcp.env"
     assert matches_deny_pattern(pattern, name)
     assert matches_deny_pattern(pattern, f"infra/{name}")
     # The local file of prod (#276) has the same name, in its own folder.
-    assert matches_deny_pattern(pattern, f"infra/terraform/prod/{name}")
+    assert matches_deny_pattern(pattern, f"config/prod/{name}")
 
 
-def test_script_takes_dev_or_prod_and_refuses_anything_else():
-    terminal = function_body("step_terminal")
-    assert '[[ ${1:-} == "dev" || ${1:-} == "prod" ]] || die "$USAGE"' in terminal
-    assert 'USAGE="usage: ./gcp-deploy.sh dev|prod"' in code()
+def test_script_takes_env_dev_or_prod_and_refuses_anything_else():
+    args = function_body("parse_args")
+    assert '[[ $# -eq 2 && $1 == "--env" && ( $2 == "dev" || $2 == "prod" ) ]] || die "$USAGE"' in args
+    assert 'USAGE="usage: ./gcp-deploy.sh --env dev|prod"' in code()
+    assert 'parse_args "$@"' in function_body("step_terminal")
     main = code()[code().index("main() {") :]
     assert 'step_terminal "$@"' in main
-    assert 'read_config "$1"' in main
+    # The arguments survive the pull: the copy that runs gets them all.
     assert 'exec bash "$root/gcp-deploy.sh" "$@"' in function_body("step_checkout")
+    assert "set --" not in code() and "shift" not in function_body("step_terminal")
 
 
 def test_deploy_names_the_service_account_secret_and_folder_of_the_environment():
@@ -378,7 +383,7 @@ def test_deploy_names_the_service_account_secret_and_folder_of_the_environment()
     assert "AUDIO_PREFIX=${ENVIRONMENT}/,FEED_TITLE=${FEED_TITLE}" in text
     assert '--secret="$FEED_TOKEN_SECRET"' in text
     for env in ("dev", "prod"):
-        config = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
+        config = (REPO_ROOT / "config" / env / "app.env").read_text(encoding="utf-8")
         assert f"\nFEED_SA=linkcast-feed-{env}\n" in config
         assert f"\nFEED_TOKEN_SECRET=feed-token-{env}\n" in config
     assert not re.search(r"gcloud run (deploy|services \w+) linkcast\b", text)
@@ -396,7 +401,7 @@ def test_agents_mode_is_chosen_by_the_role_and_asks_nothing_on_a_terminal():
     assert "CLAUDECODE" in terminal and "AGENT_GH_LOGIN" in terminal
     assert terminal.index("AGENTS=1") < terminal.index("/dev/tty")
     assert "if (( ! AGENTS )); then" in terminal
-    assert '[[ $1 == "dev" ]] || die "agents\' mode deploys dev only"' in terminal
+    assert '[[ $ENVIRONMENT == "dev" ]] || die "agents\' mode deploys dev only"' in function_body("parse_args")
 
 
 def test_agents_mode_needs_the_impersonation_before_anything_changes():
@@ -410,7 +415,7 @@ def test_agents_mode_needs_the_impersonation_before_anything_changes():
     main = code()[code().index("main() {") :]
     assert main.index("read_config") < main.index("step_account") < main.index("step_build")
     assert "AGENT_SA" in function_body("read_config")
-    assert "AGENT_SA" not in (REPO_ROOT / "config" / "prod.env").read_text(encoding="utf-8")
+    assert "AGENT_SA" not in (REPO_ROOT / "config" / "prod" / "app.env").read_text(encoding="utf-8")
 
 
 def test_agents_mode_runs_only_reviewed_code_without_switching_or_pulling():
@@ -457,25 +462,25 @@ def test_agents_mode_deploys_the_feed_service_with_no_invoker_flag():
 
 
 def test_gcp_env_falls_back_to_the_main_checkout_in_a_worktree():
-    body = function_body("read_setup")
-    assert 'local file="gcp.env"' in body
-    assert "git rev-parse --path-format=absolute --git-common-dir" in body
-    assert 'file="$(dirname "$common")/gcp.env"' in body
-    # The fallback is tried only when the checkout root has no file, and the old message stays.
-    assert body.index("if [[ ! -f $file ]]; then") < body.index("git rev-parse")
-    assert 'die "gcp.env not found in the checkout root (copy gcp.example.env to it)"' in body
+    assert 'read_gcp_env "$PWD" "$ENVIRONMENT"' in function_body("read_setup")
+    body = READER.read_text(encoding="utf-8")
+    body = body[body.index("read_gcp_env() {") :]
+    assert "rev-parse --path-format=absolute --git-common-dir" in body
+    # The fallback is tried only when the checkout has no file.
+    assert body.index("if [[ ! -f $path ]]; then") < body.index("git -C")
+    assert "copy config/$env/gcp.example.env to it" in body
 
 
 def test_agents_mode_refuses_when_the_active_account_is_not_the_agents_google_account():
     account = function_body("step_account")
     agents = account[account.index("if (( AGENTS )); then") : account.index("else")]
-    assert '[[ -n $AGENT_GOOGLE_ACCOUNT ]] || die "AGENT_GOOGLE_ACCOUNT is empty in gcp.env"' in agents
+    assert '[[ -n $AGENT_GOOGLE_ACCOUNT ]] || die "AGENT_GOOGLE_ACCOUNT is empty in config/${ENVIRONMENT}/gcp.env"' in agents
     assert "gcloud auth list --format='value(account)'" in agents and "status:ACTIVE" not in agents
     assert '[[ $active == "$AGENT_GOOGLE_ACCOUNT" ]]' in agents
     # The messages never print an address.
     for line in agents.splitlines():
         if "die " in line:
             message = line.split("die ", 1)[1]
-            assert "$" not in message, line
+            assert "$" not in message.replace("${ENVIRONMENT}", ""), line
     # gcp.env is read as data into that variable.
-    assert "AGENT_GOOGLE_ACCOUNT) AGENT_GOOGLE_ACCOUNT=$value ;;" in function_body("read_setup")
+    assert re.search(r'^GCP_ENV_NAMES=".*\bAGENT_GOOGLE_ACCOUNT\b.*"$', READER.read_text(encoding="utf-8"), flags=re.MULTILINE)

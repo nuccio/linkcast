@@ -4,16 +4,16 @@
 
 `scripts/send-link.sh` sends one link, with its brief, to `POST /links` of `linkcast-entry-<env>`, with your sending service token. **The maintainer runs this runbook by hand** on the Mac, from their own terminal. Sessions never run it, and never read the secret file: `.claude/settings.json` denies `Read(~/.config/linkcast/**)` to every session.
 
-The commands are for `dev`, where the steps are real and the daily limit is 50. For `prod` (limit 20), first run the loading line with `config/prod.env` (`set -a; source infra/terraform/prod/gcp.env; source config/prod.env; set +a`), then run the same commands with `prod` in place of `dev` in the names and `LINKCAST_ENV=prod` for the script. Nothing real is written in this repository: the secret and the address of the entry live only in `~/.config/linkcast/`.
+The commands are for `dev`, where the steps are real and the daily limit is 50. For `prod` (limit 20), first run the loading line with `config/prod/app.env` (`set -a; source config/prod/gcp.env; source config/prod/app.env; set +a`), then run the same commands with `prod` in place of `dev` in the names and `--env prod` for the script. Nothing real is written in this repository: the secret and the address of the entry live only in `~/.config/linkcast/`.
 
-The script takes `url` and, optionally, `brief` (the brief is not spoken: it goes into the episode notes; without one, the entry starts the episode with an empty brief and the notes show the brief the rewrite step writes, #191), reads the secret from `~/.config/linkcast/api-secret-<env>` (or `LINKCAST_SECRET_FILE`) and the address from `~/.config/linkcast/entry-url-<env>` (or `LINKCAST_ENTRY_URL`), and refuses to run when the secret file is missing, empty, inside a git working tree or has a mode other than `600`. It prints the status and the execution id on `202`; `400`, `401`, `429` and `503`, and any other status, give a one-line message and a non-zero exit code. It never retries or queues.
+The script takes `url` and, optionally, `brief` (the brief is not spoken: it goes into the episode notes; without one, the entry starts the episode with an empty brief and the notes show the brief the rewrite step writes, #191), takes the environment from `--env dev|prod` (required), reads the secret from `~/.config/linkcast/api-secret-<env>` and the address from `~/.config/linkcast/entry-url-<env>`, and refuses to run when the secret file is missing, empty, inside a git working tree or has a mode other than `600`. It prints the status and the execution id on `202`; `400`, `401`, `429` and `503`, and any other status, give a one-line message and a non-zero exit code. It never retries or queues.
 
 ## Digest 1: Preconditions
 
 - [ ] The entry of the chosen environment is deployed ([pipeline.md](pipeline.md)) and you have a user in it ([users.md](users.md)).
 - [ ] The secret `API_SECRET_NAME` holds your sending service token ([users.md](users.md), "Tokens").
 - [ ] `gcloud` on the Mac is logged in as the owner.
-- [ ] The variables are loaded, so that `PROJECT_ID` and `REGION` are set: from the repository root, run `set -a; source gcp.env; source config/dev.env; set +a`.
+- [ ] The variables are loaded, so that `PROJECT_ID` and `REGION` are set: from the repository root, run `set -a; source config/dev/gcp.env; source config/dev/app.env; set +a`.
 - [ ] `curl` and `jq` are installed: `curl --version` and `jq --version`.
 - [ ] `.claude/settings.json` still denies `Read(~/.config/linkcast/**)`.
 
@@ -47,10 +47,10 @@ Expected: `-rw-------` for both files, and the `git` command fails with `not a g
 From the repository root, with a test URL and brief (it counts against the daily limit):
 
 ```bash
-scripts/send-link.sh "https://example.com/digest-test" "Test of the digest sender."
+scripts/send-link.sh --env dev "https://example.com/digest-test" "Test of the digest sender."
 ```
 
-The brief is optional: `scripts/send-link.sh "https://example.com/digest-test"` sends the link alone.
+The brief is optional: `scripts/send-link.sh --env dev "https://example.com/digest-test"` sends the link alone.
 
 Expected: `202 execution=<id>`. A `401` means the token in the file is not the sending token of an active user (repeat the Secret file step); a `429` means the daily limit is reached.
 

@@ -26,7 +26,7 @@ provider "google" {
   user_project_override = true
 }
 
-# The names of the lines of gcp.env (see gcp.example.env).
+# The names of the lines of config/prod/gcp.env (see config/prod/gcp.example.env).
 variable "PROJECT_ID" {
   type = string
 }

@@ -70,23 +70,20 @@ def entry():
 
 
 @pytest.fixture
-def secret_file(tmp_path):
-    path = tmp_path / "secrets" / "api-secret-dev"
-    path.parent.mkdir()
+def secret_file(tmp_path, entry):
+    """The files of dev in a temporary HOME."""
+    path = tmp_path / "home" / ".config" / "linkcast" / "api-secret-dev"
+    path.parent.mkdir(parents=True)
     path.write_text(SECRET + "\n")
     path.chmod(0o600)
+    (path.parent / "entry-url-dev").write_text(entry.url + "\n")
     return path
 
 
-def run(tmp_path, entry, secret_file, *args):
-    env = {
-        "PATH": os.environ["PATH"],
-        "HOME": str(tmp_path / "home"),
-        "LINKCAST_SECRET_FILE": str(secret_file),
-        "LINKCAST_ENTRY_URL": entry.url,
-    }
+def run(tmp_path, entry, secret_file, *args, env_args=("--env", "dev"), extra_env=None):
+    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / "home"), **(extra_env or {})}
     return subprocess.run(
-        ["bash", str(SCRIPT), *args],
+        ["bash", str(SCRIPT), *env_args, *args],
         capture_output=True,
         text=True,
         env=env,
@@ -261,5 +258,29 @@ def test_bad_arguments_print_the_usage(tmp_path, entry, secret_file, args):
     result = run(tmp_path, entry, secret_file, *args)
 
     assert result.returncode == 2
-    assert "usage: send-digest.sh [--dry-run] <digest.md>" in result.stderr
+    assert "usage: send-digest.sh --env dev|prod [--dry-run] <digest.md>" in result.stderr
     assert entry.requests == []
+
+
+@pytest.mark.parametrize("env_args", [(), ("dev",), ("--env", "staging")])
+def test_a_missing_or_unknown_env_and_the_old_form_are_refused(tmp_path, entry, secret_file, env_args):
+    result = run(tmp_path, entry, secret_file, str(SAMPLE), env_args=env_args)
+
+    assert result.returncode == 2
+    assert "usage: send-digest.sh --env dev|prod" in result.stderr
+    assert entry.requests == []
+
+
+def test_env_is_passed_on_and_the_shell_is_ignored(tmp_path, entry, secret_file):
+    directory = secret_file.parent
+    (directory / "api-secret-prod").write_text("prod-" + SECRET)
+    (directory / "api-secret-prod").chmod(0o600)
+    (directory / "entry-url-prod").write_text(entry.url)
+    (directory / "entry-url-dev").write_text("http://127.0.0.1:1")
+    digest = write_digest(tmp_path, THREE_ITEMS)
+
+    result = run(tmp_path, entry, secret_file, str(digest), env_args=("--env", "prod"),
+                 extra_env={"LINKCAST_ENV": "dev", "LINKCAST_ENTRY_URL": "http://127.0.0.1:1"})
+
+    assert result.returncode == 0, result.stdout
+    assert len(entry.requests) == 3

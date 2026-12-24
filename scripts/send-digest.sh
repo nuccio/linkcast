@@ -2,7 +2,7 @@
 # Send every link of a digest Markdown file to the linkcast entry function, by
 # calling scripts/send-link.sh once per item, in order.
 #
-# Usage: scripts/send-digest.sh [--dry-run] <digest.md>
+# Usage: scripts/send-digest.sh --env dev|prod [--dry-run] <digest.md>
 #
 # An item is a numbered line with a Markdown link, followed by its brief on
 # one or more indented lines, as in scripts/digests/2026-12-07.md:
@@ -17,13 +17,13 @@
 # and on a local error of send-link.sh (secret file, address, tools), because
 # every next link would fail the same way. It never retries.
 #
-# The environment (LINKCAST_ENV, LINKCAST_SECRET_FILE, LINKCAST_ENTRY_URL) is
-# passed to send-link.sh as it is. Runbook: infra/digest-sender.md.
+# --env is passed to send-link.sh, which reads the files of that environment.
+# Runbook: infra/digest-sender.md.
 
 set -u
 
 usage() {
-  printf 'usage: send-digest.sh [--dry-run] <digest.md>\n' >&2
+  printf 'usage: send-digest.sh --env dev|prod [--dry-run] <digest.md>\n' >&2
   exit 2
 }
 
@@ -42,17 +42,27 @@ trim() {
 
 dry_run=0
 digest=""
-for arg in "$@"; do
-  case "$arg" in
+environment=""
+while [ "$#" -gt 0 ]; do
+  case "$1" in
     --dry-run) dry_run=1 ;;
+    --env)
+      [ -z "$environment" ] || usage
+      case "${2-}" in
+        dev | prod) environment=$2 ;;
+        *) usage ;;
+      esac
+      shift
+      ;;
     -*) usage ;;
     *)
       [ -z "$digest" ] || usage
-      digest=$arg
+      digest=$1
       ;;
   esac
+  shift
 done
-[ -n "$digest" ] || usage
+[ -n "$environment" ] && [ -n "$digest" ] || usage
 [ -f "$digest" ] && [ -r "$digest" ] || fail "cannot read the digest file: $digest"
 
 item_re='^[0-9]+\.[[:space:]]'
@@ -103,7 +113,7 @@ failed=0
 
 for ((i = 1; i <= count; i++)); do
   # send-link.sh never prints the brief or the secret.
-  output=$(bash "$send_link" "${urls[i]}" "${briefs[i]}" 2>&1)
+  output=$(bash "$send_link" --env "$environment" "${urls[i]}" "${briefs[i]}" 2>&1)
   status=$?
   printf '%d/%d %s: %s\n' "$i" "$count" "${urls[i]}" "$output"
   if [ "$status" -eq 0 ]; then
