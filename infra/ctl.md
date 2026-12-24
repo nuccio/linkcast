@@ -85,15 +85,15 @@ printf 'Address: '; read -r OLD_USER; ./linkcast-ctl.sh user reopen "$OLD_USER" 
 
 - **Both options** first show the access in IAP, the state of the user and the counts of links, episodes, transcripts and history rows. `--dry-run` stops there.
 - **`--access-only`** asks you to type the environment. It revokes the user, deletes their token hashes and takes the address out of the page's role. Page, feed and sending token stop at once. Links and episodes stay. IAP itself takes a few minutes.
-- **`--all`** asks you to type the address, and cannot be undone. It also works after `--access-only`. It deletes the episodes and transcripts, the history rows, the links, the daily counters and duplicate records and, last, the entry of the user.
-- **How long `--all` takes.** At least 15 minutes from the closing, about an hour if the user sent links just before: it waits for their links in progress, and cancels a run with no update for an hour. Rows of the history too recent to delete are tried again every 5 minutes, for at most 2 hours. After the confirmation it needs nobody. **Keep the Mac awake** until it ends.
-- **If it stops** (failure, interruption, sleep), it says what is done and what is left: run the same command again, it finishes the job. A half deleted user is not reopened.
-- **`user reopen`** gives the access back and makes the user active, with the links of before. The old tokens do not work: the user regenerates both in "Connections". Giving the access by hand is not enough.
+- **`--all`** asks you to type the address, and cannot be undone. It also works after `--access-only`. Once the access is closed it reads the user's links from Firestore and deletes their episodes and transcripts, history rows, link documents, daily counters and duplicate records and, last, the entry of the user. It never waits.
+- **A link in progress** (unfinished, updated within the last hour) stops `--all` before anything is deleted. So do history rows written in the last ~30 minutes, which BigQuery cannot delete yet: by then the files are gone. Run the same command again later.
+- **If it stops** (the two cases above, a failure, an interruption), the access stays closed, and it says what is done and what is left: the same command finishes the job.
+- **`user reopen`** gives a revoked user the access back and makes them active, with what is still stored, also after a `--all` that stopped. The old tokens do not work: the user regenerates both in "Connections". Giving the access by hand is not enough.
 - **Refused:** the maintainer (the user with the service tokens), an address with neither a user nor an access, and a worker session.
-- **A group or a domain.** If the address may still get in through one, the command cannot remove that access: it revokes the user, deletes nothing and stops. Remove the group or the domain in IAP, then run the same command again. An access given on the whole project is not seen.
-- **An account that never signed in** loses the access; no entry is left. It takes 15 minutes, with either option.
-- **The email.** A complete removal prints an email in Italian, copied to the clipboard: `src/linkcast/removal_access_it.txt` or `removal_all_it.txt`. You decide whether to send it. There is none where no text is true: an account that never signed in, an environment with no page.
-- **What stays** is listed at the end. The longest are the audit log of IAP, with the address (400 days), and the history rows of links deleted from the page more than 90 days ago, which hold no address and no article. The work files of the pipeline bucket are never touched.
+- **A group or a domain.** If the address may still get in through one, the command cannot remove that access: it revokes the user, deletes nothing and stops. First remove the group or the domain in IAP, then run the same command again. An access given on the whole project is not seen.
+- **An account that never signed in** has no entry: with either option the command removes the access and nothing else, with no email.
+- **The email.** A complete removal of a user prints an email in Italian, copied to the clipboard: `src/linkcast/removal_access_it.txt` or `removal_all_it.txt`. You decide whether to send it. There is none where no text is true: an account that never signed in, an environment with no page.
+- **What stays** is listed at the end. The longest are the audit log of IAP, with the address (400 days), and the history of links deleted from the page, which holds no address and no article and stays with no end. The work files of the pipeline bucket are never touched.
 
 ## The welcome episode
 

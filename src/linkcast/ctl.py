@@ -59,12 +59,11 @@ reopen`` makes them active.
 closes the access: it revokes the user, deletes their token hashes and takes the
 address out of the role that ``user add`` gives. It shows what it will do and asks
 to type the environment (``--access-only``) or the address (``--all``). With
-``--all`` it then waits 15 minutes from the closing and for the links in progress
-(a run with no update for an hour is cancelled) and deletes files, run history,
-link documents, counters and, last, the entry (``linkcast.removal``). The same
-command run again finishes a removal that stopped. ``user reopen <address>`` gives
-the access back to a user removed with ``--access-only`` and makes them active.
-It never removes the maintainer.
+``--all`` it then reads the user's links from Firestore and deletes files, run
+history, link documents, counters and, last, the entry (``linkcast.removal``). It
+never waits: a link in progress, or rows that BigQuery cannot delete yet, stop it,
+and the same command run again finishes. ``user reopen <address>`` makes a revoked
+user active and gives the access back. It never removes the maintainer.
 
 ``welcome publish <file> [--dry-run]`` writes that template, shared by the
 environments, under ``gs://$BUCKET_NAME/welcome/``: the first line of the file is
@@ -116,7 +115,6 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
-import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
@@ -207,7 +205,6 @@ class Clients:
     query: Callable[..., list]  # BigQuery: (sql with @env, env, **arrays of strings) -> rows
     field_filter: Callable[[str, str, Any], Any]  # Firestore FieldFilter
     speech: Callable[[], Any] = None  # builds the Cloud Text-to-Speech client, only for `welcome`
-    runs: Callable[[str], Any] = None  # env -> the runs of its workflow, only for `user remove`
 
 
 @dataclass
@@ -313,7 +310,6 @@ def build_real_clients(config: Config, credentials=None) -> Clients:
         query=query,
         field_filter=FieldFilter,
         speech=speech,
-        runs=lambda env: removal.WorkflowRuns(config.project, config.region, env, credentials),
     )
 
 
@@ -667,9 +663,8 @@ def parse_args(argv):
         description=(
             "Remove a user from one environment. Both options take the account out of those admitted "
             "to the web page in IAP and revoke the user; --all also deletes their episodes, links, run "
-            "history, counters and entry, which cannot be undone, and takes at least 15 minutes: keep "
-            "the Mac awake, and run the same command again to finish one that stopped. "
-            "Runbook: infra/ctl.md."
+            "history, counters and entry, which cannot be undone. It never waits: when something cannot "
+            "be deleted yet it stops, and the same command run again finishes. Runbook: infra/ctl.md."
         ),
     )
     remove_command.add_argument("address", help="the address of the user's Google account")
@@ -680,10 +675,10 @@ def parse_args(argv):
     remove_command.add_argument("--dry-run", action="store_true", help="show what would be done and stop")
     reopen_command = user_commands.add_parser(
         "reopen",
-        help="make a user removed with --access-only active again",
+        help="make a revoked user active again",
         description=(
-            "Give a user removed with --access-only the access to the web page back and make them "
-            "active. The old tokens do not work again. Runbook: infra/ctl.md."
+            "Give a revoked user the access to the web page back and make them active, with what is "
+            "still stored. The old tokens do not work again. Runbook: infra/ctl.md."
         ),
     )
     reopen_command.add_argument("address", help="the address of the user's Google account")
@@ -1050,13 +1045,11 @@ def user_add(args, config: Config, build_clients, run) -> int:
     if found.exists:
         data = found.to_dict()
         if data.get("state") != "active":
-            if data.get("state") == "deleting":
-                told = f"is half deleted: finish with `linkcast-ctl user remove <address> --env {env} --all`"
-            elif "created" not in data:
-                told = f"is being removed: finish with `linkcast-ctl user remove <address> --env {env} --all`"
-            else:
-                told = f"is revoked: `linkcast-ctl user reopen <address> --env {env}` makes them active again"
-            print(f"linkcast-ctl: the user with this address {told}; nothing changed", file=sys.stderr)
+            print(
+                f"linkcast-ctl: the user with this address is revoked: `linkcast-ctl user reopen <address> "
+                f"--env {env}` makes them active again; nothing changed",
+                file=sys.stderr,
+            )
             return 1
         return existing_user(args, address, config, run)
     service = f"linkcast-feed-{env}"
@@ -1171,7 +1164,7 @@ def user_limit(args, config: Config, build_clients) -> int:
     return 0
 
 
-def user_remove(args, config: Config, build_clients, run, ask, now, sleep, login) -> int:
+def user_remove(args, config: Config, build_clients, run, ask, now, login) -> int:
     """Close the access of a user and, with ``--all``, delete what they produced (#263)."""
     from google.cloud.firestore_v1 import DELETE_FIELD
 
@@ -1206,15 +1199,11 @@ def user_remove(args, config: Config, build_clients, run, ask, now, sleep, login
         if data is None and not own and not ways:
             print(f"linkcast-ctl: no user and no access with this address in {env}; nothing changed", file=sys.stderr)
             return 1
-        state = data.get("state") if data else "no user"
-        if state == "deleting" and option == "access-only":
-            print(
-                "linkcast-ctl: this user is half deleted: finish with `user remove ... --all`; nothing changed",
-                file=sys.stderr,
-            )
-            return 1
-        found = removal.find(clients, config.project, env, user_id, address)
-        totals = removal.counts(clients, config, env, found)
+        never_signed_in = data is None
+        totals = []
+        if not never_signed_in:
+            links = removal.find(clients, env, address)
+            totals = removal.counts(clients, config, env, links)
     except removal.BadId as error:
         print(f"linkcast-ctl: {error} is not the form expected; nothing changed", file=sys.stderr)
         return 1
@@ -1233,10 +1222,13 @@ def user_remove(args, config: Config, build_clients, run, ask, now, sleep, login
         print(f"  access in IAP: the address is not listed in {service}")
     if ways:
         print(f"  it may also get in through {' and '.join(ways)}, which this command cannot remove")
-    print(f"  state: {state}")
-    print("  would be deleted:" if option == "all" else "  stays stored:")
-    for what, count in totals:
-        print(f"    {what}: {count}")
+    if never_signed_in:
+        print("  state: no user, the account never signed in: only the access is removed")
+    else:
+        print(f"  state: {data.get('state')}")
+        print("  would be deleted:" if option == "all" else "  stays stored:")
+        for what, count in totals:
+            print(f"    {what}: {count}")
     if args.dry_run:
         print("Dry run: nothing changed.")
         return 0
@@ -1252,47 +1244,55 @@ def user_remove(args, config: Config, build_clients, run, ask, now, sleep, login
         return 1
 
     done: list[str] = []
-    never_signed_in = data is None or "created" not in data
-    was_open = data is None or data.get("state") == "active"
     stopped = functools.partial(report_stop, done, option, never_signed_in)
     try:
-        removal.close_entry(reference, env, address)
-        done.append(removal.STEPS[0])
+        if not never_signed_in:
+            reference.update({"state": "revoked", "feed_token": DELETE_FIELD, "sending_token": DELETE_FIELD})
+            done.append(removal.STEPS[0])
+        so_far = "" if never_signed_in else ". The user is revoked and nothing was deleted"
 
-        removed = False
         if page:
             members, reason = page_members(service, config, run)
             if members is None:
-                return stopped(f"could not read who can open {service} ({reason})")
+                return stopped(f"could not read who can open {service} ({redact(reason)})")
             failure = ""
             for member in access_of(address, members)[0]:
                 failure = remove_access(member, service, config, run) or failure
-                removed = True
             members, reason = page_members(service, config, run)
             if members is None:
-                return stopped(f"could not read who can open {service} ({reason})")
+                return stopped(f"could not read who can open {service} ({redact(reason)})")
             own, ways = access_of(address, members)
-            if own or ways:
-                # A later run must wait again from the day the access is really closed.
-                reference.update({"closed": DELETE_FIELD})
-                why = f"the address may still get in through {' and '.join(ways)}" if ways else (
-                    f"the access of the address could not be removed ({failure or 'it is still listed'})"
+            if ways:
+                return stopped(
+                    f"the address may still get in through {' and '.join(ways)}{so_far}",
+                    then=f"Remove it from the access of {service} in IAP first, then run the same command again.",
                 )
-                return stopped(f"{why}. The user is revoked and nothing was deleted")
-        data = reference.get().to_dict()
-        if removed or was_open or "closed" not in data:
-            data["closed"] = now()
-            reference.update({"closed": data["closed"]})
+            if own:
+                why = redact(failure) if failure else "it is still listed"
+                return stopped(f"the access of the address could not be removed ({why}){so_far}")
         done.append(removal.STEPS[1])
 
-        never_signed_in = "created" not in data  # they may have signed in just now
-        stopped = functools.partial(report_stop, done, option, never_signed_in)
-        if option == "all" or never_signed_in:
-            delete_user(clients, config, env, user_id, address, reference, option, now, sleep, done)
-    except removal.TooRecent:
-        return stopped("rows of the run history written in the last ~30 minutes cannot be deleted yet")
-    except removal.Reopened:
-        return stopped("the user was reopened meanwhile; nothing was deleted")
+        if option == "all" and not never_signed_in:
+            later = "Run the same command again later to finish."
+            # Read again now that the access is closed.
+            links = removal.find(clients, env, address)
+            if removal.in_progress(links, now()):
+                return stopped("a link of this user is still in progress; nothing was deleted", then=later)
+            removal.delete_files(clients, config.feed_bucket, env, links)
+            done.append(removal.STEPS[2])
+            try:
+                removal.delete_history(clients, config.project, env, links)
+            except removal.TooRecent:
+                return stopped(
+                    "rows of the run history written in the last ~30 minutes cannot be deleted yet", then=later
+                )
+            done.append(removal.STEPS[3])
+            removal.delete_links(clients, links)
+            done.append(removal.STEPS[4])
+            removal.delete_counters(clients, env, user_id)
+            done.append(removal.STEPS[5])
+            reference.delete()
+            done.append(removal.STEPS[6])
     except removal.BadId as error:
         return stopped(f"{error} is not the form expected")
     except KeyboardInterrupt:
@@ -1314,49 +1314,21 @@ def user_remove(args, config: Config, build_clients, run, ask, now, sleep, login
     return 0
 
 
-def delete_user(clients, config: Config, env, user_id, address, reference, option, now, sleep, done) -> None:
-    """Wait, then delete in order: files, run history, link documents, counters, the entry."""
-    data = reference.get().to_dict()
-    removal.wait_after_closing(data["closed"], now, sleep)
-    found = removal.wait_for_runs(
-        lambda: removal.find(clients, config.project, env, user_id, address),
-        clients.runs(env).cancel,
-        now,
-        sleep,
-    )
-    if reference.get().to_dict().get("state") == "active":
-        raise removal.Reopened
-    done.append(removal.STEPS[2])
-    # An account that never signed in has nothing of its own to delete with --access-only.
-    if option == "all":
-        reference.update({"state": "deleting"})
-        removal.delete_files(clients, config.feed_bucket, env, found.link_ids)
-        done.append(removal.STEPS[3])
-        removal.delete_history(clients, config.project, env, found.link_ids, now, sleep)
-        done.append(removal.STEPS[4])
-        removal.delete_links(clients, found.documents)
-        done.append(removal.STEPS[5])
-        removal.delete_counters(clients, env, user_id)
-        done.append(removal.STEPS[6])
-    reference.delete()
-    done.append(removal.STEPS[7])
-
-
-def report_stop(done: list[str], option: str, never_signed_in: bool, why: str) -> int:
+def report_stop(
+    done: list[str], option: str, never_signed_in: bool, why: str, then: str = "Run the same command again to finish."
+) -> int:
     """Say why a removal stopped, what is done and what is left of its own steps."""
     left = [step for step in removal.steps_of(option, never_signed_in) if step not in done]
     print(
         f"linkcast-ctl: {why}.\n  Done: {', '.join(done) or 'nothing'}.\n  Left: {', '.join(left)}.\n"
-        "Run the same command again to finish.",
+        f"{then}",
         file=sys.stderr,
     )
     return 1
 
 
 def user_reopen(args, config: Config, build_clients, run, login) -> int:
-    """Make a user removed with ``--access-only`` active again, with the access to the page (#263)."""
-    from google.cloud.firestore_v1 import DELETE_FIELD
-
+    """Make a revoked user active again, with the access to the page (#263)."""
     env = args.env
     address = users.normalize(args.address)
     if address is None:
@@ -1371,8 +1343,6 @@ def user_reopen(args, config: Config, build_clients, run, login) -> int:
             told = f"no user with this address in {env} (after `user remove --all`, `user add` creates a new one)"
         elif data.get("state") == "active":
             told = "this user is active already"
-        elif data.get("state") == "deleting" or "created" not in data:
-            told = "this user is being deleted: finish with `user remove ... --all`"
         else:
             told = ""
         if told:
@@ -1392,7 +1362,7 @@ def user_reopen(args, config: Config, build_clients, run, login) -> int:
                     file=sys.stderr,
                 )
                 return 1
-        reference.update({"state": "active", "closed": DELETE_FIELD})
+        reference.update({"state": "active"})
     except Exception as error:  # noqa: BLE001 - the same command runs again
         if login is not None and login.failure is not None:
             raise
@@ -1401,7 +1371,7 @@ def user_reopen(args, config: Config, build_clients, run, login) -> int:
             file=sys.stderr,
         )
         return 1
-    print(f"The user is active again in {env}, with the links and episodes of before.")
+    print(f"The user is active again in {env}, with the links and episodes still stored.")
     if page:
         print(f"The address can open the page ({service}).")
         print('The old tokens do not work: the user must regenerate the feed address and the sending token in "Connections".')
@@ -1473,7 +1443,6 @@ def main(
     ask=input,
     wait=wait_for_stop,
     now=lambda: datetime.now(timezone.utc),
-    sleep=time.sleep,
 ) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     variables = os.environ if environ is None else environ
@@ -1525,7 +1494,7 @@ def main(
             if args.user_command == "add":
                 return user_add(args, config, build_clients, run)
             if args.user_command == "remove":
-                return user_remove(args, config, build_clients, run, ask, now, sleep, login)
+                return user_remove(args, config, build_clients, run, ask, now, login)
             if args.user_command == "reopen":
                 return user_reopen(args, config, build_clients, run, login)
             return user_limit(args, config, build_clients)

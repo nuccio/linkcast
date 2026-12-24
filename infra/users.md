@@ -50,7 +50,7 @@ The sign-in screen of the project can stay in "Testing", either way: an app that
 
 ## Removing a user
 
-`user remove <address> --env <env>` with `--access-only` closes the access; `--all` also deletes what the user produced. `user reopen` undoes the first. Both options, what they delete and how long `--all` takes (the Mac must stay awake; the same command run again finishes a removal that stopped) are in [ctl.md](ctl.md#removing-and-reopening-a-user).
+`user remove <address> --env <env>` with `--access-only` closes the access; `--all` also deletes what the user produced. `user reopen` undoes the first. Both options, what they delete and when `--all` stops (the same command run again finishes it) are in [ctl.md](ctl.md#removing-and-reopening-a-user).
 
 Admit accounts one by one. A group or a domain in the role of the page cannot be removed by the command, which then deletes nothing.
 
