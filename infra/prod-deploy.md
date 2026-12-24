@@ -28,7 +28,7 @@ Expected: `main` is up to date and nothing is listed. If a file is listed, move 
 ./gcp-deploy.sh --env prod
 ```
 
-Type `deploy`. Expected: `check ok` for each check, and `checks with the feed token skipped: the secret has no enabled version`, because no user exists yet. The cover and the test episode are uploaded. If the build or the deploy fails, the script names the step and keeps a log folder: read it, then run the same command again. A `403` in place of `404` right after the first deploy means that public access has not spread yet: wait two minutes and run it again. Go back: `./linkcast-ctl.sh stop --env prod` closes the service.
+Type `deploy` (a wrong word asks again; Enter cancels). Expected: `check ok` for each check, and `checks with the feed token skipped: the secret has no enabled version`, because no user exists yet. The cover and the test episode are uploaded. If the build or the deploy fails, the script names the step and keeps a log folder: read it, then run the same command again. A `403` in place of `404` right after the first deploy means that public access has not spread yet: wait two minutes and run it again. Go back: `./linkcast-ctl.sh stop --env prod` closes the service.
 
 ### 3. Deploy the pipeline
 
@@ -55,6 +55,7 @@ A click-by-click step, done once: no release repeats it. In [the Google Cloud co
 3. **Add no principal** in "Edit policy".
 4. Save the page with "View diff & redeploy" (or "Redeploy") and wait until "Configuring IAP" completes.
 5. Open **Google Auth Platform**, then **Branding**. If it is configured already, change nothing. If not, "Get started": audience External, your address as support and contact, and leave "Application home page" empty. The status "Testing" is fine.
+6. Open the **IAP** page, tab "Applications", row `linkcast-ui-prod`, "Settings", and check that there are OAuth credentials. If not, "Custom OAuth", "Auto Generate Credentials", "Save". Without them the page answers `Empty Google Account OAuth client ID(s)/secret(s)`.
 
 Expected: the tab Security shows IAP on. Labels can differ from these. Go back: clear "Identity Aware Proxy (IAP)" and save.
 
@@ -68,11 +69,23 @@ Type `deploy`. Expected: `IAP is on for the frontend` and `check ok: IAP may cal
 
 ### 7. Publish the welcome episode
 
-Write a short UTF-8 text file outside the repository: the first line is the title, the rest is what the episode says, in Italian.
+Reuse the welcome text of `dev`. This downloads it outside the repository:
 
 ```bash
-printf 'Text file: '; read WELCOME_TEXT; ./linkcast-ctl.sh welcome publish "$WELCOME_TEXT" --env prod
+(
+  set -eu
+  set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
+  gcloud storage cp "gs://$BUCKET_NAME/welcome/welcome.txt" "$HOME/linkcast-welcome.txt" --project "$PROJECT_ID"
+)
 ```
+
+Then publish it to `prod`:
+
+```bash
+./linkcast-ctl.sh welcome publish "$HOME/linkcast-welcome.txt" --env prod
+```
+
+To write a new text instead, publish a UTF-8 file of yours: the first line is the title, the rest is what the episode says, in Italian.
 
 Expected: `Wrote the welcome episode to ...`. If it fails, run it again. It can be repeated: it replaces the template.
 
@@ -84,7 +97,7 @@ The account that `gcloud` uses must be the Google account that opens the page. T
 ./linkcast-ctl.sh user add "$(gcloud config get account)" --env prod --service-tokens
 ```
 
-Expected: your feed address and your sending token, shown once, then `The service tokens are new versions of ...` and `The address can open the page (linkcast-ui-prod)`. **Save the sending token in your password manager**: the connector and the extension need it. Then clear the window (Cmd+K).
+Expected: `Created a user of prod:` with your address, then your feed address and your sending token, shown once, then `The service tokens are new versions of ...` and `The address can open the page (linkcast-ui-prod)`. **Save the sending token in your password manager**: the connector and the extension need it. Then clear the window (Cmd+K).
 
 If it says that the user exists already, find out why. This writes nothing:
 
@@ -97,11 +110,21 @@ If it says that the user exists already, find out why. This writes nothing:
 
 ### 9. Check the feed with your token
 
+No build and no deploy. This copies the feed address and checks it from the clipboard. The token is not printed and is in no process argument:
+
 ```bash
-./gcp-deploy.sh --env prod
+(
+  set -u
+  ./scripts/feed-url.sh --env prod || exit
+  base=$(pbpaste); base=${base%/feed.xml}
+  check() { printf 'url = "%s/%s"\n%s\n' "$base" "$1" "${2-}" | curl -s -o /dev/null -w "$1: %{http_code} %{content_type}\n" --max-time 60 --config -; }
+  check feed.xml
+  check episodes/test-episode.mp3 'header = "Range: bytes=0-1023"'
+  check linkcast-cover-v1.png
+)
 ```
 
-Type `deploy`. Expected: `check ok` for the checks with the right token too: the feed `200`, the episode `206`, the cover `200 image/png`.
+Expected: `feed.xml: 200`, `episodes/test-episode.mp3: 206` and `linkcast-cover-v1.png: 200 image/png`.
 
 ### 10. Open the page
 
@@ -113,7 +136,7 @@ Type `deploy`. Expected: `check ok` for the checks with the right token too: the
 )
 ```
 
-Paste the address in Safari or Chrome and sign in. Expected: the list with the welcome episode. A new IAP setting can take some minutes: if it refuses you, wait and reload. If the sign-in never works, in the console open the IAP page, tab "Applications", row `linkcast-ui-prod`: "Settings", "Custom OAuth", "Auto Generate Credentials", "Save".
+Paste the address in Safari or Chrome and sign in. Expected: the list with the welcome episode. A new IAP setting can take some minutes: if it refuses you, wait and reload. If the sign-in never works, check the OAuth credentials (step 5, point 6).
 
 ### 11. Write the address of the entry on the Mac
 

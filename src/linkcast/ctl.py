@@ -1181,13 +1181,13 @@ def user_add(args, config: Config, build_clients, run) -> int:
         return 1
     feed_address = f"{url}/feed/{tokens['feed_token']}/feed.xml"
     if invitation:
-        print(f"Created a user of {env}. Send them this email: its values are shown once and cannot be read again.")
+        print(f"Created a user of {env}: {address}. Send them this email: its values are shown once and cannot be read again.")
         send_email(
             invitation.format(page_address=page, feed_address=feed_address, sending_token=tokens["sending_token"]),
             run,
         )
     else:
-        print(f"Created a user of {env}. These two values are shown once and cannot be read again.")
+        print(f"Created a user of {env}: {address}. These two values are shown once and cannot be read again.")
         print(f"  feed address:  {feed_address}")
         print(f"  sending token: {tokens['sending_token']}")
     if secrets_of:

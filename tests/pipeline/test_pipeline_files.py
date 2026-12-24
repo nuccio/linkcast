@@ -19,6 +19,7 @@ RUNBOOK = REPO_ROOT / "infra" / "pipeline.md"
 STEPS = ["extraction", "rewrite", "audio", "mp3", "feed"]
 
 sys.path.insert(0, str(REPO_ROOT / "tests"))
+import test_gcp_deploy as gcp_deploy  # noqa: E402
 import test_infra_runbook as runbook  # noqa: E402
 
 
@@ -832,3 +833,8 @@ def test_the_audience_holds_the_numeric_project_number_and_nothing_else_is_print
     else:
         assert result.returncode == 1 and result.stdout == ""
         assert not number or number not in result.stderr
+
+
+def test_a_wrong_word_asks_again_and_enter_cancels_without_failed():
+    """#293: the same prompt as gcp-deploy.sh."""
+    gcp_deploy.check_the_prompt(REPO_ROOT / "pipeline-deploy.sh")

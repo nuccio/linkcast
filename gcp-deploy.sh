@@ -43,6 +43,7 @@ LOGDIR=""
 SRC=""
 CHANGING=0
 CLEANUP_FAILED=0
+CANCELLED=0
 AGENTS=0
 PROJECT_ID=""
 REGION=""
@@ -107,7 +108,7 @@ on_exit() {
   trap - EXIT
   trap '' INT TERM HUP
   set +e
-  if (( rc != 0 )) && [[ $STEP != "cleanup" ]]; then
+  if (( rc != 0 && ! CANCELLED )) && [[ $STEP != "cleanup" ]]; then
     printf 'FAILED at step: %s (exit code %s)\n' "$STEP" "$rc" >&2
   fi
   if (( CHANGING )); then
@@ -173,10 +174,19 @@ step_confirm() {
   say "with Cloud Build, deploy the service ${SERVICE}, public, with --max-instances=1 --max=1,"
   say "upload the cover and the test episode if they are missing, run the checks, then delete the"
   say "Cloud Build buckets. It never logs in or out of gcloud."
-  local answer=""
-  printf 'Type deploy to continue: '
-  read -r answer </dev/tty || true
-  [[ $answer == "deploy" ]] || die "not confirmed; nothing changed"
+  local answer
+  while true; do
+    printf 'Type deploy to continue, or press Enter to cancel: '
+    # The end of the input (Ctrl+D) cancels too, so the loop always ends.
+    read -r answer </dev/tty || { answer=""; say ""; }
+    [[ $answer == "deploy" ]] && break
+    if [[ -z $answer ]]; then
+      CANCELLED=1
+      say "Cancelled: nothing has changed."
+      exit 1
+    fi
+    say "That is not deploy: nothing has changed."
+  done
 }
 
 step_checkout() {

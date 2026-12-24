@@ -1,9 +1,10 @@
 """Checks on the deploy script ``gcp-deploy.sh``.
 
 The script is run by the maintainer by hand, and by a worker session for ``dev``
-in agents' mode (#233). These checks read its text and run only ``bash -n`` on it
-(parse without executing): a session never runs the script in a test, not even
-with stub commands.
+in agents' mode (#233). These checks read its text, run ``bash -n`` on it (parse
+without executing) and run only its confirmation and exit functions, with standard
+input in place of the terminal (#293): a session never runs the whole script in a
+test, not even with stub commands.
 """
 
 import json
@@ -491,3 +492,61 @@ def test_agents_mode_refuses_when_the_active_account_is_not_the_agents_google_ac
             assert "$" not in message.replace("${ENVIRONMENT}", ""), line
     # gcp.env is read as data into that variable.
     assert re.search(r'^GCP_ENV_NAMES=".*\bAGENT_GOOGLE_ACCOUNT\b.*"$', READER.read_text(encoding="utf-8"), flags=re.MULTILINE)
+
+
+# ------------------------------------------------ the deploy prompt (#293)
+
+
+ASK = "Type deploy to continue, or press Enter to cancel: "
+WRONG = "That is not deploy: nothing has changed."
+CANCELLED = "Cancelled: nothing has changed."
+
+
+def run_confirmation(script: Path, answers: str, agents: int = 0, after: str = "echo continued"):
+    """Run step_confirm and on_exit of a script, with standard input for /dev/tty."""
+    text = script.read_text(encoding="utf-8")
+    parts = [re.search(rf"^{name}\(\) \{{.*?^\}}$", text, flags=re.MULTILINE | re.DOTALL).group() for name in ("on_exit", "step_confirm")]
+    program = "\n".join([
+        "set -euo pipefail",
+        'say() { printf "%s\\n" "$*"; }',
+        'die() { printf "deploy: %s\\n" "$*" >&2; exit 1; }',
+        "cleanup() { :; }",
+        f"AGENTS={agents}",
+        'STEP=start WORK="" CHANGING=0 CLEANUP_FAILED=0 CANCELLED=0',
+        'ENVIRONMENT=dev SERVICE=service SEL_STEPS="" MOCK_STEPS=""',
+        "DEPLOY_WORKFLOW=0 DEPLOY_ENTRY=0 DEPLOY_UI_API=0 DEPLOY_UI=0 NEED_BUILD_API=0",
+        *[part.replace("/dev/tty", "/dev/stdin") for part in parts],
+        "trap on_exit EXIT",
+        "step_confirm",
+        after,
+    ])
+    return subprocess.run(["bash", "-c", program], input=answers, capture_output=True, text=True, check=False, timeout=30)
+
+
+def check_the_prompt(script: Path):
+    asked = run_confirmation(script, "deploy\n")
+    assert asked.returncode == 0, asked.stderr
+    assert ASK in asked.stdout and "continued" in asked.stdout and WRONG not in asked.stdout
+
+    again = run_confirmation(script, "yes\ndeploy\n")
+    assert again.returncode == 0, again.stderr
+    assert again.stdout.count(ASK) == 2 and again.stdout.count(WRONG) == 1 and "continued" in again.stdout
+
+    # Enter, and end of input (Ctrl+D), with and without a word before it.
+    for answers in ("\n", "", "yes\n", "dep"):
+        cancelled = run_confirmation(script, answers)
+        assert cancelled.returncode == 1, answers
+        assert CANCELLED in cancelled.stdout + cancelled.stderr
+        assert "continued" not in cancelled.stdout and "FAILED" not in cancelled.stderr
+
+    agents = run_confirmation(script, "", agents=1)
+    assert agents.returncode == 0, agents.stderr
+    assert "Type deploy" not in agents.stdout and "continued" in agents.stdout
+
+    failed = run_confirmation(script, "deploy\n", after="STEP=build; exit 3")
+    assert failed.returncode == 3
+    assert "FAILED at step: build (exit code 3)" in failed.stderr
+
+
+def test_a_wrong_word_asks_again_and_enter_cancels_without_failed():
+    check_the_prompt(SCRIPT)

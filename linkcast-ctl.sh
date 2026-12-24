@@ -53,4 +53,7 @@ if [[ ($environment == dev || $environment == prod) && $help -eq 0 ]]; then
   done
 fi
 
+# gcloud and pbcopy start while a Google client is open: the fork handlers of gRPC
+# then print notices. The child never uses gRPC, so they are off.
+export GRPC_ENABLE_FORK_SUPPORT=0
 PYTHONPATH=src exec uv run --group ctl python -m linkcast.ctl "$@"

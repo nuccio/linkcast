@@ -782,6 +782,13 @@ def test_empty_variable_counts_as_missing(world, capsys):
 # --- module, wrapper and runbook -------------------------------------------------
 
 
+def test_the_wrapper_turns_off_the_grpc_fork_handlers(tmp_path):
+    """#293: they print notices when gcloud or pbcopy starts; the child never uses gRPC."""
+    result = run_wrapper(tmp_path, BOTH, "status", "--env", "dev", extra_env={"GRPC_ENABLE_FORK_SUPPORT": "1"})
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "grpc").read_text() == "0\n"
+
+
 def test_module_imports_without_the_ctl_group():
     source = (REPO_ROOT / "src" / "linkcast" / "ctl.py").read_text(encoding="utf-8")
     top_level = [line for line in source.splitlines() if re.match(r"(from|import) ", line)]
@@ -1324,6 +1331,7 @@ def run_wrapper(tmp_path, files, *args, extra_env=None):
         "#!/bin/bash\n"
         'printf "%s %s %s %s %s [%s]\\n" "${PROJECT_ID:-unset}" "${REGION:-unset}" "${PIPELINE_BUCKET:-unset}" '
         '"${BUCKET_NAME:-unset}" "${TEST_USER:-unset}" "${EVIL:-}"\n'
+        f'echo "${{GRPC_ENABLE_FORK_SUPPORT:-unset}}" > "{tmp_path}/grpc"\n'
     )
     (shim / "uv").chmod(0o755)
     env = {"PATH": f"{shim}:{os.environ['PATH']}", "HOME": str(tmp_path), **(extra_env or {})}
@@ -2269,3 +2277,13 @@ def test_the_service_tokens_come_with_no_email(cloud, capsys):
     out = capsys.readouterr().out
     assert "feed address: " in out and "sending token: " in out
     assert "Oggetto" not in out and cloud.clipboard == []
+
+
+@pytest.mark.parametrize("options", [(), ("--service-tokens",)])
+def test_user_add_names_the_address_of_the_user_it_created(cloud, capsys, options):
+    """#293: the normalized address, on the terminal only; the email is unchanged."""
+    assert cloud.main("user", "add", f"  {ADDRESS.upper()} ", "--env", "dev", *options) == 0
+    out = capsys.readouterr().out
+    assert f"Created a user of dev: {ADDRESS}." in out
+    for email in cloud.clipboard:
+        assert ADDRESS not in email
