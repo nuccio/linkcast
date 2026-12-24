@@ -1,0 +1,37 @@
+# The foundations of one environment: what the services need, not the services
+# (#276). The runbook is infra/terraform.md. Only the maintainer runs plan and
+# apply.
+
+variable "environment" {
+  type = string
+}
+
+variable "project_id" {
+  type = string
+}
+
+variable "region" {
+  type = string
+}
+
+variable "bucket_name" {
+  type = string
+}
+
+variable "pipeline_bucket" {
+  type = string
+}
+
+variable "billing_account" {
+  type = string
+}
+
+locals {
+  # The names of the service accounts and of the secrets are written only in
+  # config/<environment>.env: its NAME=value lines are read here.
+  config = {
+    for line in split("\n", file("${path.module}/../../../config/${var.environment}.env")) :
+    split("=", line)[0] => trim(split("=", line)[1], "\"")
+    if can(regex("^[A-Z][A-Z0-9_]*=", line))
+  }
+}

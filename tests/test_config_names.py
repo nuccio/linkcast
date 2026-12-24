@@ -19,6 +19,8 @@ GCP_DEPLOY = REPO_ROOT / "gcp-deploy.sh"
 PIPELINE_DEPLOY = REPO_ROOT / "pipeline-deploy.sh"
 FEED_URL = REPO_ROOT / "scripts" / "feed-url.sh"
 EXAMPLE = REPO_ROOT / "gcp.example.env"
+# The template of the local file of prod, which has a project of its own (#276).
+PROD_EXAMPLE = REPO_ROOT / "infra" / "terraform" / "prod" / "gcp.example.env"
 ENVIRONMENTS = ("dev", "prod")
 
 # The variable, and the name it has today in each environment.
@@ -42,6 +44,7 @@ GCP_VARIABLES = [
     "AGENT_GOOGLE_ACCOUNT",
     "TEST_USER",
 ]
+PROD_GCP_VARIABLES = ["PROJECT_ID", "REGION", "BUCKET_NAME", "PIPELINE_BUCKET", "BILLING_ACCOUNT"]
 VALID_GCP_ENV = (
     'PROJECT_ID=my-project-1\nREGION=europe-west1\nBUCKET_NAME=my-feed-bucket\n'
     'PIPELINE_BUCKET=my-pipeline-bucket\n'
@@ -109,9 +112,22 @@ def test_gcp_example_has_exactly_the_six_variables_with_placeholders():
     assert "FEED_TOKEN" not in code and "SERVICE_URL" not in code
 
 
+def test_the_template_of_prod_has_exactly_its_five_variables_in_double_quotes():
+    # Terraform reads the file too (-var-file), so every value is a quoted string.
+    lines = [line for line in read(PROD_EXAMPLE).splitlines() if line and not line.startswith("#")]
+    assert [line.split("=", 1)[0] for line in lines] == PROD_GCP_VARIABLES
+    for line in lines:
+        assert re.fullmatch(r'[A-Z_]+="[^"$`\\]*"', line), line
+    values = env_values(PROD_EXAMPLE)
+    for name in ("PROJECT_ID", "BUCKET_NAME", "PIPELINE_BUCKET", "BILLING_ACCOUNT"):
+        assert values[name] == f"<{name}>"
+    assert values["REGION"] == "europe-west1"
+
+
 FILES_IN_THE_FORMAT = [
     *(REPO_ROOT / "config" / f"{env}.env" for env in ENVIRONMENTS),
     EXAMPLE,
+    PROD_EXAMPLE,
 ]
 
 
@@ -251,16 +267,20 @@ def test_the_migration_note_says_the_order_and_what_goes():
 
 def test_the_loading_line_is_the_same_everywhere():
     line = "set -a; source gcp.env; source config/dev.env; set +a"
+    prod = "set -a; source infra/terraform/prod/gcp.env; source config/prod.env; set +a"
     setup = read(REPO_ROOT / "infra" / "setup.md")
     assert setup.count(line) >= 3
-    assert "set -a; source gcp.env; source config/prod.env; set +a" in setup
+    assert prod in setup
+    assert read(REPO_ROOT / "infra" / "terraform.md").count(prod) >= 2
+    for path in [*(REPO_ROOT / "infra").glob("*.md"), *(REPO_ROOT / "docs").glob("*.md"), REPO_ROOT / "CLAUDE.md"]:
+        assert "source gcp.env; source config/prod.env" not in read(path), path.name
     assert "run the line again every time you change environment" in setup.lower()
     for name in ("pipeline", "digest-sender", "ctl"):
         assert line in read(REPO_ROOT / "infra" / f"{name}.md"), name
     for path in (REPO_ROOT / "infra").glob("*.md"):
         for block in re.findall(r"```bash\n(.*?)```", read(path), flags=re.DOTALL):
             for found in re.findall(r"^\s*set -a;.*$", block, flags=re.MULTILINE):
-                assert found.strip() in {line, line.replace("dev", "prod")}, (path.name, found)
+                assert found.strip() in {line, prod}, (path.name, found)
 
 
 # -------------------------------------------- every variable is defined
@@ -278,11 +298,15 @@ def assigned_in(body: str) -> set[str]:
     return names
 
 
-@pytest.mark.parametrize("name", ["setup", "pipeline", "digest-sender", "digest-connector", "ctl", "agents-access", "ui"])
+@pytest.mark.parametrize(
+    "name", ["setup", "pipeline", "digest-sender", "digest-connector", "ctl", "agents-access", "ui", "terraform"]
+)
 def test_every_variable_a_runbook_uses_is_defined(name):
     body = read(REPO_ROOT / "infra" / f"{name}.md")
     blocks = re.findall(r"```bash\n(.*?)```", body, flags=re.DOTALL)
     allowed = DEFINED | assigned_in("\n".join(blocks)) | READ_IN
+    if name == "terraform":
+        allowed |= set(env_values(PROD_EXAMPLE))
     for block in blocks:
         used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", block))
         assert used <= allowed, (name, used - allowed)
@@ -708,7 +732,7 @@ def test_every_runbook_paragraph_that_repeats_the_commands_for_prod_loads_its_co
                 found += 1
                 assert "config/prod.env" in paragraph, (path.name, paragraph[:120])
                 assert "`prod` in place of `dev`" in paragraph, (path.name, paragraph[:120])
-    assert found >= 5
+    assert found >= 2
 
 
 def test_the_prod_check_catches_a_paragraph_without_the_file():

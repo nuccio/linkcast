@@ -10,7 +10,7 @@ Fixes go to `main`. Older commits are not patched.
 
 ## What the service holds
 
-LinkCast runs on a personal GCP project. The feed service already serves a private bucket behind the feed token. It holds:
+LinkCast runs on personal GCP projects, one for each environment. The feed service already serves a private bucket behind the feed token. It holds:
 
 - the links and briefs sent by the digest, the texts of the articles, extracted and processed, and the MP3 files, in Firestore and Cloud Storage;
 - the title and the source of each article, in Firestore with its link (#15);
@@ -19,7 +19,11 @@ LinkCast runs on a personal GCP project. The feed service already serves a priva
 
 Anyone with a sending token can add and retry the links of that user, and so spend money up to their daily limit. Anyone with a feed token can listen to that feed. A feed token never sends, a sending token never reads. Both are revocable and never committed. The paid APIs are limited by the daily limit of each user, enforced by the server: an environment can process at most the sum of the limits of its active users. Only the maintainer changes a limit, with `linkcast-ctl user limit`. The GCP budget only sends alerts.
 
-Firestore roles cannot be limited to one collection: every account that reads Firestore (`FEED_SA`, `STEP_SA`, `ENTRY_SA`, `WORKFLOW_SA`, `UI_API_SA`, and `AGENT_SA` for `dev` work) can read the addresses and the hashes. The last four can also write them, so whoever controls one of them can add a token or change a limit. `dev` and `prod` share the database.
+Firestore roles cannot be limited to one collection: every account that reads Firestore (`FEED_SA`, `STEP_SA`, `ENTRY_SA`, `WORKFLOW_SA`, `UI_API_SA`, and `AGENT_SA` for `dev` work) can read the addresses and the hashes. The last four can also write them, so whoever controls one of them can add a token or change a limit. `prod` gets a project, and so a database, of its own ([infra/terraform.md](infra/terraform.md)).
+
+## The Terraform state
+
+Only the maintainer runs Terraform (#276). Its state is in a private bucket of the project of `prod`, with versioning. It holds no secret value: Terraform creates the secrets and no version of them. It does hold the project id, the billing account, the bucket names and the addresses of the accounts, as do a saved plan and the output of `plan` and `apply`: none of them goes on GitHub or into a session. The login is a token that lasts one hour and is written in no file.
 
 ## The web page
 
@@ -44,13 +48,15 @@ Only the maintainer removes a user, with `linkcast-ctl user remove` (#263); work
 
 ## Threat model of the agent sessions
 
-The project defends against a Claude session doing something the maintainer did not ask for without a prompt: using a lasting login (GitHub as the owner, Google Cloud), reaching a secret (the API secret, the feed token, a token of a user, a key), deploying or changing the GCP project, merging to `main`, or changing its own rules. The controls are the role tokens, the rulesets, the `deny` entries, the absence of a lasting Google Cloud login and the maintainer's approval of every PR to `main`. Worker sessions have scoped access to the current GCP project, which holds only `dev`, through the service account `AGENT_SA`: what they can do at worst is listed in `docs/maintainer-agent-workflow.md` ("GCP access of the sessions"): deploy code that runs as a runtime account and so reaches what it reaches (the paid APIs, which cost money, and the tokens in the requests it receives; as the backend's account it can add links for any user within their limits, and replace their tokens); start executions outside the daily limit; change or delete Cloud Run services and the workflow; delete or rewrite Firestore documents (both environments, the users and their tokens included), the BigQuery table and the objects under `dev/`; read all logs. They cannot change IAM, enable an API, create a bucket, an account or a key, read or write a secret directly, or touch billing. They never get access to the `prod` project, and one command (disabling `AGENT_SA`) stops it all. Out of scope: hostile processes of the maintainer's own macOS user (another process writing files, git config, hooks or the environment). If those exist, the Mac is compromised and LinkCast is not the first concern. Findings that rely on them are not blocking. A restricted API key for scouting (restricted to the APIs listed in `scouting/README.md`, low project quotas) is on the maintainer's Mac outside the repository, as `scouting/README.md` describes; a session that misuses it is limited by the restriction and the quotas.
+The project defends against a Claude session doing something the maintainer did not ask for without a prompt: using a lasting login (GitHub as the owner, Google Cloud), reaching a secret (the API secret, the feed token, a token of a user, a key), deploying or changing the GCP project, merging to `main`, or changing its own rules. The controls are the role tokens, the rulesets, the `deny` entries, the absence of a lasting Google Cloud login and the maintainer's approval of every PR to `main`. Worker sessions have scoped access to the current GCP project, which holds only `dev`, through the service account `AGENT_SA`: what they can do at worst is listed in `docs/maintainer-agent-workflow.md` ("GCP access of the sessions"): deploy code that runs as a runtime account and so reaches what it reaches (the paid APIs, which cost money, and the tokens in the requests it receives; as the backend's account it can add links for any user within their limits, and replace their tokens); start executions outside the daily limit; change or delete Cloud Run services and the workflow; delete or rewrite Firestore documents (the users and their tokens included), the BigQuery table and the objects under `dev/`; read all logs. They cannot change IAM, enable an API, create a bucket, an account or a key, read or write a secret directly, or touch billing. They never get access to the `prod` project, and one command (disabling `AGENT_SA`) stops it all. Out of scope: hostile processes of the maintainer's own macOS user (another process writing files, git config, hooks or the environment). If those exist, the Mac is compromised and LinkCast is not the first concern. Findings that rely on them are not blocking. A restricted API key for scouting (restricted to the APIs listed in `scouting/README.md`, low project quotas) is on the maintainer's Mac outside the repository, as `scouting/README.md` describes; a session that misuses it is limited by the restriction and the quotas.
 
 ## What protects the repository
 
 | Control | What it covers |
 |---|---|
-| `.gitignore` for `.env`, `client_secret*.json`, `credentials.json`, service account keys, and the local `gcp.env` (the real values of the runbook variables) and the old `setup.sh` it replaced | accidental commits of credentials |
+| `.gitignore` for `.env`, `client_secret*.json`, `credentials.json`, service account keys, the local `gcp.env` files of `dev` and of `prod` (the real values of the runbook variables), the old `setup.sh`, and the files Terraform writes (`.terraform/`, state, saved plan) | accidental commits of credentials and identifiers |
+| Terraform: only the maintainer runs `plan` and `apply`; `apply`, `destroy`, `import` and `state` are under `deny`, and sessions have no login for `prod` | changes to the project of `prod` |
+| Terraform, the provider (lock file) and the download in CI (SHA-256) pinned to one version, updated by hand | a changed tool or provider |
 | Dependabot with a 7-day cooldown | outdated dependencies, grouped in few pull requests |
 | Actions pinned to commit SHAs | the workflows that test the code |
 | Branch rules on `main` (see `docs/maintainer-agent-workflow.md`) | unreviewed or unsigned changes |

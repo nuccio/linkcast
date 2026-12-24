@@ -354,6 +354,8 @@ def test_setup_deny_entries_match_the_local_files_and_not_the_runbook(pattern):
     name = "setup.sh" if "setup" in pattern else "gcp.env"
     assert matches_deny_pattern(pattern, name)
     assert matches_deny_pattern(pattern, f"infra/{name}")
+    # The local file of prod (#276) has the same name, in its own folder.
+    assert matches_deny_pattern(pattern, f"infra/terraform/prod/{name}")
 
 
 def test_script_takes_dev_or_prod_and_refuses_anything_else():
