@@ -8,12 +8,28 @@ service address or token.
 import re
 from pathlib import Path
 
+import pytest
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RUNBOOK = REPO_ROOT / "infra" / "setup.md"
 GCP_DOC = REPO_ROOT / "docs" / "gcp-project.md"
 TEST_MP3 = REPO_ROOT / "infra" / "test-episode.mp3"
 ENV_EXAMPLE = REPO_ROOT / "gcp.example.env"
 CONFIG_FILES = [REPO_ROOT / "config" / "dev.env", REPO_ROOT / "config" / "prod.env"]
+TERRAFORM_DIR = REPO_ROOT / "infra" / "terraform"
+TERRAFORM_RUNBOOK = REPO_ROOT / "infra" / "terraform.md"
+# Never every file of the folder: the maintainer's gcp.env is there. The lock
+# file holds only hashes of the provider.
+TERRAFORM_FILES = [
+    *sorted(path for path in TERRAFORM_DIR.rglob("*.tf") if ".terraform" not in path.parts),
+    TERRAFORM_DIR / "prod" / "gcp.example.env",
+    TERRAFORM_RUNBOOK,
+]
+# The published SHA-256 of the Terraform program, the one allowed long value.
+TERRAFORM_SHA256 = {
+    "1ec818694f4905a016f34daf131ea6e8a058d1c8fb031eca3b63a19d1f22d184",  # darwin_arm64
+    "c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510",  # linux_amd64
+}
 
 PLACEHOLDERS = {
     "<PROJECT_ID>",
@@ -22,6 +38,7 @@ PLACEHOLDERS = {
     "<SERVICE_URL>",
     "<FEED_TOKEN>",
 }
+BILLING_ACCOUNT_PATTERN = r"\b[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}\b"
 
 GCP_VARIABLES = {
     "PROJECT_ID", "REGION", "BUCKET_NAME", "PIPELINE_BUCKET",
@@ -77,7 +94,7 @@ def github_anchor(heading: str) -> str:
 
 
 def test_internal_links_are_valid():
-    for path in (RUNBOOK, GCP_DOC):
+    for path in (RUNBOOK, GCP_DOC, TERRAFORM_RUNBOOK):
         body = text(path)
         anchors = {github_anchor(h) for h in headings(body)}
         for target in re.findall(r"\]\(([^)\s]+)\)", body):
@@ -155,6 +172,8 @@ def identifier_problems(body: str) -> list[str]:
     for match in re.findall(r"/feed/([^/\s\"]*)/", body):
         if match not in {"<FEED_TOKEN>", "$FEED_TOKEN", "wrong-token", ""}:
             problems.append(f"feed token: {match}")
+    if re.search(BILLING_ACCOUNT_PATTERN, body):
+        problems.append("billing account")
     stripped = re.sub(r"https?://\S+", "", body)
     if re.search(r"[A-Za-z0-9_-]{32,}", stripped):
         problems.append("token-like string")
@@ -165,6 +184,27 @@ def test_no_identifiers_or_tokens():
     # The identifier checks cover the template of gcp.env and the config files too.
     for path in (RUNBOOK, GCP_DOC, ENV_EXAMPLE, *CONFIG_FILES):
         assert identifier_problems(text(path)) == [], path
+
+
+def terraform_text(path: Path) -> str:
+    """The file without what looks like an identifier and is not one."""
+    body = text(path)
+    for digest in TERRAFORM_SHA256:
+        body = body.replace(digest, "")
+    body = re.sub(r"\bgoogle_[a-z0-9_]+", "", body)  # names of resource types
+    # The runbook builds the id of a new project and its bucket names from it.
+    body = re.sub(r'^(PROJECT_ID|BUCKET_NAME|PIPELINE_BUCKET)="\$\{NEW_ID\}(-feed|-pipeline)?"$', "", body, flags=re.MULTILINE)
+    return body.replace('gs://${PROJECT_ID}-tfstate"', '"')  # the state bucket
+
+
+@pytest.mark.parametrize("path", TERRAFORM_FILES, ids=lambda p: p.relative_to(REPO_ROOT).as_posix())
+def test_no_identifiers_in_the_terraform_files(path):
+    assert identifier_problems(terraform_text(path)) == []
+
+
+def test_the_billing_account_check_catches_an_account():
+    assert "billing account" in identifier_problems('BILLING_ACCOUNT="01ABCD-234EF5-6789AB"\n')
+    assert identifier_problems('BILLING_ACCOUNT="<BILLING_ACCOUNT>"\n') == []
 
 
 def test_identifier_check_fails_on_real_looking_values():

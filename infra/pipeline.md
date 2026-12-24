@@ -1,6 +1,6 @@
 # Runbook: the pipeline
 
-This runbook creates what the core workflow needs in the GCP project, deploys the `dev` environment and checks it. Run the sections in order: the APIs, the bucket and the dataset, the accounts with every grant they need, the secret, the deploy, the grants that need the deployed services, then the checks. The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from a shell and, for the deploy, from Terminal.app on the Mac. Sessions never run the runbook; worker sessions run `pipeline-deploy.sh` for `dev` only, in agents' mode, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows.
+This runbook creates what the core workflow needs in the GCP project, deploys the `dev` environment and checks it. It is for `dev`: `prod` has a project of its own ([terraform.md](terraform.md)). Run the sections in order: the APIs, the bucket and the dataset, the accounts with every grant they need, the secret, the deploy, the grants that need the deployed services, then the checks. The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from a shell and, for the deploy, from Terminal.app on the Mac. Sessions never run the runbook; worker sessions run `pipeline-deploy.sh` for `dev` only, in agents' mode, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows.
 
 **Where the commands run.** In a shell logged in with `gcloud` as the owner of the project: Cloud Shell, or the owner's own terminal (one where `AGENT_ROLE` is empty). It needs the Google Cloud SDK with `gcloud` (its `gcloud storage` commands replace `gsutil`) and `bq`, plus `jq`, and the variables of `gcp.env` and `config/dev.env` loaded. Cloud Shell has all of these tools. The deploy scripts need the checkout and run in Terminal.app on the Mac.
 
@@ -61,7 +61,7 @@ Expected: `Dataset ... successfully created` and `Table ... successfully created
 
 ## Pipeline 4: Service accounts and grants
 
-Three accounts for each environment, no keys. The commands are for `dev`; for `prod`, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then the same commands with `prod` in place of `dev` everywhere:
+Three accounts for each environment, no keys. The commands are for `dev`. For `prod`, Terraform creates the accounts and these grants ([terraform.md](terraform.md)): run nothing here.
 
 ```bash
 gcloud iam service-accounts create "$ENTRY_SA" --display-name="LinkCast entry function (dev)"
@@ -105,7 +105,7 @@ Expected: the updated policies list each binding, the storage ones with their co
 
 What the storage condition allows: reading, writing and deleting the objects under `dev/`, nothing else. It gives no listing of the bucket (Cloud Storage checks `storage.objects.list` on the bucket, which the expression does not match): the steps and the workflow never list, and the check that a file `exists()` is a read of that object.
 
-Firestore and BigQuery permissions are **not** limited per environment: the accounts of `dev` can read and write the documents and the rows of `prod`, which are told apart only by the `environment` field and the counter prefix. Limiting them needs a separate database or dataset.
+Firestore and BigQuery permissions are **not** limited within a project. `dev` and `prod` are kept apart by their projects.
 
 The `bq` CLI cannot set dataset permissions in this project (it fails with "This feature requires allowlisting"), so grant the role on the dataset `linkcast` in the Google Cloud console:
 
@@ -122,8 +122,6 @@ bq show --format=prettyjson "${PROJECT_ID}:linkcast"
 ```
 
 Expected: an entry in `access` for the workflow account with role `WRITER` (or `roles/bigquery.dataEditor`).
-
-In `prod`, where the steps are mocks, the last three grants (the feed bucket and the two Gemini roles) are needed only when the rewrite step and the feed step stop being mocks there.
 
 The role `roles/run.invoker` of the workflow account on each step service is granted in "Pipeline 7", after the first deploy creates the services.
 
@@ -157,7 +155,7 @@ The entry is public and checks the token of the user by its hash in Firestore ([
 gcloud secrets create "$API_SECRET_NAME" --replication-policy=automatic
 ```
 
-For `prod`, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then the same command. Expected: `Created secret [...]`. The secret only lets a caller add and retry links of the maintainer. Its value is never written in the repository and never printed.
+Expected: `Created secret [...]`. The secret only lets a caller add and retry links of the maintainer. Its value is never written in the repository and never printed. For `prod`, Terraform creates the secret: run nothing here.
 
 ## Pipeline 6: Deploy the environment
 
@@ -167,13 +165,13 @@ On the Mac, in your own terminal, logged in with `gcloud`, from the checkout wit
 ./pipeline-deploy.sh dev
 ```
 
-To deploy only some parts, name them after the environment: `workflow`, `entry`, `ui-api`, `ui` or `step:<name>` (one of `extraction`, `rewrite`, `audio`, `mp3`, `feed`), for example `./pipeline-deploy.sh dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when a step image or an image of the web page is built, or the entry function is deployed (its deploy from source uses it). The rest of this section describes a run with no part, which deploys everything but the web page: its parts are deployed only when named, only to `dev` for now, after the steps of [ui.md](ui.md).
+Do not run it for `prod` yet: the script reads the `gcp.env` of `dev`. To deploy only some parts, name them after the environment: `workflow`, `entry`, `ui-api`, `ui` or `step:<name>` (one of `extraction`, `rewrite`, `audio`, `mp3`, `feed`), for example `./pipeline-deploy.sh dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when a step image or an image of the web page is built, or the entry function is deployed (its deploy from source uses it). The rest of this section describes a run with no part, which deploys everything but the web page: its parts are deployed only when named, only to `dev` for now, after the steps of [ui.md](ui.md).
 
 With the steps of "Pipeline 1" to "Pipeline 5" done, the first deploy of `dev` runs its real steps (`MOCK_STEPS` is empty in `config/dev.env`; `prod` keeps the mocks). The step services get `FEED_BUCKET`, `TTS_VOICE` and `GOOGLE_CLOUD_PROJECT` and a request timeout of 600 seconds (a step stops itself at `STEP_TIMEOUT_SECONDS`, 540 in `dev`). The script takes the latest `main`, asks you to type `deploy`, builds the one step image (shared by the five steps; the variable `STEP` chooses the module at deploy time) with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then deletes the buckets that Google creates along the way: the Cloud Build source buckets and the regional logs bucket (named with the project number) after a run that built an image. The bucket `run-sources-<project id>-<region>` of the function's uploaded source stays, with the lifecycle rule of [agents-access.md](agents-access.md), as does the Artifact Registry repository `cloud-run-source-deploy` (the teardown removes both). In agents' mode the script asks for no `deploy`, runs only for `dev` from a clean checkout at `origin/main`, refuses unless `gcloud` impersonates `AGENT_SA`, builds as `AGENT_SA` with source and logs under `dev/build/` of `PIPELINE_BUCKET`, sets no invoker policy (so it updates only services that exist, except `ui-api` and `ui`, whose first deploy creates them, private). If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
 
 ## Pipeline 7: Let the workflow call the steps
 
-After the first deploy, once. The commands are for `dev`; for `prod`, load `config/prod.env` as in "Pipeline 4" and use `prod` in place of `dev`, here and in "Pipeline 6":
+After the first deploy, once. The commands are for `dev`; the grants of `prod` come with its services, in a later step of #274:
 
 ```bash
 for step in extraction rewrite audio mp3 feed; do
@@ -230,7 +228,7 @@ Expected: `202` and the execution id. Within a few minutes:
 
 ## Pipeline 9: Checks with mock steps
 
-These checks apply only to a deployment whose steps are all in `MOCK_STEPS`: today `prod`, deployed with `./pipeline-deploy.sh prod` after "Pipeline 1" to "Pipeline 7" done for `prod`. The short example page, the mock lines in the `feed/` file and `mock_fail` only work with mock code; a mock run publishes no transcript. The real run of `dev` is checked in "Pipeline 8". The commands below are for `prod`: load its variables first (`set -a; source gcp.env; source config/prod.env; set +a`).
+These checks apply only to a deployment whose steps are all in `MOCK_STEPS`: `prod`. **They wait for the release step of #274**, which deploys `prod` into its own project: run none of them before. The short example page, the mock lines in the `feed/` file and `mock_fail` only work with mock code; a mock run publishes no transcript. The real run of `dev` is checked in "Pipeline 8". The commands below are for `prod`: load its variables first (`set -a; source infra/terraform/prod/gcp.env; source config/prod.env; set +a`).
 
 Read the address of the entry and send a link:
 
@@ -297,7 +295,7 @@ Checks of the mock run:
 
 ## Pipeline teardown
 
-Only if you want to remove the pipeline. The lines are for `dev`; if `prod` was set up, first run the loading line with `config/prod.env` (`set -a; source gcp.env; source config/prod.env; set +a`), then run again the lines that name `dev`, with `prod` in place of `dev`, and the lines that use the secret and account variables (`$STEP_SA`, `$API_SECRET_NAME` and the other names), which now point to `prod`:
+Only if you want to remove the pipeline. The lines are for `dev`; for `prod`, see "Going back" in [terraform.md](terraform.md):
 
 ```bash
 for step in extraction rewrite audio mp3 feed; do

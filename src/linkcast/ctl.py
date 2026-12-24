@@ -65,8 +65,8 @@ never waits: a link in progress, or rows that BigQuery cannot delete yet, stop i
 and the same command run again finishes. ``user reopen <address>`` makes a revoked
 user active and gives the access back. It never removes the maintainer.
 
-``welcome publish <file> [--dry-run]`` writes that template, shared by the
-environments, under ``gs://$BUCKET_NAME/welcome/``: the first line of the file is
+``welcome publish <file> [--dry-run]`` writes that template, one per project,
+under ``gs://$BUCKET_NAME/welcome/``: the first line of the file is
 the title, the rest the text, read with the ``TTS_VOICE`` of
 ``config/dev.env``. It never prints the text, and is refused in a worker session.
 ``reset`` never touches ``welcome/``.
@@ -623,7 +623,7 @@ def parse_args(argv):
         "publish",
         help="make the audio of the welcome episode from a text file and write the template",
         description=(
-            "Write the template of the welcome episode, shared by the environments: the first line "
+            "Write the template of the welcome episode, one per project: the first line "
             "of the file is the title, the rest the text. Running it again replaces the template; "
             "the episodes users already have do not change. Runbook: infra/ctl.md."
         ),

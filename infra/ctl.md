@@ -4,6 +4,8 @@
 
 **Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards. The help needs no variables and touches nothing.
 
+**`--env prod` waits for the release step of #274.** `prod` has a project of its own, and the tool still takes the project from the `gcp.env` of `dev`.
+
 **Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `gcp.env` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME` (the line is in "Loading the variables" of [setup.md](setup.md#loading-the-variables)).
 
 **One login.** Your `gcloud` login is enough (`gcloud auth login`): you need no Application Default Credentials. `start`, `stop` and `status` call `gcloud` and need only `PROJECT_ID` and `REGION`. `reset`, `settings show|set`, `user`, `welcome publish` and `watch` ask `gcloud` for a short-lived access token, keep it in memory, renew it when it expires and ignore any application default credentials file; `settings` and `watch` need only `PROJECT_ID`. Without a login they print one line that names `gcloud auth login` and change nothing. Your login lives in your own configuration: `CLOUDSDK_CONFIG` is set in that terminal (item 6 of the owner's set-up in [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)). A worker session uses the impersonated credentials of [agents-access.md](agents-access.md) instead.
@@ -97,7 +99,7 @@ printf 'Address: '; read -r OLD_USER; ./linkcast-ctl.sh user reopen "$OLD_USER" 
 
 ## The welcome episode
 
-A new user starts with one episode (#267). Its template is in `welcome/` of the feed bucket, shared by the environments: the title, the text, the MP3 and the transcript. `./linkcast-ctl.sh welcome publish <file> [--dry-run]` writes it from a UTF-8 text file, whose first line is the title, with the `TTS_VOICE` of `config/dev.env`. It needs `PROJECT_ID` and `BUCKET_NAME`. Running it again replaces the template; the episodes users already have do not change. Keep the file outside the repository.
+A new user starts with one episode (#267). Its template is in `welcome/` of the feed bucket, one per project: the title, the text, the MP3 and the transcript. `./linkcast-ctl.sh welcome publish <file> [--dry-run]` writes it from a UTF-8 text file, whose first line is the title, with the `TTS_VOICE` of `config/dev.env`. It needs `PROJECT_ID` and `BUCKET_NAME`. Running it again replaces the template; the episodes users already have do not change. Keep the file outside the repository.
 
 The command asks for the path of the file. Check it first:
 
