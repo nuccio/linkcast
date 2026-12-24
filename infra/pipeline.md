@@ -127,7 +127,7 @@ In `prod`, where the steps are mocks, the last three grants (the feed bucket and
 
 The role `roles/run.invoker` of the workflow account on each step service is granted in "Pipeline 7", after the first deploy creates the services.
 
-### Cloud Translation (optional removal)
+### Removed steps (optional removal)
 
 The pipeline no longer uses Cloud Translation: the rewrite step replaced it (#177). A project that still has the old service, its grant or the API can remove them, once, after the loading line; leaving them costs nothing but clutter:
 
@@ -140,6 +140,14 @@ gcloud services disable translate.googleapis.com
 ```
 
 Expected: the service deleted, the project policy without the Cloud Translation binding for the step account, the API disabled. The old files `translation/<link id>.txt` in the pipeline bucket stay until you reset the environment (`work`, [ctl.md](ctl.md)).
+
+The service of the removed abstract step may be in the project too, unused:
+
+```bash
+gcloud run services delete linkcast-step-abstract-dev --region="$REGION" --quiet
+```
+
+Expected: the service deleted. The old files `abstract/<link id>.txt` also stay until that reset.
 
 ## Pipeline 5: The API secret (#3)
 
@@ -212,10 +220,12 @@ Expected: `202` and the execution id. Within a few minutes:
   ```
 
 - [ ] In the podcast app the episode plays past the opening (the spoken title and brief) to the end, and seeking works. If it does not, note it on the issue: the joined MP3 pieces may carry headers that confuse players. Castamatic shows the transcript of the private feed: it is the same text as the audio, the Italian title, the brief and then the body, in order.
-- [ ] The Firestore document of the link has `status` `processed` and `metadata` with the numbers of the rewrite step, listed in "Pipeline 10".
+- [ ] The Firestore document of the link has `status` `processed` and `metadata` with the numbers of the rewrite step: `rewrite_prompt_version`, `rewrite_article_words`, `rewrite_requests` (always 7), `rewrite_words` and `rewrite_over_ceiling` (more than 1,000 words), `rewrite_words_<field>` for the ten fields (0 means absent), `rewrite_marks` (the characters that the punctuation rule forbids, only counted), and `rewrite_tokens_in`, `rewrite_tokens_cached`, `rewrite_tokens_out`. A `rewrite_tokens_cached` of 0 on a long article means the automatic cache of the model is not working; below about 6,000 tokens it is expected.
 - [ ] The episode reads like a text written for the ear, in Italian, with the title in Italian (the feed still shows the original title).
+- [ ] The episode opens with the Italian title and a brief of about 20 to 30 seconds, then the body. A field the article does not cover is not said, and no figure or name in the episode is missing from the article.
+- [ ] The episode is under about five minutes (`rewrite_words` under 1,000).
 - [ ] Pages the extraction refuses end the run as `failed extraction: <reason>`, a permanent error (`422`) with no retry: `too short: <n> words` under 150 words (a short login page too), `too long: <n> characters` over 60,000, `paywalled` for a paywall page, `robots.txt disallows` when the site's `robots.txt` forbids the fetch (a `robots.txt` that times out or answers `5xx` does not stop the fetch: the step logs a warning with the host and goes on), `no article text` for a page that is not HTML or has no text to extract, `page too large` for a download over the size limit and `download failed: <status>` for a client error. A `5xx` or timeout of the download is transient (`503`) and is retried; after the retries are used up, the run can also end as `failed extraction: download unavailable: <status>`.
-- [ ] A rewrite failure shows as `failed rewrite: <reason>` with no article text: `rewrite blocked: RECITATION` (or `SAFETY`) is permanent (`422`, no fallback); an empty, truncated or unreadable answer, `429`, `5xx` and timeouts are `503` and are retried. `rewrite failed: HTTP 403` or `404` means the role or the model id is wrong: check "Pipeline 4" and `./linkcast-ctl.sh settings show --env dev`.
+- [ ] A rewrite failure shows as `failed rewrite: <reason>` with no article text: `rewrite has no body` and `rewrite blocked: RECITATION` (or `SAFETY`) are permanent (`422`, no fallback); an empty, truncated or unreadable answer, `429`, `5xx` and timeouts are `503` and are retried from the first request. `rewrite failed: HTTP 403` or `404` means the role or the model id is wrong: check "Pipeline 4" and `./linkcast-ctl.sh settings show --env dev`.
 - [ ] The model changes with no deploy: `./linkcast-ctl.sh settings set rewrite_model <model id> --env dev` ([ctl.md](ctl.md)).
 
 ## Pipeline 9: Checks with mock steps
@@ -281,66 +291,6 @@ Checks of the mock run:
 - [ ] Three links sent at once all end as `processed`. Some step rows may show a transient `failed` (`429`, step busy) followed by a `done`.
 - [ ] A link with `?mock_fail=audio:transient` has, for `audio`, a `started` and a `failed` (transient) row for attempt 1, then `started` and `done` for attempt 2. The run ends as `processed`.
 
-## Pipeline 10: The spoken text as a brief and a body (#191)
-
-This section is for a `dev` that still runs the rewrite of #177 and is being moved to the version of #191; a new project skips steps 1 to 3 and starts at the test links.
-
-The rewrite step writes the spoken text with a chain of requests to Gemini, described in [docs/core-workflow.md](../docs/core-workflow.md). It needs no new API and no new grant: it uses the roles of "Pipeline 4".
-
-Run it in this order. Load the variables first, as in "Loading the variables" of [setup.md](setup.md), with `config/dev.env`.
-
-**1. Check that `dev` runs the rewrite of #177.** The Firestore document of a recent episode (console, collection `links`) must have `rewrite_chunks` in its `metadata`. If it does not, deploy the current `main` first (`./pipeline-deploy.sh dev`), before you merge the pull request of #191.
-
-**2. Baseline, before the deploy.** Send the five test links while `dev` still runs the rewrite of #177: they are "today's episodes" for the comparison, and after the deploy they can no longer be made. Always without a brief, with the command at the end of this section. Wait until the five episodes are in the feed (the podcast app after a refresh, or `gcloud storage ls "gs://$BUCKET_NAME/dev/"`).
-
-**3. Deploy**, with no run in progress, because the shape of `rewrite/<link id>.txt` changes. In your own terminal on the Mac, in one command (the steps and the workflow must change together):
-
-```bash
-./pipeline-deploy.sh dev step:rewrite step:audio step:mp3 step:feed workflow
-```
-
-Expected: the four services and the workflow deployed. No new grant is needed: the workflow account already calls these services.
-
-**4. Second round.** Send the same five links again with the same command. Each run has its own link id, so the episodes of the baseline stay in the feed; the titles may be the same, so tell the two rounds apart by publication date. Each round counts as 5 episodes of the daily limit of `dev`, which is 50.
-
-**5. Comparison.** Listen to the two rounds in Castamatic, which shows the transcript of the private feed. The old episodes have no saved sections, so between the two rounds the comparison is by ear. Then read the saved answers and the numbers of the second round:
-
-```bash
-gcloud storage cat "gs://$PIPELINE_BUCKET/dev/rewrite/<link id>.sections.json"
-```
-
-and in the console the `metadata` of the link in Firestore: `rewrite_prompt_version`, `rewrite_article_words`, `rewrite_requests` (always 7), `rewrite_words` and `rewrite_over_ceiling` (more than 1,000 words), `rewrite_words_<field>` for the ten fields (0 means absent), `rewrite_marks` (the characters that the punctuation rule forbids, only counted), and `rewrite_tokens_in`, `rewrite_tokens_cached`, `rewrite_tokens_out`. A `rewrite_tokens_cached` of 0 on a long article means the automatic cache of the model is not working; below about 6,000 tokens it is expected. After a later change of the prompts, send the five links once more and compare the saved answers and the numbers first, then by ear.
-
-Checks:
-
-- [ ] The five links of the second round end as `processed`, with five tracking steps each.
-- [ ] The episode opens with the Italian title and a brief of about 20 to 30 seconds, then the body; a field the article does not cover is simply not said; no figure or name in it is missing from the article.
-- [ ] The episode is under about five minutes (`rewrite_words` under 1,000). The article of the test set that is only an abstract of a paper gives a short text with some empty fields.
-- [ ] The transcript in Castamatic is the same text as the audio, with the brief and the body in order.
-- [ ] A failure shows as `failed rewrite: <reason>` with no article text: `rewrite has no body` or `rewrite blocked: ...` is permanent (`422`); an unusable answer, `429`, `5xx`, or a timeout are `503` and are retried from the first request.
-
-The command of both rounds, from the repository root. It sends to `dev`, without a brief, and prints one `202 execution=...` line per link:
-
-```bash
-for url in \
-  "https://www.anthropic.com/research/migrating-api-to-rust" \
-  "https://huggingface.co/blog/training-swarms" \
-  "https://deepmind.google/blog/interpreting-mass-spectra-with-google-antigravity/" \
-  "https://huggingface.co/blog/ggml-org/llamacpp-amd-bench" \
-  "https://huggingface.co/papers/2611.28947"
-do
-  scripts/send-link.sh "$url"
-done
-```
-
-**Optional, when you no longer need it:** the service of the removed abstract step stays in the project, unused. Delete it with:
-
-```bash
-gcloud run services delete linkcast-step-abstract-dev --region="$REGION" --quiet
-```
-
-Expected: the service deleted. Nothing calls it any more, and leaving it costs nothing but clutter. The old files `abstract/<link id>.txt` stay in the pipeline bucket until you reset the environment.
-
 ## Sending links from the digest
 
 `scripts/send-link.sh` sends a link to the entry by hand; it needs your sending service token and the address of the entry on the Mac. [digest-sender.md](digest-sender.md) sets it up. The entry has a second route, `POST /mcp` (#200), behind the same token check: the tool `send_links` of the digest connector, which takes at most `DIGEST_MAX_ITEMS` links per call (a variable of the entry, set by `pipeline-deploy.sh`) and counts them against the same daily limit of the user. [digest-connector.md](digest-connector.md) sets it up and switches the digest task over to it.
@@ -372,4 +322,4 @@ gcloud iam service-accounts delete "${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceacc
 gcloud iam service-accounts delete "${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
 ```
 
-The Firestore documents of the collection `links` are deleted from the console. If the project still has Cloud Translation, remove it with the note at the end of "Pipeline 4".
+The Firestore documents of the collection `links` are deleted from the console. If the project still has Cloud Translation, remove it as in "Removed steps" of "Pipeline 4".

@@ -44,7 +44,7 @@ The only angle-bracket placeholders left are in prose, where a value is typed in
 
 ## Environments
 
-Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. For `prod`, load `config/prod.env` with the line of "Loading the variables", then run the commands of steps 4, 5 (only the grant), 7, 8, 10, 11 and 12 again with `prod` in place of `dev` everywhere (the names of the secret and of the accounts follow the file), `FEED_TITLE=LinkCast` in step 10, and the cover upload under `prod/`. The budget, the APIs, the Logging exclusion, the bucket, Firestore and the image are shared.
+Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. For `prod`, load `config/prod.env` with the line of "Loading the variables", then run the commands of steps 4, 5 (only the grant), 6 (only the grant), 7, 8, 10, 11 and 12 again with `prod` in place of `dev` everywhere (the names of the secret and of the accounts follow the file), `FEED_TITLE=LinkCast` in step 10, and the cover upload under `prod/`. The budget, the APIs, the Logging exclusion, the bucket, Firestore and the image are shared.
 
 ## Choices of the design
 

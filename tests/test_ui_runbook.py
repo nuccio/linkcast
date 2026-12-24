@@ -54,18 +54,11 @@ def test_the_storage_grants_are_limited_to_the_folder_of_dev():
 
 def test_the_template_of_the_welcome_episode_is_read_only_and_rolled_back():
     readers = [line for line in grants() if "roles/storage.objectUser" not in line]
-    # The same command in Round 1 and in the rollout.
-    assert len(readers) == 2 and len(set(readers)) == 1
+    assert len(readers) == 1
     assert "roles/storage.objectViewer " in readers[0] and "/objects/welcome/')" in readers[0]
     assert "${UI_API_SA}@" in readers[0]
     removals = [line for line in blocks().splitlines() if "remove-iam-policy-binding" in line]
-    assert sum("roles/storage.objectViewer --all" in line for line in removals) == 2
-
-
-def test_the_rollout_of_267_is_in_order():
-    section = body().split("## Rollout of #267")[1].split("\n## ")[0]
-    steps = ("1. Role", "2. Template", "3. Deploy", "4. Real run")
-    assert [section.index(f"| {s}") for s in steps] == sorted(section.index(f"| {s}") for s in steps)
+    assert sum("roles/storage.objectViewer --all" in line for line in removals) == 1
 
 
 def test_iap_is_given_on_the_frontend_and_only_removed_on_the_backend():

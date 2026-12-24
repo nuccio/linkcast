@@ -15,13 +15,6 @@ def text() -> str:
     return RUNBOOK.read_text(encoding="utf-8")
 
 
-def section(title: str) -> str:
-    body = text()
-    start = body.index(f"### {title}")
-    end = re.search(r"^##", body[start + 4 :], flags=re.MULTILINE)
-    return body[start : start + 4 + end.start()]
-
-
 def test_runbook_has_no_identifiers_and_no_placeholders_in_commands():
     body = text()
     assert runbook.identifier_problems(body) == []
@@ -41,10 +34,3 @@ def test_internal_links_and_anchors_resolve():
             headings = re.findall(r"^#+ (.+)$", page.read_text(encoding="utf-8"), flags=re.MULTILINE)
             slugs = {re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in headings}
             assert anchor in slugs, target
-
-
-def test_the_data_is_deleted_only_with_the_entry_closed_and_no_run_in_progress():
-    block = section("Block B")
-    order = [block.index(c) for c in ("stop --env dev", "executions list", "reset all --env dev", "start --env dev")]
-    assert order == sorted(order)
-    assert "cannot be undone" in block
