@@ -171,7 +171,7 @@ def text_files() -> list[Path]:
     found = []
     for name in result.stdout.splitlines():
         path = REPO_ROOT / name
-        if path.is_file() and path.suffix not in {".png", ".mp3", ".lock", ".jpg"}:
+        if path.is_file() and path.suffix not in {".png", ".mp3", ".lock", ".jpg", ".woff2"}:
             found.append(path)
     return found
 

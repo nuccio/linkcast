@@ -1,0 +1,200 @@
+<!DOCTYPE html>
+<html lang="{{page.language}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{meta.title}}</title>
+<meta name="description" content="{{meta.description}}">
+<meta name="theme-color" content="#14171C">
+<link rel="canonical" href="{{page.address}}">
+<link rel="preload" href="/fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="/site.css">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<script src="/site.js" defer></script>
+</head>
+<body>
+<header class="wrap top">
+<a class="logo" href="#main"><svg viewBox="130 130 740 740" width="36" height="36" aria-hidden="true"><g transform="translate(167.3 832.7) scale(1.0559) rotate(-45)" fill="none" stroke-width="66"><rect x="0" y="-105" width="300" height="210" rx="105" stroke="#FF6B35"/><rect x="210" y="-105" width="300" height="210" rx="105" stroke="#14171C" stroke-width="114"/><rect x="210" y="-105" width="300" height="210" rx="105" stroke="#F3EFE6"/><path d="M299.6 -9.2 A105 105 0 0 1 195 105 H150" stroke="#14171C" stroke-width="114"/><path d="M299.6 -9.2 A105 105 0 0 1 195 105 H150" stroke="#FF6B35" stroke-linecap="round"/><path d="M542.5 -123.8 A185 185 0 0 1 542.5 123.8" stroke="#FF6B35" stroke-linecap="round"/><path d="M613.1 -187.4 A280 280 0 0 1 613.1 187.4" stroke="#FF6B35" stroke-linecap="round"/><path d="M683.7 -250.9 A375 375 0 0 1 683.7 250.9" stroke="#FF6B35" stroke-linecap="round"/></g></svg>{{nav.brand}}</a>
+<nav aria-label="{{nav.label}}"><a href="#dial">{{nav.podcasts}}</a><a href="#why">{{nav.help}}</a></nav>
+</header>
+<main id="main">
+<div class="wrap listen">
+<section class="two">
+<h1>{{hero.title}}</h1>
+<div class="hero-side">
+<p class="lead">{{hero.text}}</p>
+<div class="episode">
+<button type="button" class="play" data-play>
+<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path class="icon-play" d="M7 4v16l13-8z"/><path class="icon-pause" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
+<span class="label-play">{{episode.play}}</span><span class="label-pause">{{episode.pause}}</span>
+</button>
+<p class="note">{{episode.note}}</p>
+</div>
+</div>
+</section>
+<section id="dial" class="dial" aria-label="{{dial.label}}">
+<div class="tuner">
+<div class="band">
+<div class="stations">
+<button type="button" data-station="0" aria-pressed="true">{{dial.software}}</button>
+<button type="button" data-station="1" aria-pressed="false">{{dial.affairs}}</button>
+<button type="button" data-station="2" aria-pressed="false">{{dial.economy}}</button>
+<button type="button" data-station="3" aria-pressed="false">{{dial.own}}</button>
+</div>
+<div class="scale" aria-hidden="true"></div>
+<div class="needle" aria-hidden="true"></div>
+</div>
+</div>
+<div class="panel is-on" data-panel="0">
+<svg viewBox="0 0 400 400" role="img" aria-label="{{dial.software_cover}}" class="cover on-black"><g fill="none" stroke-width="30" stroke-linecap="round"><g transform="translate(200 200) rotate(-45)"><rect x="-150" y="-52" width="170" height="104" rx="52" stroke="#FF6B35"/><rect x="-20" y="-52" width="170" height="104" rx="52" stroke="#F3EFE6"/></g></g></svg>
+<div class="about">
+<h2>{{dial.software}}</h2>
+<p>{{dial.software_about}}</p>
+<p class="status">{{dial.ready}}</p>
+</div>
+<ul class="items">
+<li><a href="https://arxiv.org/abs/2611.34147">{{articles.context}}</a></li>
+<li><a href="https://www.anthropic.com/research/migrating-api-to-rust">{{articles.rust}}</a></li>
+<li><a href="https://huggingface.co/blog/ggml-org/llamacpp-amd-bench">{{articles.bench}}</a></li>
+</ul>
+</div>
+<div class="panel" data-panel="1">
+<svg viewBox="0 0 400 400" role="img" aria-label="{{dial.affairs_cover}}" class="cover on-ivory"><g fill="none" stroke-width="30" stroke-linecap="round"><path d="M109 151 A70 70 0 0 1 109 249" stroke="#14171C"/><path d="M148 112 A125 125 0 0 1 148 288" stroke="#14171C"/><path d="M187 73 A180 180 0 0 1 187 327" stroke="#14171C"/><path d="M291 151 A70 70 0 0 0 291 249" stroke="#FF6B35"/><path d="M252 112 A125 125 0 0 0 252 288" stroke="#FF6B35"/><path d="M213 73 A180 180 0 0 0 213 327" stroke="#FF6B35"/></g></svg>
+<div class="about">
+<h2>{{dial.affairs}}</h2>
+<p>{{dial.affairs_about}}</p>
+<p class="status">{{dial.coming}}</p>
+</div>
+</div>
+<div class="panel" data-panel="2">
+<svg viewBox="0 0 400 400" role="img" aria-label="{{dial.economy_cover}}" class="cover on-black"><g fill="none" stroke-width="30" stroke-linecap="round"><path d="M80 320 V260" stroke="#F3EFE6" stroke-width="44"/><path d="M160 320 V200" stroke="#F3EFE6" stroke-width="44"/><path d="M240 320 V230" stroke="#F3EFE6" stroke-width="44"/><path d="M320 320 V90" stroke="#FF6B35" stroke-width="44"/></g></svg>
+<div class="about">
+<h2>{{dial.economy}}</h2>
+<p>{{dial.economy_about}}</p>
+<p class="status">{{dial.coming}}</p>
+</div>
+</div>
+<div class="panel" data-panel="3">
+<svg viewBox="0 0 400 400" role="img" aria-label="{{dial.own_cover}}" class="cover on-orange"><g fill="none" stroke-width="30" stroke-linecap="round"><circle cx="200" cy="200" r="130" stroke="#14171C" stroke-width="14" stroke-dasharray="1 33"/><path d="M200 145 V255 M145 200 H255" stroke="#14171C"/></g></svg>
+<div class="about">
+<h2>{{dial.own}}</h2>
+<p>{{dial.own_about}}</p>
+<p class="status">{{dial.coming}}</p>
+</div>
+</div>
+</section>
+</div>
+<div class="read" id="why">
+<div class="wrap">
+<section class="two">
+<h2>{{why.title_1}}<br>{{why.title_2}}</h2>
+<div class="why-side">
+<svg class="mark" viewBox="100 100 800 800" role="img" aria-label="{{why.mark}}"><g transform="translate(167.3 832.7) scale(1.0559) rotate(-45)" fill="none" stroke-width="66" stroke-linecap="round"><g class="ring-a"><rect x="0" y="-105" width="300" height="210" rx="105" stroke="#FF6B35"/></g><g class="ring-b"><rect x="210" y="-105" width="300" height="210" rx="105" stroke="#F3EFE6" stroke-width="114"/><rect x="210" y="-105" width="300" height="210" rx="105" stroke="#14171C"/></g><g class="ring-a"><path d="M299.6 -9.2 A105 105 0 0 1 195 105 H150" stroke="#F3EFE6" stroke-width="114" stroke-linecap="butt"/><path d="M299.6 -9.2 A105 105 0 0 1 195 105 H150" stroke="#FF6B35"/></g><path class="wave w1" d="M542.5 -123.8 A185 185 0 0 1 542.5 123.8" stroke="#FF6B35"/><path class="wave w2" d="M613.1 -187.4 A280 280 0 0 1 613.1 187.4" stroke="#FF6B35"/><path class="wave w3" d="M683.7 -250.9 A375 375 0 0 1 683.7 250.9" stroke="#FF6B35"/></g></svg>
+<p class="lead">{{why.text}}</p>
+</div>
+</section>
+<section aria-labelledby="queue-title">
+<div class="queue-head">
+<h3 id="queue-title">{{queue.title}}</h3>
+<p class="tally" aria-live="polite" data-none="{{queue.none}}" data-some="{{queue.some}}">{{queue.none}}</p>
+</div>
+<ul class="queue">
+<li class="row">
+<div class="row-text">
+<p class="row-title" id="article-context"><a href="https://arxiv.org/abs/2611.34147">{{articles.context}}</a></p>
+<p class="row-kind">{{articles.context_kind}}</p>
+</div>
+<div class="choices">
+<button type="button" data-choice="keep" aria-pressed="false" aria-describedby="article-context">{{queue.keep}}</button>
+<button type="button" data-choice="drop" aria-pressed="false" aria-describedby="article-context">{{queue.drop}}</button>
+</div>
+</li>
+<li class="row">
+<div class="row-text">
+<p class="row-title" id="article-rust"><a href="https://www.anthropic.com/research/migrating-api-to-rust">{{articles.rust}}</a></p>
+<p class="row-kind">{{articles.rust_kind}}</p>
+</div>
+<div class="choices">
+<button type="button" data-choice="keep" aria-pressed="false" aria-describedby="article-rust">{{queue.keep}}</button>
+<button type="button" data-choice="drop" aria-pressed="false" aria-describedby="article-rust">{{queue.drop}}</button>
+</div>
+</li>
+<li class="row">
+<div class="row-text">
+<p class="row-title" id="article-bench"><a href="https://huggingface.co/blog/ggml-org/llamacpp-amd-bench">{{articles.bench}}</a></p>
+<p class="row-kind">{{articles.bench_kind}}</p>
+</div>
+<div class="choices">
+<button type="button" data-choice="keep" aria-pressed="false" aria-describedby="article-bench">{{queue.keep}}</button>
+<button type="button" data-choice="drop" aria-pressed="false" aria-describedby="article-bench">{{queue.drop}}</button>
+</div>
+</li>
+<li class="row">
+<div class="row-text">
+<p class="row-title" id="article-swarms"><a href="https://huggingface.co/blog/training-swarms">{{articles.swarms}}</a></p>
+<p class="row-kind">{{articles.swarms_kind}}</p>
+</div>
+<div class="choices">
+<button type="button" data-choice="keep" aria-pressed="false" aria-describedby="article-swarms">{{queue.keep}}</button>
+<button type="button" data-choice="drop" aria-pressed="false" aria-describedby="article-swarms">{{queue.drop}}</button>
+</div>
+</li>
+</ul>
+</section>
+<section class="three times">
+<div>
+<h3>{{times.opening_title}}</h3>
+<p><strong>{{times.opening}}</strong> {{times.opening_text}}</p>
+</div>
+<div>
+<h3>{{times.episode_title}}</h3>
+<p><strong>{{times.episode}}</strong> {{times.episode_text}}</p>
+</div>
+<div>
+<h3>{{times.article_title}}</h3>
+<p><strong>{{times.article}}</strong> {{times.article_text}}</p>
+</div>
+</section>
+</div>
+</div>
+<div class="wrap yours">
+<h2>{{yours.title}}</h2>
+<section class="three">
+<div>
+<h3>{{yours.preset}}</h3>
+<p>{{yours.preset_text}}</p>
+</div>
+<div>
+<h3>{{yours.tune}}</h3>
+<p>{{yours.tune_text}}</p>
+</div>
+<div>
+<h3>{{yours.build}}</h3>
+<p>{{yours.build_text}}</p>
+</div>
+</section>
+<section class="invite">
+<div class="invite-line">
+<p>{{episode.invite}}</p>
+<button type="button" class="play" data-play>
+<svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path class="icon-play" d="M7 4v16l13-8z"/><path class="icon-pause" d="M6 4h4v16H6zM14 4h4v16h-4z"/></svg>
+<span class="label-play">{{episode.play}}</span><span class="label-pause">{{episode.pause}}</span>
+</button>
+</div>
+<details>
+<summary>{{episode.transcript}}</summary>
+<p>{{episode.text_1}}</p>
+<p>{{episode.text_2}}</p>
+<p>{{episode.text_3}}</p>
+<p>{{episode.text_4}}</p>
+<p>{{episode.text_5}}</p>
+<p>{{episode.text_6}}</p>
+</details>
+</section>
+</div>
+</main>
+<div class="player" data-player>
+<audio src="/audio/welcome.mp3" controls preload="none" aria-label="{{episode.player}}"></audio>
+</div>
+</body>
+</html>

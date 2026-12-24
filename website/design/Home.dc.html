@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>LinkCast home</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;700;800&family=Martian+Mono:wght@400&display=swap">
+<style>
+body{margin:0;background:#14171C}
+a{color:#F3EFE6}a:hover{color:#FF6B35}
+button:focus-visible,a:focus-visible{outline:3px solid #F3EFE6;outline-offset:3px}
+@media (prefers-reduced-motion:no-preference){
+.needle{transition:transform .5s cubic-bezier(.3,1.3,.5,1);animation:tune 1.8s ease-in-out .3s backwards}
+@keyframes tune{from{translate:75%}38%{translate:-7%}60%{translate:5%}80%{translate:-2%}}
+@supports ((animation-timeline:view()) and (animation-range:entry)){
+.mark{view-timeline:--mark}
+.ring-a,.ring-b,.wave{animation:link-a auto linear both;animation-timeline:--mark;animation-range:cover 12% cover 36%}
+.ring-b{animation-name:link-b}
+.wave{animation-name:wave}
+.w1{animation-range:cover 36% cover 42%}
+.w2{animation-range:cover 41% cover 47%}
+.w3{animation-range:cover 46% cover 52%}
+@keyframes link-a{from{translate:-170px 0}}
+@keyframes link-b{from{translate:170px 0}}
+@keyframes wave{from{opacity:0;translate:-60px 0}}
+}
+}
+#why a:focus-visible,#why button:focus-visible{outline-color:#14171C}
+</style>
+</helmet>
+<div style="background: #14171C; color: #F3EFE6; font-family: 'Archivo', system-ui, sans-serif; font-size: 18px; line-height: 1.5">
+<div style="max-width: 1200px; margin: 0 auto; box-sizing: border-box; padding-inline: clamp(20px, 4vw, 40px); padding-top: 28px; padding-bottom: 88px; display: flex; flex-direction: column; gap: 64px">
+<header style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px">
+<a href="#top" style="display: flex; align-items: center; gap: 12px; color: #F3EFE6; text-decoration: none; font-weight: 700; font-size: 22px"><svg viewBox="130 130 740 740" width="36" height="36" aria-hidden="true"><g transform="translate(167.3 832.7) scale(1.0559) rotate(-45)" fill="none" stroke-width="66"><rect x="0" y="-105" width="300" height="210" rx="105" stroke="#FF6B35"></rect><rect x="210" y="-105" width="300" height="210" rx="105" stroke="#14171C" stroke-width="114"></rect><rect x="210" y="-105" width="300" height="210" rx="105" stroke="#F3EFE6"></rect><path d="M299.6 -9.2 A105 105 0 0 1 195 105 H150" stroke="#14171C" stroke-width="114"></path><path d="M299.6 -9.2 A105 105 0 0 1 195 105 H150" stroke="#FF6B35" stroke-linecap="round"></path><path d="M542.5 -123.8 A185 185 0 0 1 542.5 123.8" stroke="#FF6B35" stroke-linecap="round"></path><path d="M613.1 -187.4 A280 280 0 0 1 613.1 187.4" stroke="#FF6B35" stroke-linecap="round"></path><path d="M683.7 -250.9 A375 375 0 0 1 683.7 250.9" stroke="#FF6B35" stroke-linecap="round"></path></g></svg>LinkCast</a>
+<nav style="display: flex; gap: 28px; font-size: 16px"><a href="#dial" style="padding: 10px 0">Podcasts</a><a href="#why" style="padding: 10px 0">How it helps</a></nav>
+</header>
+<section id="top" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 32px 64px; align-items: end">
+<h1 style="margin: 0; font-size: clamp(46px, 6.6vw, 88px); line-height: 0.98; letter-spacing: -0.035em; font-weight: 600; text-wrap: balance">Tune in to what's worth reading.</h1>
+<div style="display: flex; flex-direction: column; align-items: flex-start; gap: 28px">
+<p style="margin: 0; font-size: 20px; color: #C9C6BF; max-width: 30em; text-wrap: pretty">LinkCast is your personal radio. It introduces the articles on your radar in short episodes, so you know which ones are worth sitting down with.</p>
+<button type="button" style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 24px; border: 0; border-radius: 26px; background: #FF6B35; color: #14171C; font: inherit; font-weight: 700; cursor: pointer"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"></path></svg>Play the welcome episode</button>
+</div>
+</section>
+<section id="dial" aria-label="Podcasts" style="background: #1D222B; border-radius: 20px; overflow: hidden">
+<div style="overflow-x: auto">
+<div style="position: relative; overflow: hidden; min-width: 640px; padding: 28px 0 0">
+<div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr))">
+<sc-for list="{{stations}}" as="s" hint-placeholder-count="4"><button type="button" onClick="{{s.pick}}" aria-pressed="{{s.on}}" style="min-height: 56px; border: 0; background: none; color: {{s.color}}; font: inherit; font-size: 20px; font-weight: 600; cursor: pointer">{{s.name}}</button></sc-for>
+</div>
+<div aria-hidden="true" style="height: 92px; background-image: repeating-linear-gradient(90deg, #8A909B 0 2px, transparent 2px 5%), repeating-linear-gradient(90deg, #4A515E 0 1px, transparent 1px 1%); background-size: 100% 52px, 100% 26px; background-repeat: no-repeat; background-position: 0 100%"></div>
+<div aria-hidden="true" class="needle" style="position: absolute; inset: 88px 0 0; pointer-events: none; transform: translateX({{needle}})"><div style="position: absolute; top: 0; bottom: 0; left: 12.5%; width: 4px; margin-left: -2px; background: #FF6B35"></div></div>
+</div>
+</div>
+<div style="border-top: 1px solid #4A515E; padding: clamp(24px, 3.2vw, 40px); display: flex; flex-wrap: wrap; gap: 28px 40px; min-height: 248px; box-sizing: border-box">
+<sc-if value="{{now.ai}}" hint-placeholder-val="{{ true }}"><div style="width: 168px; flex: none; border-radius: 6px; overflow: hidden"><svg viewBox="0 0 400 400" role="img" aria-label="Two chain links" style="display: block; width: 100%; height: auto; background: #0D0F13"><g fill="none" stroke-width="30" stroke-linecap="round"><g transform="translate(200 200) rotate(-45)"><rect x="-150" y="-52" width="170" height="104" rx="52" stroke="#FF6B35"></rect><rect x="-20" y="-52" width="170" height="104" rx="52" stroke="#F3EFE6"></rect></g></g></svg></div></sc-if><sc-if value="{{now.fa}}" hint-placeholder-val="{{ false }}"><div style="width: 168px; flex: none; border-radius: 6px; overflow: hidden"><svg viewBox="0 0 400 400" role="img" aria-label="Two sets of waves meeting" style="display: block; width: 100%; height: auto; background: #F3EFE6"><g fill="none" stroke-width="30" stroke-linecap="round"><path d="M109 151 A70 70 0 0 1 109 249" stroke="#14171C"></path><path d="M148 112 A125 125 0 0 1 148 288" stroke="#14171C"></path><path d="M187 73 A180 180 0 0 1 187 327" stroke="#14171C"></path><path d="M291 151 A70 70 0 0 0 291 249" stroke="#FF6B35"></path><path d="M252 112 A125 125 0 0 0 252 288" stroke="#FF6B35"></path><path d="M213 73 A180 180 0 0 0 213 327" stroke="#FF6B35"></path></g></svg></div></sc-if><sc-if value="{{now.ec}}" hint-placeholder-val="{{ false }}"><div style="width: 168px; flex: none; border-radius: 6px; overflow: hidden"><svg viewBox="0 0 400 400" role="img" aria-label="Rising bars" style="display: block; width: 100%; height: auto; background: #0D0F13"><g fill="none" stroke-width="30" stroke-linecap="round"><path d="M80 320 V260" stroke="#F3EFE6" stroke-width="44"></path><path d="M160 320 V200" stroke="#F3EFE6" stroke-width="44"></path><path d="M240 320 V230" stroke="#F3EFE6" stroke-width="44"></path><path d="M320 320 V90" stroke="#FF6B35" stroke-width="44"></path></g></svg></div></sc-if><sc-if value="{{now.own}}" hint-placeholder-val="{{ false }}"><div style="width: 168px; flex: none; border-radius: 6px; overflow: hidden"><svg viewBox="0 0 400 400" role="img" aria-label="A dotted ring with a plus sign" style="display: block; width: 100%; height: auto; background: #FF6B35"><g fill="none" stroke-width="30" stroke-linecap="round"><circle cx="200" cy="200" r="130" stroke="#14171C" stroke-width="14" stroke-dasharray="1 33"></circle><path d="M200 145 V255 M145 200 H255" stroke="#14171C"></path></g></svg></div></sc-if>
+<div style="flex: 1 1 260px; display: flex; flex-direction: column; gap: 14px">
+<h2 style="margin: 0; font-size: 40px; line-height: 1.05; letter-spacing: -0.02em; font-weight: 600">{{now.name}}</h2>
+<p style="margin: 0; color: #C9C6BF; max-width: 26em">{{now.about}}</p>
+<p style="margin: 0; font-family: 'Martian Mono', ui-monospace, monospace; font-size: 13px; color: #FF6B35">{{now.status}}</p>
+</div>
+<sc-if value="{{now.has}}" hint-placeholder-val="{{ true }}"><ul style="flex: 1.3 1 320px; list-style: none; margin: -14px 0 0; padding: 0">
+<sc-for list="{{now.items}}" as="t" hint-placeholder-count="3"><li style="padding: 14px 0; border-bottom: 1px solid #353C48; line-height: 1.35">{{t}}</li></sc-for>
+</ul></sc-if>
+</div>
+</section>
+</div>
+<div id="why" style="background: #F3EFE6; color: #14171C">
+<div style="max-width: 1200px; margin: 0 auto; box-sizing: border-box; padding-inline: clamp(20px, 4vw, 40px); padding-top: 88px; padding-bottom: 96px; display: flex; flex-direction: column; gap: 56px">
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 24px 64px; align-items: end">
+<h2 style="margin: 0; font-size: clamp(38px, 4.8vw, 61px); line-height: 0.98; letter-spacing: -0.04em; font-weight: 700">Hear it first.<br>Read what matters.</h2>
+<div style="display: flex; flex-direction: column; gap: 32px"><svg class="mark" viewBox="100 100 800 800" role="img" aria-label="Two chain links that turn into sound waves" style="display: block; width: clamp(180px, 22vw, 280px); height: auto; overflow: visible"><g transform="translate(167.3 832.7) scale(1.0559) rotate(-45)" fill="none" stroke-width="66" stroke-linecap="round"><g class="ring-a"><rect x="0" y="-105" width="300" height="210" rx="105" stroke="#FF6B35"></rect></g><g class="ring-b"><rect x="210" y="-105" width="300" height="210" rx="105" stroke="#F3EFE6" stroke-width="114"></rect><rect x="210" y="-105" width="300" height="210" rx="105" stroke="#14171C"></rect></g><g class="ring-a"><path d="M299.6 -9.2 A105 105 0 0 1 195 105 H150" stroke="#F3EFE6" stroke-width="114" stroke-linecap="butt"></path><path d="M299.6 -9.2 A105 105 0 0 1 195 105 H150" stroke="#FF6B35"></path></g><path class="wave w1" d="M542.5 -123.8 A185 185 0 0 1 542.5 123.8" stroke="#FF6B35"></path><path class="wave w2" d="M613.1 -187.4 A280 280 0 0 1 613.1 187.4" stroke="#FF6B35"></path><path class="wave w3" d="M683.7 -250.9 A375 375 0 0 1 683.7 250.9" stroke="#FF6B35"></path></g></svg><p style="margin: 0; font-size: 20px; max-width: 30em; text-wrap: pretty">A good long read deserves your time, and there are more of them than you have hours. An episode introduces one article, so you can choose where to invest.</p></div>
+</div>
+<section id="queue" aria-labelledby="queue-title" style="display: flex; flex-direction: column">
+<div style="display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 24px; padding-bottom: 16px; border-bottom: 3px solid #14171C">
+<h3 id="queue-title" style="margin: 0; font-size: 26px; letter-spacing: -0.02em">Where will your time go?</h3>
+<p aria-live="polite" style="margin: 0; font-weight: 700">{{tally}}</p>
+</div>
+<ul style="list-style: none; margin: 0; padding: 0">
+<sc-for list="{{rows}}" as="r" hint-placeholder-count="5"><li style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 18px clamp(12px, 1.6vw, 20px); border-bottom: 1px solid #B9B4A8; background: {{r.bg}}">
+<div style="flex: 999 1 420px; min-width: 0"><p style="margin: 0; font-size: 22px; line-height: 1.25; font-weight: 700; letter-spacing: -0.01em; color: {{r.color}}; text-decoration: {{r.line}}">{{r.title}}</p><p style="margin: 4px 0 0; font-size: 16px; color: {{r.sub}}">{{r.kind}}</p></div>
+<div style="display: flex; gap: 8px"><button type="button" onClick="{{r.keep}}" aria-pressed="{{r.isKeep}}" style="min-height: 44px; padding: 0 18px; border-radius: 22px; border: 2px solid #14171C; background: {{r.keepBg}}; color: {{r.keepInk}}; font: inherit; font-size: 16px; font-weight: 700; cursor: pointer">Read it</button><button type="button" onClick="{{r.drop}}" aria-pressed="{{r.isDrop}}" style="min-height: 44px; padding: 0 18px; border-radius: 22px; border: 2px solid #14171C; background: {{r.dropBg}}; color: {{r.dropInk}}; font: inherit; font-size: 16px; font-weight: 700; cursor: pointer">Not for me</button></div>
+</li></sc-for>
+</ul>
+</section>
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 40px">
+<div style="border-top: 3px solid #14171C; padding-top: 18px"><h3 style="margin: 0 0 8px; font-size: 32px; line-height: 1.05; letter-spacing: -0.025em; font-weight: 700">A few seconds</h3><p style="margin: 0; text-wrap: pretty"><strong>The opening</strong> says who made it, what is new and why it counts. Skip it, or keep listening.</p></div>
+<div style="border-top: 3px solid #14171C; padding-top: 18px"><h3 style="margin: 0 0 8px; font-size: 32px; line-height: 1.05; letter-spacing: -0.025em; font-weight: 700">A few minutes</h3><p style="margin: 0; text-wrap: pretty"><strong>The episode</strong> walks through the main idea, the results and the limits.</p></div>
+<div style="border-top: 3px solid #14171C; padding-top: 18px"><h3 style="margin: 0 0 8px; font-size: 32px; line-height: 1.05; letter-spacing: -0.025em; font-weight: 700">All the time it deserves</h3><p style="margin: 0; text-wrap: pretty"><strong>The article</strong> is still the real thing. Now you know it is worth it.</p></div>
+</div>
+</div>
+</div>
+<div style="max-width: 1200px; margin: 0 auto; box-sizing: border-box; padding-inline: clamp(20px, 4vw, 40px); padding-top: 88px; padding-bottom: 96px; display: flex; flex-direction: column; gap: 56px">
+<h2 style="margin: 0; font-size: clamp(38px, 5vw, 64px); line-height: 1; letter-spacing: -0.035em; font-weight: 600; max-width: 14em; text-wrap: balance">A podcast for each thing you follow.</h2>
+<section id="yours" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 40px 56px">
+<div><h3 style="margin: 0 0 10px; font-size: 26px; letter-spacing: -0.01em; font-weight: 600">Pick a preset</h3><p style="margin: 0; color: #C9C6BF">Start from a podcast that is already set up for a subject, and get its episodes in your podcast app.</p></div>
+<div><h3 style="margin: 0 0 10px; font-size: 26px; letter-spacing: -0.01em; font-weight: 600">Fine-tune it</h3><p style="margin: 0; color: #C9C6BF">Change a preset until it covers what you care about and leaves out the rest.</p></div>
+<div><h3 style="margin: 0 0 10px; font-size: 26px; letter-spacing: -0.01em; font-weight: 600">Build your own</h3><p style="margin: 0; color: #C9C6BF">Know exactly what you want? Create a podcast from scratch, on any subject you follow.</p></div>
+</section>
+<div style="border-top: 1px solid #4A515E; padding-top: 40px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px 48px"><p style="margin: 0; font-size: 28px; line-height: 1.2; letter-spacing: -0.02em; font-weight: 600">Hear what an episode sounds like.</p>
+<button type="button" style="display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 0 24px; border: 0; border-radius: 26px; background: #FF6B35; color: #14171C; font: inherit; font-weight: 700; cursor: pointer"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M7 4v16l13-8z"></path></svg>Play the welcome episode</button></div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":2904}}'>
+class Component extends DCLogic {
+constructor(props) { super(props); this.state = { at: 0, v: { 1: 'keep', 2: 'drop' } }; }
+set(i, k) { this.setState((s) => ({ v: { ...s.v, [i]: s.v[i] === k ? null : k } })); }
+dial() {
+const all = [
+{ name: 'AI & software', status: 'Ready today', about: 'Papers, engineering posts and open-source releases.', items: ['Letting Models Manage Their Own Context: Where We Stand', 'Migrating our Messages API to Rust', 'llama.cpp benchmark dashboard for AMD Ryzen and Radeon'] },
+{ name: 'Foreign affairs', status: 'Coming', about: 'Diplomacy, conflicts and alliances, one article at a time.', items: [] },
+{ name: 'Economy', status: 'Coming', about: 'Markets, public policy and the companies behind them.', items: [] },
+{ name: 'Your own', status: 'Coming', about: 'An empty spot on the dial. Give it a subject and a name.', items: [] }
+];
+const at = this.state.at;
+return {
+now: { ...all[at], has: all[at].items.length > 0, ai: at === 0, fa: at === 1, ec: at === 2, own: at === 3 },
+needle: at * 25 + '%',
+stations: all.map((s, i) => ({ name: s.name, on: i === at, color: i === at ? '#F3EFE6' : '#A9AEB8', pick: () => this.setState({ at: i }) }))
+};
+}
+queue() {
+const data = [
+['Letting Models Manage Their Own Context: Where We Stand', 'Paper'],
+['Migrating our Messages API to Rust', 'Engineering post'],
+['llama.cpp benchmark dashboard for AMD Ryzen and Radeon', 'Open source'],
+['Swarms, Flocks, Gangs: building, training and evaluating multi-agent systems', 'Blog post']
+];
+const ink = '#14171C', v = this.state.v;
+const kept = data.filter((_, i) => v[i] === 'keep').length;
+return {
+tally: kept === 0 ? 'Nothing picked yet' : kept + ' worth your time',
+rows: data.map(([title, kind], i) => {
+const k = v[i] === 'keep', d = v[i] === 'drop';
+return { title, kind, isKeep: k, isDrop: d,
+bg: k ? '#FF6B35' : 'transparent', color: d ? '#625E56' : ink, sub: k ? ink : '#5A564F', line: 'none',
+keepBg: k ? ink : 'transparent', keepInk: k ? '#F3EFE6' : ink, dropBg: d ? ink : 'transparent', dropInk: d ? '#F3EFE6' : ink,
+keep: () => this.set(i, 'keep'), drop: () => this.set(i, 'drop') };
+})
+};
+}
+renderVals() { return { ...this.dial(), ...this.queue() }; }
+}
+</script>
+</body>
+</html>
