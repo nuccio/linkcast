@@ -61,3 +61,16 @@ def test_every_firebase_command_names_the_project():
     for line in commands().splitlines():
         if re.search(r"\bfirebase (?!login)", line):
             assert '--project "$PROJECT_ID"' in line, line
+
+
+def test_a_block_that_loads_the_values_starts_in_the_checkout():
+    for block in runbook.bash_blocks(body()):
+        if "source config/" in block or "website/" in block:
+            assert block.startswith("cd ~/Dev/LinkCast\n"), block
+
+
+def test_the_version_to_return_to_is_not_read_from_the_clipboard():
+    # Copying the block to paste would replace what the clipboard holds.
+    assert "pbpaste" not in commands()
+    asks = [block for block in runbook.bash_blocks(body()) if "read -r" in block]
+    assert len(asks) == 1 and len(asks[0].strip().splitlines()) == 1

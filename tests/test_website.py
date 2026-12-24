@@ -310,3 +310,9 @@ def test_terraform_describes_the_same_site():
     code = (ROOT / "infra" / "terraform" / "prod" / "website.tf").read_text(encoding="utf-8")
     assert re.findall(r'site_id\s*=\s*"([^"]+)"', code) == [hosting()["site"]]
     assert builder.ADDRESS == "https://linkcast.it"
+
+
+def test_no_heading_level_is_skipped(page):
+    levels = [int(tag[1]) for tag, _ in page.tags if re.fullmatch(r"h[1-6]", tag)]
+    assert levels[0] == 1 and levels.count(1) == 1
+    assert all(after <= before + 1 for before, after in zip(levels, levels[1:]))

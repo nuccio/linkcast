@@ -32,14 +32,14 @@ Free. Done first, so that the `apply` does not meet an API that is still startin
 gcloud services enable firebase.googleapis.com firebasehosting.googleapis.com --project "$PROJECT_ID"
 ```
 
-Expected: `finished successfully`.
+Expected: `finished successfully`. Go back: not needed.
 
 ### 4. Read the plan
 
 `init` downloads the second provider, `google-beta`. Nothing changes in the project.
 
 ```bash
-cd infra/terraform/prod
+cd ~/Dev/LinkCast/infra/terraform/prod
 GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform init -backend-config="bucket=${PROJECT_ID}-tfstate"
 GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=../../../config/prod/gcp.env -out=prod.tfplan
 ```
@@ -48,7 +48,7 @@ Expected: `Plan: 8 to add, 0 to change, 0 to destroy.` when the foundations exis
 
 ### 5. Apply that plan
 
-**Firebase cannot be removed from a project afterwards.** The site and the domains can.
+**Firebase cannot be removed from a project afterwards.** The site and the domains can, with a PR that takes them out of `website.tf` and another `apply`.
 
 ```bash
 GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform apply prod.tfplan
@@ -85,7 +85,7 @@ Answer `yes` to the first command: it only updates the state. Then, where each d
 - [ ] Leave the records for email (`MX`, and the `TXT` of SPF).
 - [ ] Keep the `TXT` record of Firebase for good: it proves the ownership. Without it for 30 days, Firebase removes the domain.
 
-The certificate comes by itself once the records are visible. It can take some hours.
+Go back: remove the same records. The certificate comes by itself once the records are visible. It can take some hours.
 
 ### 8. Check the addresses
 
@@ -98,7 +98,7 @@ Expected: `200` for `linkcast.it`, and `301` to `https://linkcast.it/` for the o
 
 ## Deploy
 
-The first time on a computer, this opens the browser: choose the account that owns `prod`.
+The first time on a computer, install the Firebase CLI (`brew install firebase-cli`) and log in. The browser opens: choose the account that owns `prod`.
 
 ```bash
 firebase login
@@ -120,6 +120,7 @@ Expected: `Written: website/dist`, then `Deploy complete!`. The command builds t
 To look at the page before a deploy, with no login:
 
 ```bash
+cd ~/Dev/LinkCast
 python3 website/build.py
 python3 -m http.server 8000 --bind 127.0.0.1 --directory website/dist
 ```
@@ -130,16 +131,21 @@ Open `http://localhost:8000`. Stop it with Ctrl+C.
 
 In the Firebase console, Hosting, "Release history": open the menu of the version, then "Roll back".
 
-From the terminal: copy the id of the version in that table, then:
+From the terminal: run this line, then paste the id of the version from that table and press Enter.
 
 ```bash
+read -r "VERSION?Version id: "
+```
+
+Then, in the same window:
+
+```bash
+cd ~/Dev/LinkCast
 set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
-VERSION="$(pbpaste)"
-echo "$VERSION"
 firebase hosting:clone "linkcast-it@${VERSION}" linkcast-it:live --project "$PROJECT_ID"
 ```
 
-Expected: the id you copied, then the confirmation of the copy to `live`. The next deploy publishes `main` again, so correct `main` too.
+Expected: the confirmation of the copy to `live`. The next deploy publishes `main` again, so correct `main` too.
 
 ## Change a text, or add a language
 
