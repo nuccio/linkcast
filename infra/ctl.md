@@ -199,7 +199,7 @@ It does not show the retries and attempts of a step (they are in the BigQuery ta
 
 ## Verifying dev
 
-`linkcast-ctl verify --env dev` (#278) creates a test user with the address `TEST_USER` and the mark `test_user`, sends one article (PEP 274), checks the episode as a podcast app would, and removes the user and what they produced. It runs only for `dev`, costs as much as one short episode and takes a few minutes, at most about 15: a worker session runs it in the background. **One run at a time**: two runs delete each other's user.
+`linkcast-ctl verify --env dev` (#278) creates a test user with the address `TEST_USER` and the mark `test_user`, sends one article (PEP 274), checks the episode as a podcast app would, and removes the user and what they produced. It runs only for `dev`, costs as much as one short episode and takes a few minutes, at most about 25 when runs hang: a worker session runs it in the background. **One run at a time**: two runs delete each other's user.
 
 Before the first run: `TEST_USER` in `gcp.env`, an address that belongs to nobody, and, for a worker session, [the grant on `welcome/`](agents-access.md#the-welcome-template-for-verify). Run it from the checkout at `origin/main`:
 

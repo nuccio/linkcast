@@ -135,6 +135,10 @@ class World:
         self.explode_at = None  # a part of a URL: an unexpected error at that request
         self.patch_http = lambda method, url, response: response
         self.sleeps = []
+        self.time = 0.0  # the monotonic clock, moved by the waits and the calls
+        self.call_seconds = 0  # how long a call of `workflows executions` takes
+        self.hanging = []  # the verbs whose next call takes an hour
+        self.cancelled_at = self.described_at = None
         self.executions = {}  # id -> state
 
     # ---------------------------------------------------------------- stores
@@ -206,11 +210,35 @@ class World:
 
     vtt = None
 
+    # ---------------------------------------------------------------- the clock
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.time += seconds
+
+    def take(self, argv, timeout):
+        """The time of one call of `workflows executions`; a timeout cuts it."""
+        verb = argv[3]
+        takes = self.call_seconds
+        if verb in self.hanging:
+            self.hanging.remove(verb)
+            takes = 3600
+        if timeout is not None and takes > timeout:
+            self.time += timeout
+            raise subprocess.TimeoutExpired(argv, timeout)
+        self.time += takes
+        if verb == "describe":
+            self.described_at = self.time
+        else:
+            self.cancelled_at = self.time
+
     # ---------------------------------------------------------------- gcloud
 
     def run(self, argv, **options):
         self.gcloud.append(argv)
         out = ""
+        if argv[1:3] == ["workflows", "executions"]:
+            self.take(argv, options.get("timeout"))
         if argv[1:4] == ["run", "services", "describe"]:
             url = ENTRY if "entry" in argv[4] else FEED
             out = json.dumps({
@@ -287,7 +315,8 @@ def field_filter(field, op, value):
 def world(monkeypatch):
     w = World()
     monkeypatch.setattr(verify, "http_client", lambda: w)
-    monkeypatch.setattr(verify, "sleep", w.sleeps.append)
+    monkeypatch.setattr(verify, "sleep", w.sleep)
+    monkeypatch.setattr(verify, "clock", lambda: w.time)
     # In a worker session the tool uses the application default credentials.
     monkeypatch.setitem(ENVIRON, "AGENT_ROLE", "worker")
     return w
@@ -485,6 +514,31 @@ def test_a_run_over_the_time_limit_names_the_step_in_progress(world, capsys):
     assert world.sleeps.count(10) >= 60
     assert world.cancelled == [EXECUTION]
     assert world.mine() == []
+
+
+def test_slow_calls_do_not_stretch_the_time_limits(world, capsys):
+    world.hang, world.cancel_ends, world.call_seconds = True, False, 30
+    _, result, _ = run(world, capsys)
+    assert "10 minutes" in result["Run"]
+    failed(result, "Removal")
+    # The run, then the describe of the stop before its cancel.
+    assert 600 <= world.cancelled_at - 60 <= 640
+    assert 300 <= world.described_at - world.cancelled_at <= 335
+
+
+def test_a_describe_that_hangs_is_cut_and_the_state_is_asked_again(world, capsys):
+    world.hanging = ["describe"]
+    code, result, text = run(world, capsys)
+    assert code == 0, text
+    assert result["Run"] == "ok"
+    assert world.time < 600
+
+
+def test_a_cancel_that_hangs_is_cut_and_the_stop_goes_on(world, capsys):
+    world.hang, world.hanging = True, ["cancel"]
+    _, result, _ = run(world, capsys)
+    assert result["Removal"] == "FAILED (an execution did not stop: nothing deleted)"
+    assert world.time < 1100
 
 
 def test_one_failed_describe_does_not_fail_the_run(world, capsys):

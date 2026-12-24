@@ -12,6 +12,7 @@ address: of an unexpected error, only its type.
 
 import json
 import re
+import subprocess
 import time
 from dataclasses import dataclass
 from xml.etree import ElementTree
@@ -30,8 +31,9 @@ CHECKS = ("User", "Run", "Feed and MP3", "Duration", "Transcript", "Access", "Re
 STEPS = ("extraction", "rewrite", "audio", "mp3", "feed")
 # The states of an execution that has not ended, or may not have: ``UNKNOWN`` when it could not be read.
 RUNNING = ("ACTIVE", "QUEUED", "UNKNOWN")
-RUN_POLLS, RUN_WAIT = 60, 10  # the 10 minutes of a run
-STOP_POLLS, STOP_WAIT = 60, 5
+RUN_TIME, RUN_WAIT = 600, 10  # seconds: the limit of a run, the pause between two polls
+STOP_TIME, STOP_WAIT = 300, 5
+CALL_TIMEOUT = 30  # of one `gcloud workflows executions` call
 LOG_WAIT = 30
 RANGE = (100, 199)
 PODCAST_TRANSCRIPT = "{https://podcastindex.org/namespace/1.0}transcript"
@@ -47,6 +49,7 @@ WHAT_STAYS = """What stays:
   - the run history in BigQuery (link ids, times, results): no end"""
 
 sleep = time.sleep
+clock = time.monotonic
 
 
 def http_client():
@@ -93,7 +96,7 @@ def is_error(entry: dict) -> bool:
 
 class Verification:
     def __init__(self, settings: Settings, clients, gcloud, now):
-        """``gcloud(argv)`` runs one command and returns its result."""
+        """``gcloud(argv, **options)`` runs one command and returns its result."""
         self.settings, self.clients, self.gcloud, self.now = settings, clients, gcloud, now
         self.database = clients.firestore
         self.links = Links(
@@ -234,13 +237,17 @@ class Verification:
 
     def execution_command(self, verb: str, execution: str, *options: str):
         environment = self.settings.environment
-        return self.gcloud([
+        argv = [
             "gcloud", "workflows", "executions", verb, execution,
             f"--workflow=linkcast-episode-{environment}",
             f"--location={self.settings.region}",
             f"--project={self.settings.project}",
             *options,
-        ])
+        ]
+        try:
+            return self.gcloud(argv, timeout=CALL_TIMEOUT)
+        except subprocess.TimeoutExpired:
+            return subprocess.CompletedProcess(argv, 124, "", "")
 
     def state(self, execution: str) -> str:
         result = self.execution_command("describe", execution, "--format=value(state)")
@@ -255,10 +262,11 @@ class Verification:
         response = self.send(self.tokens["sending"], {"url": ARTICLE_URL, "brief": ""})
         expect(response.status_code == 202, f"the entry answered {response.status_code}")
         self.execution = response.json()["execution"]
-        for _ in range(RUN_POLLS):
+        deadline = clock() + RUN_TIME
+        while True:
             sleep(RUN_WAIT)
             state = self.state(self.execution)
-            if state not in RUNNING:
+            if state not in RUNNING or clock() >= deadline:
                 break
         mine = ((i, d) for i, d in self.my_links().items() if d.get("execution") == self.execution)
         self.link_id, link = next(mine, ("", {}))
@@ -360,11 +368,13 @@ class Verification:
         if self.state(execution) not in RUNNING:
             return
         self.execution_command("cancel", execution, "--quiet")
-        for _ in range(STOP_POLLS):
+        deadline = clock() + STOP_TIME
+        while True:
             sleep(STOP_WAIT)
             if self.state(execution) not in RUNNING:
                 return
-        raise Failed("an execution did not stop: nothing deleted")
+            if clock() >= deadline:
+                raise Failed("an execution did not stop: nothing deleted")
 
     def remove(self) -> None:
         """Delete what the test user produced and, last, the user; only with the mark."""

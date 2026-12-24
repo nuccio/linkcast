@@ -328,10 +328,10 @@ def services(env: str) -> tuple[str, str]:
     return (f"linkcast-entry-{env}", f"linkcast-feed-{env}")
 
 
-def gcloud(run, argv):
+def gcloud(run, argv, **options):
     """Run gcloud; a missing gcloud is reported like a failed one."""
     try:
-        return run(argv, capture_output=True, text=True, check=False)
+        return run(argv, capture_output=True, text=True, check=False, **options)
     except OSError as error:
         return subprocess.CompletedProcess(argv, 127, "", str(error))
 
