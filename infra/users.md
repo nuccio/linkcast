@@ -34,7 +34,7 @@ From then on the account can use up to `DAILY_EPISODE_LIMIT` links a day, at you
 
 ### A user that exists
 
-To open the page to a user who is already there, run the same command. For an active user without access it gives the access and changes nothing else, with no email: the values cannot be read again. With the access it changes nothing. It refuses a revoked user, and `--service-tokens` for any user that exists.
+To open the page to a user who is already there, run the same command. For an active user without access it gives the access and changes nothing else, with no email: the values cannot be read again. With the access it changes nothing. It refuses a revoked user, naming `user reopen`, and `--service-tokens` for any user that exists.
 
 ### The access alone
 
@@ -47,6 +47,12 @@ printf 'Address: '; read -r NEW_USER; gcloud iap web add-iam-policy-binding --pr
 Nothing else is needed (#262): the first sign-in creates the user, with the welcome episode in their feed (#267), and shows the feed address and the sending token once, in "Connections", with the setup guides.
 
 The sign-in screen of the project can stay in "Testing", either way: an app that asks only for name and address [needs no list of test users](https://support.google.com/cloud/answer/15549945).
+
+## Removing a user
+
+`user remove <address> --env <env>` with `--access-only` closes the access; `--all` also deletes what the user produced. `user reopen` undoes the first. Both options, what they delete and how long `--all` takes (the Mac must stay awake; the same command run again finishes a removal that stopped) are in [ctl.md](ctl.md#removing-and-reopening-a-user).
+
+Admit accounts one by one. A group or a domain in the role of the page cannot be removed by the command, which then deletes nothing.
 
 ## The limit of a user
 

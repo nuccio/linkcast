@@ -45,7 +45,24 @@ The resources exist only once the maintainer has run the runbook; this page does
 
 The core workflow adds a bucket and a BigQuery dataset, shared by the environments, and for each environment three service accounts (`ENTRY_SA`, `WORKFLOW_SA`, `STEP_SA`, named in `config/<env>.env`), a Workflows workflow `linkcast-episode-<env>`, a Cloud Run function `linkcast-entry-<env>` and five Cloud Run services `linkcast-step-<step>-<env>`. The pipeline bucket deletes its objects 30 days after they were created. The design is in [`docs/core-workflow.md`](core-workflow.md) and the steps the maintainer runs by hand are in [`infra/pipeline.md`](../infra/pipeline.md).
 
-The web page of #15 adds, in `dev` only: the services `linkcast-ui-dev` (behind Identity-Aware Proxy, APIs `iap.googleapis.com` and `cloudresourcemanager.googleapis.com` (for `gcloud iap web`), one OAuth client, for the accounts the maintainer admits, by hand or with `linkcast-ctl user add`) and `linkcast-ui-api-dev` (private), their accounts `UI_SA` and `UI_API_SA`, and the images `linkcast-ui` and `linkcast-ui-api` in the repository `linkcast`. `UI_API_SA` may also read, and only read, `welcome/` of the feed bucket, to give a new user the welcome episode (#267). No instance runs when the page is not used. Steps: [`infra/ui.md`](../infra/ui.md).
+The web page of #15 adds, in `dev` only: the services `linkcast-ui-dev` (behind Identity-Aware Proxy, APIs `iap.googleapis.com` and `cloudresourcemanager.googleapis.com` (for `gcloud iap web`), one OAuth client, for the accounts the maintainer admits, by hand or with `linkcast-ctl user add`, and removes with `user remove`) and `linkcast-ui-api-dev` (private), their accounts `UI_SA` and `UI_API_SA`, and the images `linkcast-ui` and `linkcast-ui-api` in the repository `linkcast`. `UI_API_SA` may also read, and only read, `welcome/` of the feed bucket, to give a new user the welcome episode (#267). No instance runs when the page is not used. Steps: [`infra/ui.md`](../infra/ui.md).
+
+## What stays after a user is removed
+
+`linkcast-ctl user remove --all` (#263, [`infra/ctl.md`](../infra/ctl.md#removing-and-reopening-a-user)) deletes what it can. These copies expire by themselves, with Google's default periods, which no runbook changes:
+
+| Copy | Holds | Stays |
+|---|---|---|
+| Audit log of the changes to the access in IAP | the address | 400 days |
+| BigQuery job history of the deletion | link ids | 180 days |
+| Runs of the workflow | user id, article address, brief | 90 days from their end |
+| Cloud Logging | run arguments, link ids, IP address and browser of requests | 30 days |
+| Pipeline bucket, then its soft delete | work files | 30 days, then 7 |
+| Soft delete of the feed bucket | deleted episodes and transcripts | 7 days |
+| BigQuery time travel, then Google's support | deleted history rows | 7 days, then 7 |
+| Firestore recovery | old versions of documents | 1 hour |
+
+The history rows of links deleted from the page whose run is older than 90 days stay with no end: they hold a link id, times and results, no address. Emails sent and episodes already downloaded are outside the project.
 
 ## The agents' account
 

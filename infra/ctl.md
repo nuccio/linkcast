@@ -1,6 +1,6 @@
 # Runbook: the control tool (linkcast-ctl)
 
-`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl settings show|set` reads and writes the run-time settings in Firestore; `linkcast-ctl user add|limit` creates a user and sets their daily limit; `linkcast-ctl welcome publish` writes the template of the welcome episode; `linkcast-ctl watch` follows the links of one environment step by step. **The maintainer runs it by hand**, from the checkout on the Mac. Worker sessions run it for `dev` only, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; `reset` asks first, and `--env prod`, every `user` command and `welcome` are refused when `AGENT_ROLE` is set.
+`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl settings show|set` reads and writes the run-time settings in Firestore; `linkcast-ctl user add|limit` creates a user and sets their daily limit; `linkcast-ctl user remove|reopen` [removes a user, or closes and reopens their access](#removing-and-reopening-a-user); `linkcast-ctl welcome publish` writes the template of the welcome episode; `linkcast-ctl watch` follows the links of one environment step by step. **The maintainer runs it by hand**, from the checkout on the Mac. Worker sessions run it for `dev` only, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; `reset` asks first, and `--env prod`, every `user` command and `welcome` are refused when `AGENT_ROLE` is set.
 
 **Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards. The help needs no variables and touches nothing.
 
@@ -61,7 +61,39 @@ For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on on
 
 ## Users
 
-`./linkcast-ctl.sh user add <address> --env dev|prod [--service-tokens] [--dry-run]` creates a user, admits the address to the web page and shows their feed address and sending token once: where the page exists, and without `--service-tokens`, in an invitation email in Italian that it also copies to the clipboard with `pbcopy` (#269). The maintainer sends it; the text is in `src/linkcast/invitation_it.txt`. For an active user without access it only gives the access. `./linkcast-ctl.sh user limit <address> <number|default> --env dev|prod` sets or removes their daily limit. Only the maintainer runs them; `user add` needs `PROJECT_ID`, `REGION` and `BUCKET_NAME`, `user limit` only `PROJECT_ID`. `user add` creates the user with the [welcome episode](#the-welcome-episode), whose title links to the service `linkcast-ui-<env>` when it exists; with no template, or when that service cannot be read, it creates nothing. It is the normal way to add a user. Where the page exists, it first grants the address `roles/iap.httpsResourceAccessor` on it, after every check: if that fails, it creates nothing. The address must then be a Google account. With no page (`prod`) it gives no access and says so. `--dry-run` only names the access, and no command of the tool removes it. It refuses a revoked user. The commands to copy and what each does are in [users.md](users.md).
+`./linkcast-ctl.sh user add <address> --env dev|prod [--service-tokens] [--dry-run]` creates a user, admits the address to the web page and shows their feed address and sending token once: where the page exists, and without `--service-tokens`, in an invitation email in Italian that it also copies to the clipboard with `pbcopy` (#269). The maintainer sends it; the text is in `src/linkcast/invitation_it.txt`. For an active user without access it only gives the access. `./linkcast-ctl.sh user limit <address> <number|default> --env dev|prod` sets or removes their daily limit. Only the maintainer runs them; `user add` needs `PROJECT_ID`, `REGION` and `BUCKET_NAME`, `user limit` only `PROJECT_ID`. `user add` creates the user with the [welcome episode](#the-welcome-episode), whose title links to the service `linkcast-ui-<env>` when it exists; with no template, or when that service cannot be read, it creates nothing. It is the normal way to add a user. Where the page exists, it first grants the address `roles/iap.httpsResourceAccessor` on it, after every check: if that fails, it creates nothing. The address must then be a Google account. With no page (`prod`) it gives no access and says so. `--dry-run` only names the access; [`user remove`](#removing-and-reopening-a-user) takes it away. It refuses a revoked user and names `user reopen`. The commands to copy and what each does are in [users.md](users.md).
+
+## Removing and reopening a user
+
+Run in your own terminal, with `PROJECT_ID`, `REGION` and `BUCKET_NAME` loaded. No deploy and no new role: your `gcloud` login is enough. Type the address when asked.
+
+```bash
+printf 'Address: '; read -r OLD_USER; ./linkcast-ctl.sh user remove "$OLD_USER" --env dev --access-only --dry-run
+```
+
+```bash
+printf 'Address: '; read -r OLD_USER; ./linkcast-ctl.sh user remove "$OLD_USER" --env dev --access-only
+```
+
+```bash
+printf 'Address: '; read -r OLD_USER; ./linkcast-ctl.sh user remove "$OLD_USER" --env dev --all
+```
+
+```bash
+printf 'Address: '; read -r OLD_USER; ./linkcast-ctl.sh user reopen "$OLD_USER" --env dev
+```
+
+- **Both options** first show the access in IAP, the state of the user and the counts of links, episodes, transcripts and history rows. `--dry-run` stops there.
+- **`--access-only`** asks you to type the environment. It revokes the user, deletes their token hashes and takes the address out of the page's role. Page, feed and sending token stop at once. Links and episodes stay. IAP itself takes a few minutes.
+- **`--all`** asks you to type the address, and cannot be undone. It also works after `--access-only`. It deletes the episodes and transcripts, the history rows, the links, the daily counters and duplicate records and, last, the entry of the user.
+- **How long `--all` takes.** At least 15 minutes from the closing, about an hour if the user sent links just before: it waits for their links in progress, and cancels a run with no update for an hour. Rows of the history too recent to delete are tried again every 5 minutes, for at most 2 hours. After the confirmation it needs nobody. **Keep the Mac awake** until it ends.
+- **If it stops** (failure, interruption, sleep), it says what is done and what is left: run the same command again, it finishes the job. A half deleted user is not reopened.
+- **`user reopen`** gives the access back and makes the user active, with the links of before. The old tokens do not work: the user regenerates both in "Connections". Giving the access by hand is not enough.
+- **Refused:** the maintainer (the user with the service tokens), an address with neither a user nor an access, and a worker session.
+- **A group or a domain.** If the address may still get in through one, the command cannot remove that access: it revokes the user, deletes nothing and stops. Remove the group or the domain in IAP, then run the same command again. An access given on the whole project is not seen.
+- **An account that never signed in** loses the access; no entry is left. It takes 15 minutes, with either option.
+- **The email.** A complete removal prints an email in Italian, copied to the clipboard: `src/linkcast/removal_access_it.txt` or `removal_all_it.txt`. You decide whether to send it. There is none where no text is true: an account that never signed in, an environment with no page.
+- **What stays** is listed at the end. The longest are the audit log of IAP, with the address (400 days), and the history rows of links deleted from the page more than 90 days ago, which hold no address and no article. The work files of the pipeline bucket are never touched.
 
 ## The welcome episode
 

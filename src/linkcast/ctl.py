@@ -3,7 +3,7 @@
 ``python -m linkcast.ctl reset <part> --env dev|prod [--dry-run]``,
 ``python -m linkcast.ctl start|stop|status --env dev|prod``,
 ``python -m linkcast.ctl settings show|set ... --env dev|prod``,
-``python -m linkcast.ctl user add|limit ... --env dev|prod``,
+``python -m linkcast.ctl user add|limit|remove|reopen ... --env dev|prod``,
 ``python -m linkcast.ctl welcome publish <file> [--dry-run]`` and
 ``python -m linkcast.ctl watch --env dev|prod [link_id]`` (follows the links step by step).
 
@@ -45,14 +45,26 @@ the command. It needs ``BUCKET_NAME`` too, and a template.
 Where that page exists, ``user add`` also admits the address to it in IAP
 (``roles/iap.httpsResourceAccessor`` on the service, for that address only), after
 every check and before the secrets and the user: with no access nothing is
-created. ``--dry-run`` names the access and gives none. Nothing here removes it.
+created. ``--dry-run`` names the access and gives none. ``user remove`` removes it.
 There, without ``--service-tokens``, it prints the invitation email of
 ``invitation_it.txt`` (#269) with the address of the page, the feed address and
 the sending token, and copies it with ``pbcopy``; the maintainer sends it.
 
 For an active user who cannot open the page yet, ``user add`` only gives the
 access, with no email: the tokens cannot be read again. It reads the policy of
-the page with ``gcloud`` and never prints it. A revoked user is refused.
+the page with ``gcloud`` and never prints it. A revoked user is refused: ``user
+reopen`` makes them active.
+
+``user remove <address> --access-only|--all [--dry-run]`` (#263, design #273)
+closes the access: it revokes the user, deletes their token hashes and takes the
+address out of the role that ``user add`` gives. It shows what it will do and asks
+to type the environment (``--access-only``) or the address (``--all``). With
+``--all`` it then waits 15 minutes from the closing and for the links in progress
+(a run with no update for an hour is cancelled) and deletes files, run history,
+link documents, counters and, last, the entry (``linkcast.removal``). The same
+command run again finishes a removal that stopped. ``user reopen <address>`` gives
+the access back to a user removed with ``--access-only`` and makes them active.
+It never removes the maintainer.
 
 ``welcome publish <file> [--dry-run]`` writes that template, shared by the
 environments, under ``gs://$BUCKET_NAME/welcome/``: the first line of the file is
@@ -104,10 +116,11 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from linkcast import welcome
+from linkcast import removal, welcome
 from linkcast.pipeline.entry import users
 
 ENVIRONMENTS = ("dev", "prod")
@@ -121,6 +134,7 @@ SERVICE_VARIABLES = ("PROJECT_ID", "REGION")
 SERVICE_COMMANDS = ("start", "stop", "status")
 DATA_VARIABLES = ("PROJECT_ID",)
 USER_ADD_VARIABLES = ("PROJECT_ID", "REGION", "BUCKET_NAME")
+REOPEN_VARIABLES = ("PROJECT_ID", "REGION")
 WELCOME_VARIABLES = ("PROJECT_ID", "BUCKET_NAME")
 DIGEST_LINKS = "digest_links"
 SETTINGS = "settings"
@@ -136,6 +150,12 @@ CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 INGRESS_ANNOTATION = "run.googleapis.com/ingress"
 ACCESS_ROLE = "roles/iap.httpsResourceAccessor"
 INVITATION = Path(__file__).with_name("invitation_it.txt")
+REMOVAL_EMAILS = {
+    "access-only": Path(__file__).with_name("removal_access_it.txt"),
+    "all": Path(__file__).with_name("removal_all_it.txt"),
+}
+# Anything with an ``@``: an error text of gcloud may name other people.
+ANY_ADDRESS = re.compile(r"""[^\s,;:'"\[\]()<>]+@[^\s,;:'"\[\]()<>]+""")
 TEST_EPISODE = "test-episode.mp3"
 SHOWN = 20
 
@@ -184,9 +204,10 @@ class Clients:
 
     storage: Any  # list_blobs(bucket, prefix=...) -> blobs with .name and .delete()
     firestore: Any  # collection(name) -> where(filter=...), select(), stream(), list_documents()
-    query: Callable[[str, str], list]  # BigQuery: (sql with @env, env) -> rows
+    query: Callable[..., list]  # BigQuery: (sql with @env, env, **arrays of strings) -> rows
     field_filter: Callable[[str, str, Any], Any]  # Firestore FieldFilter
     speech: Callable[[], Any] = None  # builds the Cloud Text-to-Speech client, only for `welcome`
+    runs: Callable[[str], Any] = None  # env -> the runs of its workflow, only for `user remove`
 
 
 @dataclass
@@ -280,10 +301,10 @@ def build_real_clients(config: Config, credentials=None) -> Clients:
 
         return texttospeech.TextToSpeechClient(credentials=credentials)
 
-    def query(sql: str, env: str) -> list:
-        job_config = bigquery.QueryJobConfig(
-            query_parameters=[bigquery.ScalarQueryParameter("env", "STRING", env)]
-        )
+    def query(sql: str, env: str, **arrays) -> list:
+        parameters = [bigquery.ScalarQueryParameter("env", "STRING", env)]
+        parameters += [bigquery.ArrayQueryParameter(name, "STRING", values) for name, values in arrays.items()]
+        job_config = bigquery.QueryJobConfig(query_parameters=parameters)
         return list(bq.query(sql, job_config=job_config).result())
 
     return Clients(
@@ -292,6 +313,7 @@ def build_real_clients(config: Config, credentials=None) -> Clients:
         query=query,
         field_filter=FieldFilter,
         speech=speech,
+        runs=lambda env: removal.WorkflowRuns(config.project, config.region, env, credentials),
     )
 
 
@@ -612,7 +634,9 @@ def parse_args(argv):
     )
     publish_command.add_argument("file", help="a UTF-8 text file")
     publish_command.add_argument("--dry-run", action="store_true", help="check the file and stop")
-    user = commands.add_parser("user", help="create a user, or set their daily limit (not for worker sessions)")
+    user = commands.add_parser(
+        "user", help="create, remove or reopen a user, or set their daily limit (not for worker sessions)"
+    )
     user_commands = user.add_subparsers(dest="user_command", required=True)
     add_command = user_commands.add_parser(
         "add",
@@ -637,6 +661,33 @@ def parse_args(argv):
     limit_command.add_argument("address", help="the address of the user's Google account")
     limit_command.add_argument("limit", help="a positive number of links a day, or `default`")
     limit_command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
+    remove_command = user_commands.add_parser(
+        "remove",
+        help="close the access of a user, or close it and delete what they produced",
+        description=(
+            "Remove a user from one environment. Both options take the account out of those admitted "
+            "to the web page in IAP and revoke the user; --all also deletes their episodes, links, run "
+            "history, counters and entry, which cannot be undone, and takes at least 15 minutes: keep "
+            "the Mac awake, and run the same command again to finish one that stopped. "
+            "Runbook: infra/ctl.md."
+        ),
+    )
+    remove_command.add_argument("address", help="the address of the user's Google account")
+    remove_command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
+    option = remove_command.add_mutually_exclusive_group(required=True)
+    option.add_argument("--access-only", action="store_true", help="close the access; everything stays stored")
+    option.add_argument("--all", action="store_true", help="close the access and delete what the user produced")
+    remove_command.add_argument("--dry-run", action="store_true", help="show what would be done and stop")
+    reopen_command = user_commands.add_parser(
+        "reopen",
+        help="make a user removed with --access-only active again",
+        description=(
+            "Give a user removed with --access-only the access to the web page back and make them "
+            "active. The old tokens do not work again. Runbook: infra/ctl.md."
+        ),
+    )
+    reopen_command.add_argument("address", help="the address of the user's Google account")
+    reopen_command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
     return parser.parse_args(argv)
 
 
@@ -813,8 +864,13 @@ def admit(address: str, service: str, config: Config, run) -> str:
     return error_line(result.stderr) if result.returncode != 0 else ""
 
 
-def has_access(address: str, service: str, config: Config, run) -> tuple[bool | None, str]:
-    """Whether the policy of the page admits ``address``; None with the reason when unknown.
+def redact(text: str) -> str:
+    """``text`` with every address hidden."""
+    return ANY_ADDRESS.sub("<address>", text)
+
+
+def page_members(service: str, config: Config, run) -> tuple[list[str] | None, str]:
+    """Who the role of the page admits, as written in its policy; None with the reason when unknown.
 
     The policy lists other people, so it is never printed.
     """
@@ -829,17 +885,67 @@ def has_access(address: str, service: str, config: Config, run) -> tuple[bool | 
     ]
     result = gcloud(run, argv)
     if result.returncode != 0:
-        return None, error_line(result.stderr)
+        return None, redact(error_line(result.stderr))
     try:
         members = [
-            member.lower()
+            str(member)
             for binding in json.loads(result.stdout).get("bindings", [])
             if binding.get("role") == ACCESS_ROLE
             for member in binding.get("members", [])
         ]
     except (ValueError, AttributeError, TypeError):
         return None, "gcloud did not return a policy"
-    return f"user:{address}" in members, ""
+    return members, ""
+
+
+def has_access(address: str, service: str, config: Config, run) -> tuple[bool | None, str]:
+    """Whether the policy of the page admits ``address`` itself; None with the reason when unknown."""
+    members, reason = page_members(service, config, run)
+    if members is None:
+        return None, reason
+    return f"user:{address}" in (member.lower() for member in members), ""
+
+
+def access_of(address: str, members: list[str]) -> tuple[list[str], list[str]]:
+    """The members that are ``address``, and the other ways it may get in.
+
+    Google does not say here who is in a group, so any group counts. A way is
+    named by its kind, never by its name.
+    """
+    own = [member for member in members if member.lower() == f"user:{address}"]
+    ways = set()
+    for member in (member.lower() for member in members):
+        if member.startswith(("user:", "serviceaccount:", "deleted:")):
+            continue
+        if member.startswith("domain:"):
+            if member.removeprefix("domain:") == address.rsplit("@", 1)[1]:
+                ways.add("a domain")
+        elif member in ("allusers", "allauthenticatedusers"):
+            ways.add("an entry for everybody")
+        else:
+            ways.add("a group")
+    return own, sorted(ways)
+
+
+def remove_access(member: str, service: str, config: Config, run) -> str:
+    """Take ``member`` out of the one role of the page; returns the reason it failed, or ''.
+
+    ``--all`` removes its bindings with a condition too, and keeps ``gcloud``
+    from asking. The output lists the whole policy, so it is never printed.
+    """
+    argv = [
+        "gcloud", "iap", "web", "remove-iam-policy-binding",
+        "--project", config.project,
+        "--region", config.region,
+        "--resource-type=cloud-run",
+        f"--service={service}",
+        f"--member={member}",
+        f"--role={ACCESS_ROLE}",
+        "--all",
+        "--quiet",
+    ]
+    result = gcloud(run, argv)
+    return redact(error_line(result.stderr)) if result.returncode != 0 else ""
 
 
 def existing_user(args, address: str, config: Config, run) -> int:
@@ -881,7 +987,7 @@ def existing_user(args, address: str, config: Config, run) -> int:
     return 0
 
 
-def send_invitation(text: str, run) -> None:
+def send_email(text: str, run) -> None:
     """Print the email and copy it; the text goes on the standard input of ``pbcopy`` only."""
     print()
     print(text)
@@ -942,8 +1048,15 @@ def user_add(args, config: Config, build_clients, run) -> int:
     exists = "a user with this address exists already; nothing changed"
     found = users.reference(database, env, address).get()
     if found.exists:
-        if found.to_dict().get("state") != "active":
-            print("linkcast-ctl: the user with this address is revoked; nothing changed", file=sys.stderr)
+        data = found.to_dict()
+        if data.get("state") != "active":
+            if data.get("state") == "deleting":
+                told = f"is half deleted: finish with `linkcast-ctl user remove <address> --env {env} --all`"
+            elif "created" not in data:
+                told = f"is being removed: finish with `linkcast-ctl user remove <address> --env {env} --all`"
+            else:
+                told = f"is revoked: `linkcast-ctl user reopen <address> --env {env}` makes them active again"
+            print(f"linkcast-ctl: the user with this address {told}; nothing changed", file=sys.stderr)
             return 1
         return existing_user(args, address, config, run)
     service = f"linkcast-feed-{env}"
@@ -1018,7 +1131,7 @@ def user_add(args, config: Config, build_clients, run) -> int:
     feed_address = f"{url}/feed/{tokens['feed_token']}/feed.xml"
     if invitation:
         print(f"Created a user of {env}. Send them this email: its values are shown once and cannot be read again.")
-        send_invitation(
+        send_email(
             invitation.format(page_address=page, feed_address=feed_address, sending_token=tokens["sending_token"]),
             run,
         )
@@ -1055,6 +1168,245 @@ def user_limit(args, config: Config, build_clients) -> int:
         print(f"The limit is now the default: {config_value(args.env, LIMIT_NAME) or 'none'} links a day.")
     else:
         print(f"The limit is now {value} links a day.")
+    return 0
+
+
+def user_remove(args, config: Config, build_clients, run, ask, now, sleep, login) -> int:
+    """Close the access of a user and, with ``--all``, delete what they produced (#263)."""
+    from google.cloud.firestore_v1 import DELETE_FIELD
+
+    env = args.env
+    option = "all" if args.all else "access-only"
+    address = users.normalize(args.address)
+    if address is None:
+        print("linkcast-ctl: that is not an address", file=sys.stderr)
+        return 2
+    clients = build_clients(config)
+    user_id = users.user_id(env, address)
+    reference = users.reference(clients.firestore, env, address)
+    service = f"linkcast-ui-{env}"
+    try:
+        snapshot = reference.get()
+        data = snapshot.to_dict() if snapshot.exists else None
+        if data and (data.get("service_feed_token") or data.get("service_sending_token")):
+            print("linkcast-ctl: this is the maintainer, who is never removed; nothing changed", file=sys.stderr)
+            return 1
+        page, reason = page_address(env, config, run)
+        own, ways = [], []
+        if page:
+            members, reason = page_members(service, config, run)
+            if members is not None:
+                own, ways = access_of(address, members)
+        if page is None or (page and members is None):
+            print(
+                f"linkcast-ctl: could not read who can open {service} ({redact(reason)}); nothing changed",
+                file=sys.stderr,
+            )
+            return 1
+        if data is None and not own and not ways:
+            print(f"linkcast-ctl: no user and no access with this address in {env}; nothing changed", file=sys.stderr)
+            return 1
+        state = data.get("state") if data else "no user"
+        if state == "deleting" and option == "access-only":
+            print(
+                "linkcast-ctl: this user is half deleted: finish with `user remove ... --all`; nothing changed",
+                file=sys.stderr,
+            )
+            return 1
+        found = removal.find(clients, config.project, env, user_id, address)
+        totals = removal.counts(clients, config, env, found)
+    except removal.BadId as error:
+        print(f"linkcast-ctl: {error} is not the form expected; nothing changed", file=sys.stderr)
+        return 1
+    except Exception as error:  # noqa: BLE001 - nothing was written yet
+        if login is not None and login.failure is not None:
+            raise
+        print(f"linkcast-ctl: could not read the user ({type(error).__name__}); nothing changed", file=sys.stderr)
+        return 1
+
+    print(f"Removal (--{option}) of the user of {env} in project {config.project}:")
+    if not page:
+        print(f"  access in IAP: {env} has no web page")
+    elif own:
+        print(f"  access in IAP: the address can open the page ({service})")
+    else:
+        print(f"  access in IAP: the address is not listed in {service}")
+    if ways:
+        print(f"  it may also get in through {' and '.join(ways)}, which this command cannot remove")
+    print(f"  state: {state}")
+    print("  would be deleted:" if option == "all" else "  stays stored:")
+    for what, count in totals:
+        print(f"    {what}: {count}")
+    if args.dry_run:
+        print("Dry run: nothing changed.")
+        return 0
+
+    expected = address if option == "all" else env
+    asked = "the email address of the user" if option == "all" else f"the environment name ({env})"
+    try:
+        answer = ask(f"Type {asked} to go on: ").strip()
+    except EOFError:
+        answer = ""
+    if (answer.lower() if option == "all" else answer) != expected:
+        print("Aborted: nothing changed.")
+        return 1
+
+    done: list[str] = []
+    never_signed_in = data is None or "created" not in data
+    was_open = data is None or data.get("state") == "active"
+    stopped = functools.partial(report_stop, done, option, never_signed_in)
+    try:
+        removal.close_entry(reference, env, address)
+        done.append(removal.STEPS[0])
+
+        removed = False
+        if page:
+            members, reason = page_members(service, config, run)
+            if members is None:
+                return stopped(f"could not read who can open {service} ({reason})")
+            failure = ""
+            for member in access_of(address, members)[0]:
+                failure = remove_access(member, service, config, run) or failure
+                removed = True
+            members, reason = page_members(service, config, run)
+            if members is None:
+                return stopped(f"could not read who can open {service} ({reason})")
+            own, ways = access_of(address, members)
+            if own or ways:
+                # A later run must wait again from the day the access is really closed.
+                reference.update({"closed": DELETE_FIELD})
+                why = f"the address may still get in through {' and '.join(ways)}" if ways else (
+                    f"the access of the address could not be removed ({failure or 'it is still listed'})"
+                )
+                return stopped(f"{why}. The user is revoked and nothing was deleted")
+        data = reference.get().to_dict()
+        if removed or was_open or "closed" not in data:
+            data["closed"] = now()
+            reference.update({"closed": data["closed"]})
+        done.append(removal.STEPS[1])
+
+        never_signed_in = "created" not in data  # they may have signed in just now
+        stopped = functools.partial(report_stop, done, option, never_signed_in)
+        if option == "all" or never_signed_in:
+            delete_user(clients, config, env, user_id, address, reference, option, now, sleep, done)
+    except removal.TooRecent:
+        return stopped("rows of the run history written in the last ~30 minutes cannot be deleted yet")
+    except removal.Reopened:
+        return stopped("the user was reopened meanwhile; nothing was deleted")
+    except removal.BadId as error:
+        return stopped(f"{error} is not the form expected")
+    except KeyboardInterrupt:
+        return stopped("interrupted")
+    except Exception as error:  # noqa: BLE001 - every failure says what is done and what is left
+        code = stopped(f"failed ({type(error).__name__})")
+        if login is not None and login.failure is not None:
+            raise
+        return code
+
+    print(removal.what_stays("never signed in" if never_signed_in else option, bool(page)))
+    if never_signed_in:
+        print("Removed. No email: the account never signed in.")
+    elif not page:
+        print(f"Removed. No email: {env} has no web page, so neither text is true.")
+    else:
+        print("Removed. Send this email, if you want to:")
+        send_email(REMOVAL_EMAILS[option].read_text(encoding="utf-8"), run)
+    return 0
+
+
+def delete_user(clients, config: Config, env, user_id, address, reference, option, now, sleep, done) -> None:
+    """Wait, then delete in order: files, run history, link documents, counters, the entry."""
+    data = reference.get().to_dict()
+    removal.wait_after_closing(data["closed"], now, sleep)
+    found = removal.wait_for_runs(
+        lambda: removal.find(clients, config.project, env, user_id, address),
+        clients.runs(env).cancel,
+        now,
+        sleep,
+    )
+    if reference.get().to_dict().get("state") == "active":
+        raise removal.Reopened
+    done.append(removal.STEPS[2])
+    # An account that never signed in has nothing of its own to delete with --access-only.
+    if option == "all":
+        reference.update({"state": "deleting"})
+        removal.delete_files(clients, config.feed_bucket, env, found.link_ids)
+        done.append(removal.STEPS[3])
+        removal.delete_history(clients, config.project, env, found.link_ids, now, sleep)
+        done.append(removal.STEPS[4])
+        removal.delete_links(clients, found.documents)
+        done.append(removal.STEPS[5])
+        removal.delete_counters(clients, env, user_id)
+        done.append(removal.STEPS[6])
+    reference.delete()
+    done.append(removal.STEPS[7])
+
+
+def report_stop(done: list[str], option: str, never_signed_in: bool, why: str) -> int:
+    """Say why a removal stopped, what is done and what is left of its own steps."""
+    left = [step for step in removal.steps_of(option, never_signed_in) if step not in done]
+    print(
+        f"linkcast-ctl: {why}.\n  Done: {', '.join(done) or 'nothing'}.\n  Left: {', '.join(left)}.\n"
+        "Run the same command again to finish.",
+        file=sys.stderr,
+    )
+    return 1
+
+
+def user_reopen(args, config: Config, build_clients, run, login) -> int:
+    """Make a user removed with ``--access-only`` active again, with the access to the page (#263)."""
+    from google.cloud.firestore_v1 import DELETE_FIELD
+
+    env = args.env
+    address = users.normalize(args.address)
+    if address is None:
+        print("linkcast-ctl: that is not an address", file=sys.stderr)
+        return 2
+    service = f"linkcast-ui-{env}"
+    try:
+        reference = users.reference(build_clients(config).firestore, env, address)
+        snapshot = reference.get()
+        data = snapshot.to_dict() if snapshot.exists else None
+        if data is None:
+            told = f"no user with this address in {env} (after `user remove --all`, `user add` creates a new one)"
+        elif data.get("state") == "active":
+            told = "this user is active already"
+        elif data.get("state") == "deleting" or "created" not in data:
+            told = "this user is being deleted: finish with `user remove ... --all`"
+        else:
+            told = ""
+        if told:
+            print(f"linkcast-ctl: {told}; nothing changed", file=sys.stderr)
+            return 1
+        page, reason = page_address(env, config, run)
+        if page is None:
+            print(f"linkcast-ctl: could not read the address of {service} ({redact(reason)})", file=sys.stderr)
+            return 1
+        # The access first: until the user is active, the page still says that it is closed.
+        if page:
+            reason = admit(address, service, config, run)
+            if reason:
+                print(
+                    f"linkcast-ctl: could not give access to {service} ({redact(reason)}). Nothing else changed: "
+                    "run the same command again.",
+                    file=sys.stderr,
+                )
+                return 1
+        reference.update({"state": "active", "closed": DELETE_FIELD})
+    except Exception as error:  # noqa: BLE001 - the same command runs again
+        if login is not None and login.failure is not None:
+            raise
+        print(
+            f"linkcast-ctl: could not reopen the user ({type(error).__name__}). Run the same command again.",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"The user is active again in {env}, with the links and episodes of before.")
+    if page:
+        print(f"The address can open the page ({service}).")
+        print('The old tokens do not work: the user must regenerate the feed address and the sending token in "Connections".')
+    else:
+        print(f"The old tokens do not work, and {env} has no web page to regenerate them.")
     return 0
 
 
@@ -1121,6 +1473,7 @@ def main(
     ask=input,
     wait=wait_for_stop,
     now=lambda: datetime.now(timezone.utc),
+    sleep=time.sleep,
 ) -> int:
     args = parse_args(sys.argv[1:] if argv is None else argv)
     variables = os.environ if environ is None else environ
@@ -1128,13 +1481,15 @@ def main(
         print("linkcast-ctl: worker sessions never use --env prod", file=sys.stderr)
         return 2
     if variables.get("AGENT_ROLE") and args.command == "user":
-        print("linkcast-ctl: worker sessions never create users or change limits", file=sys.stderr)
+        print("linkcast-ctl: worker sessions never create, remove or reopen users, nor change limits", file=sys.stderr)
         return 2
     if variables.get("AGENT_ROLE") and args.command == "welcome":
         print("linkcast-ctl: worker sessions never publish the welcome episode", file=sys.stderr)
         return 2
     if args.command == "user":
-        names = USER_ADD_VARIABLES if args.user_command == "add" else DATA_VARIABLES
+        names = {"add": USER_ADD_VARIABLES, "remove": USER_ADD_VARIABLES, "reopen": REOPEN_VARIABLES}.get(
+            args.user_command, DATA_VARIABLES
+        )
     elif args.command == "welcome":
         names = WELCOME_VARIABLES
     elif args.command in ("settings", "watch"):
@@ -1169,6 +1524,10 @@ def main(
         if args.command == "user":
             if args.user_command == "add":
                 return user_add(args, config, build_clients, run)
+            if args.user_command == "remove":
+                return user_remove(args, config, build_clients, run, ask, now, sleep, login)
+            if args.user_command == "reopen":
+                return user_reopen(args, config, build_clients, run, login)
             return user_limit(args, config, build_clients)
         return reset(args, config, build_clients, run, ask)
     except Exception:  # noqa: BLE001 - the libraries wrap a failed renewal in errors of their own

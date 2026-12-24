@@ -842,7 +842,7 @@ def test_runbook_covers_the_steps_and_has_no_identifiers():
     spec.loader.exec_module(checks)
     assert checks.identifier_problems(body) == []
     used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", body))
-    assert used <= {"PROJECT_ID", "REGION", "PIPELINE_BUCKET", "BUCKET_NAME", "WELCOME_TEXT"}, used  # the last is read by the block
+    assert used <= {"PROJECT_ID", "REGION", "PIPELINE_BUCKET", "BUCKET_NAME", "WELCOME_TEXT", "OLD_USER"}, used  # the last two are read by their blocks
 
 
 # --- start, stop and status ------------------------------------------------------
@@ -2107,7 +2107,7 @@ def test_a_revoked_user_is_refused_before_any_call_to_iap(cloud, capsys, dry_run
     before = state_of(cloud)
     assert cloud.main("user", "add", PERSON, "--env", "dev", *dry_run) == 1
     captured = capsys.readouterr()
-    assert "revoked" in captured.err and "reopen" not in captured.err and captured.out == ""
+    assert "revoked" in captured.err and "user reopen" in captured.err and captured.out == ""
     assert state_of(cloud) == before and cloud.policy_reads == []
     assert not any(argv[1:2] == ["iap"] for argv in cloud.argv)
 

@@ -28,6 +28,9 @@ EXCEPTIONS = {
     "scripts/digests/2026-12-07.md",
     # The invitation email that `linkcast-ctl user add` prepares for a new user (#269).
     "src/linkcast/invitation_it.txt",
+    # The emails that `linkcast-ctl user remove` prepares for a removed user (#263).
+    "src/linkcast/removal_access_it.txt",
+    "src/linkcast/removal_all_it.txt",
     # The Italian sample text of the voice comparison: the opening of "I promessi sposi" (Manzoni, public domain).
     "scouting/voice-compare/sample-text.txt",
     # The Italian style prompt that the voice comparison sends to the Gemini models.

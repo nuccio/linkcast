@@ -167,7 +167,7 @@ Worker sessions whose preset sets `CLOUDSDK_CONFIG` to the agents' gcloud config
 | `linkcast-ctl status`, `start`, `stop`, `settings show`, `watch`, all with `--env dev` | no stop |
 | `linkcast-ctl settings set … --env dev` | no stop; named in the PR or the report |
 | `linkcast-ctl reset …` (any part, `--dry-run` included) | hard stop (drops stored data); under `ask` |
-| `linkcast-ctl … --env prod` and `linkcast-ctl user …`, for `dev` too | refused by the tool when `AGENT_ROLE` is set |
+| `linkcast-ctl … --env prod` and `linkcast-ctl user …` (`add`, `limit`, `remove`, `reopen`; `--dry-run` too), for `dev` too | refused by the tool when `AGENT_ROLE` is set |
 | A new resource, a new API, a change of quota, budget or the daily limit; any IAM change; reading or writing a secret | hard stop |
 | Writing the project id, a bucket name, a service address or a token into the repository, an issue or a PR | never |
 
