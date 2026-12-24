@@ -41,6 +41,8 @@ def test_the_runbook_is_linked(name):
 def test_no_block_leaves_variables_in_the_window():
     """A raw gcloud command loads the files of prod inside parentheses, and names the project."""
     for block in blocks():
+        if "config/dev/" in block:
+            continue  # the one download of step 7, checked below
         if "set -a" not in block and not re.search(r"^gcloud ", block, re.MULTILINE):
             continue
         assert block.startswith("(\n") and block.rstrip().endswith("\n)"), block
@@ -71,3 +73,34 @@ def test_every_release_names_the_web_page_and_how_to_go_back():
     release = text().split("## Every release", 1)[1]
     assert "./pipeline-deploy.sh --env prod ui-api ui" in release
     assert "--to-revisions=" in release and "--to-latest" in release
+
+
+def step(number: int) -> str:
+    """One step of "Only the first time"."""
+    first = text().split("## Only the first time", 1)[1].split("## Every release", 1)[0]
+    return first.split(f"\n### {number}. ", 1)[1].split("\n### ", 1)[0]
+
+
+def test_step_5_names_the_error_of_missing_oauth_credentials():
+    body = step(5)
+    assert "`Empty Google Account OAuth client ID(s)/secret(s)`" in body
+    assert "Auto Generate Credentials" in body
+    # Said once: step 10 points to step 5.
+    assert text().count("Auto Generate Credentials") == 1
+
+
+def test_step_7_is_the_only_one_that_loads_dev_and_it_only_reads():
+    loading = [block for block in blocks() if "config/dev/" in block]
+    assert len(loading) == 1 and loading[0] in [re.sub(r"^ +", "", b, flags=re.MULTILINE) for b in re.findall(r"```bash\n(.*?)```", step(7), re.DOTALL)]
+    (block,) = loading
+    assert block.startswith("(\n") and block.rstrip().endswith("\n)")
+    (command,) = [line.strip() for line in block.splitlines() if "gcloud " in line]
+    assert command.startswith('gcloud storage cp "gs://$BUCKET_NAME/welcome/welcome.txt" "$HOME/')
+    assert command.endswith('--project "$PROJECT_ID"')
+
+
+def test_step_9_checks_the_feed_with_no_build_and_no_token_in_an_argument():
+    body = step(9)
+    assert "gcp-deploy.sh" not in body and "gcloud" not in body
+    assert "./scripts/feed-url.sh --env prod" in body
+    assert "--config -" in body and "pbpaste" in body and "--print" not in body
