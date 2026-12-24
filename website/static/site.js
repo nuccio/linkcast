@@ -1,4 +1,4 @@
-// The tuner, the list and the player of linkcast.it (#291).
+// The tuner and the player of linkcast.it (#291).
 
 const all = (selector, root = document) => [...root.querySelectorAll(selector)];
 
@@ -11,24 +11,6 @@ for (const station of stations) {
     for (const panel of all("[data-panel]")) panel.classList.toggle("is-on", panel.dataset.panel === chosen);
     document.querySelector(".needle").style.setProperty("--station", chosen);
   });
-}
-
-// The list: a second click on a choice takes it back.
-const tally = document.querySelector(".tally");
-for (const row of all(".row")) {
-  const choices = all("[data-choice]", row);
-  for (const choice of choices) {
-    choice.addEventListener("click", () => {
-      const taken = choice.getAttribute("aria-pressed") !== "true";
-      for (const other of choices) {
-        const on = other === choice && taken;
-        other.setAttribute("aria-pressed", String(on));
-        row.classList.toggle(`is-${other.dataset.choice}`, on);
-      }
-      const kept = all(".row.is-keep").length;
-      tally.textContent = kept ? tally.dataset.some.replace("{count}", kept) : tally.dataset.none;
-    });
-  }
 }
 
 // The player: it opens at the first play, and the file loads only then.
