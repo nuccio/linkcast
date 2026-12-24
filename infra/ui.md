@@ -16,7 +16,7 @@ gcloud iam service-accounts create "$UI_SA" --project "$PROJECT_ID" --display-na
 gcloud iam service-accounts create "$UI_API_SA" --project "$PROJECT_ID" --display-name="LinkCast UI backend (dev)"
 ```
 
-The roles of the backend: Firestore, the files of `dev/` in the two buckets and, to read only, the template in `welcome/` of the feed bucket. It reads no secret. The frontend has no role on the project. An account that IAP admits gets its own list, feed and tokens, and can use up to the daily limit at your cost ([users.md](users.md), "A new user").
+The roles of the backend: Firestore, the files of `dev/` in the two buckets and, to read only, the template in `welcome/` of the feed bucket. It reads no secret. The frontend has no role on the project. An account that IAP admits gets its own list, feed and tokens, and can use up to the daily limit at your cost. `linkcast-ctl user add` admits an account and creates its user ([users.md](users.md), "A new user").
 
 ```bash
 gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/datastore.user --condition=None
@@ -103,7 +103,7 @@ Before the merge, M confirms two things, which GitHub does not record: the rollo
 | 2. Deploy | W | `./pipeline-deploy.sh dev entry ui-api ui` | the script ends without errors and says that IAP is on |
 | 3. Check with your account | M | open the page, add a link, send one with the extension | the list of before, with no welcome; both links arrive |
 | 4. Service token for the scripts, once | M | [block B](#block-b-the-service-token) | `scripts/send-link.sh` sends a link |
-| 5. Access for a second account, real run | M | [users.md](users.md), "A new user", then [the real run](#real-run-of-262) | the checks of the real run |
+| 5. Access for a second account, real run | M | [users.md](users.md#the-access-alone), "The access alone", then [the real run](#real-run-of-262) | the checks of the real run |
 | 6. Logs | W | read the logs since step 2 | no address, no token: counts only |
 | 7. Remove the role | M | [block D](#block-d-remove-the-role) | the page still opens and adds a link |
 

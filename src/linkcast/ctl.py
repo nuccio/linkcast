@@ -42,6 +42,11 @@ in a worker session, for ``dev`` too: they show tokens and change a cost.
 ``linkcast-ui-<env>``, when that service exists; any other error reading it stops
 the command. It needs ``BUCKET_NAME`` too, and a template.
 
+Where that page exists, ``user add`` also admits the address to it in IAP
+(``roles/iap.httpsResourceAccessor`` on the service, for that address only), after
+every check and before the secrets and the user: with no access nothing is
+created. ``--dry-run`` names the access and gives none. Nothing here removes it.
+
 ``welcome publish <file> [--dry-run]`` writes that template, shared by the
 environments, under ``gs://$BUCKET_NAME/welcome/``: the first line of the file is
 the title, the rest the text, read with the ``TTS_VOICE`` of
@@ -602,10 +607,11 @@ def parse_args(argv):
     user_commands = user.add_subparsers(dest="user_command", required=True)
     add_command = user_commands.add_parser(
         "add",
-        help="create a user and show their feed address and sending token once",
+        help="create a user, give them the web page and show their feed address and sending token once",
         description=(
-            "Create a user of the environment and print the feed address and the sending token once: "
-            "they cannot be read again. Runbook: infra/users.md."
+            "Create a user of the environment, admit the address to its web page in IAP, where there "
+            "is one, and print the feed address and the sending token once: they cannot be read again. "
+            "Runbook: infra/users.md."
         ),
     )
     add_command.add_argument("address", help="the address of the user's Google account")
@@ -775,6 +781,27 @@ def page_address(env: str, config: Config, run) -> tuple[str | None, str]:
     return (url, "") if url else (None, "no address")
 
 
+def admit(address: str, service: str, config: Config, run) -> str:
+    """Admit ``address`` to the page in IAP (#267); returns the reason it failed, or ''.
+
+    Safe to repeat. ``--condition=None`` and ``--quiet`` keep ``gcloud`` from asking;
+    its output lists the whole policy, so it is never printed.
+    """
+    argv = [
+        "gcloud", "iap", "web", "add-iam-policy-binding",
+        "--project", config.project,
+        "--region", config.region,
+        "--resource-type=cloud-run",
+        f"--service={service}",
+        f"--member=user:{address}",
+        "--role=roles/iap.httpsResourceAccessor",
+        "--condition=None",
+        "--quiet",
+    ]
+    result = gcloud(run, argv)
+    return error_line(result.stderr) if result.returncode != 0 else ""
+
+
 def welcome_publish(args, config: Config, build_clients) -> int:
     try:
         parsed = welcome.parse(Path(args.file).read_text(encoding="utf-8"))
@@ -839,10 +866,28 @@ def user_add(args, config: Config, build_clients, run) -> int:
     except welcome.NoTemplate as error:
         print(f"linkcast-ctl: {error}: publish it first with `linkcast-ctl welcome publish`", file=sys.stderr)
         return 1
+    page_service = f"linkcast-ui-{env}"
     if args.dry_run:
         extra = f", and write new versions of {', '.join(secrets_of.values())}" if secrets_of else ""
         print(f"Dry run: would create a user in users of {env}{extra}.")
+        if page:
+            print(f"Dry run: would give the address access to the page ({page_service}).")
+        else:
+            print(f"No access to a web page would be given: {env} has none.")
         return 0
+
+    # Before the secrets and the user: with no access nothing is created, and the command runs again.
+    opened = ""
+    if page:
+        reason = admit(address, page_service, config, run)
+        if reason:
+            print(
+                f"linkcast-ctl: could not give access to {page_service} ({reason}). No user was created: "
+                "run the same command again.",
+                file=sys.stderr,
+            )
+            return 1
+        opened = " The address can already open the page."
 
     tokens = {field: users.new_token() for field in ("feed_token", "sending_token", *secrets_of)}
     for field, name in secrets_of.items():
@@ -850,7 +895,7 @@ def user_add(args, config: Config, build_clients, run) -> int:
         if reason:
             print(
                 f"linkcast-ctl: could not write the secret {name} ({reason}). No user was created: "
-                "run the same command again.",
+                f"run the same command again.{opened}",
                 file=sys.stderr,
             )
             return 1
@@ -860,10 +905,12 @@ def user_add(args, config: Config, build_clients, run) -> int:
         welcome.create_user(database, bucket, env, address, hashes, page, datetime.now(timezone.utc))
     except Exception as error:  # noqa: BLE001 - no entry: the same command runs again
         if isinstance(error, Conflict):
-            print(f"linkcast-ctl: {exists}", file=sys.stderr)
+            # With the access given, "nothing changed" would not be true.
+            told = f"a user with this address exists already; no user was created.{opened}" if opened else exists
+            print(f"linkcast-ctl: {told}", file=sys.stderr)
         else:
             print(
-                f"linkcast-ctl: could not create the user ({type(error).__name__}). Run the same command again.",
+                f"linkcast-ctl: could not create the user ({type(error).__name__}). Run the same command again.{opened}",
                 file=sys.stderr,
             )
         return 1
@@ -872,6 +919,10 @@ def user_add(args, config: Config, build_clients, run) -> int:
     print(f"  sending token: {tokens['sending_token']}")
     if secrets_of:
         print(f"The service tokens are new versions of {', '.join(secrets_of.values())}; they are not shown.")
+    if page:
+        print(f"The address can open the page ({page_service}).")
+    else:
+        print(f"No access to a web page was given: {env} has none.")
     return 0
 
 

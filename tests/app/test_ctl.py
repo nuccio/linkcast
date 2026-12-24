@@ -1601,6 +1601,9 @@ class UserDatabase:
         return Batch()
 
 
+POLICY = "bindings:\n- members:\n  - user:other@example.com\n"
+
+
 class Cloud:
     """``gcloud``: the addresses of the services and the versions of the secrets."""
 
@@ -1611,6 +1614,8 @@ class Cloud:
         self.bucket = add_template(WelcomeBucket())
         # What describing the web page answers: its address, or an error line.
         self.page, self.page_error = PAGE, ""
+        # What admitting an address in IAP answers: an error text makes it fail.
+        self.access_error, self.accesses = "", []
 
     def run(self, argv, input=None, **options):
         self.argv.append(argv)
@@ -1621,6 +1626,13 @@ class Cloud:
                     return subprocess.CompletedProcess(argv, 1, "", self.page_error)
                 url = self.page
             return subprocess.CompletedProcess(argv, 0, json.dumps({"status": {"url": url}}), "")
+        if argv[1:4] == ["iap", "web", "add-iam-policy-binding"]:
+            if self.access_error:
+                return subprocess.CompletedProcess(argv, 1, "", self.access_error)
+            self.order.append("access")
+            self.accesses.append(argv)
+            # gcloud prints the whole policy, with the addresses of the others.
+            return subprocess.CompletedProcess(argv, 0, POLICY, "Updated IAM policy.")
         assert argv[1:4] == ["secrets", "versions", "add"] and "--data-file=-" in argv
         if argv[4] in self.fail:
             return subprocess.CompletedProcess(argv, 1, "", "ERROR: permission denied")
@@ -1682,7 +1694,7 @@ def test_the_maintainer_gets_the_service_tokens_written_before_the_entry_and_nev
     entry = entry_of(cloud)
     assert entry["service_feed_token"] == user_entries.hash_token(service_feed)
     assert entry["service_sending_token"] == user_entries.hash_token(service_send)
-    assert cloud.order == ["secret", "secret", "entry"]
+    assert cloud.order == ["access", "secret", "secret", "entry"]
     for token in (service_feed, service_send):
         assert token not in captured.out + captured.err and "\n" not in token
     values = [service_feed, service_send, *printed_tokens(captured.out)]
@@ -1818,6 +1830,71 @@ def test_user_add_run_again_after_a_failed_copy_works(cloud, capsys):
     cloud.bucket.fail = set()
     assert cloud.main("user", "add", PERSON, "--env", "dev") == 0
     assert len(cloud.database.documents) == 1 and len(cloud.database.links) == 1
+
+
+def test_user_add_admits_the_address_in_the_page_and_in_nothing_else(cloud, capsys):
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 0
+    assert cloud.accesses == [[
+        "gcloud", "iap", "web", "add-iam-policy-binding",
+        "--project", "proj-x", "--region", "europe-west1",
+        "--resource-type=cloud-run", "--service=linkcast-ui-dev",
+        f"--member=user:{ADDRESS}", "--role=roles/iap.httpsResourceAccessor",
+        "--condition=None", "--quiet",
+    ]]
+    assert cloud.order == ["access", "entry"]
+    captured = capsys.readouterr()
+    assert "can open the page (linkcast-ui-dev)" in captured.out
+    assert "other@example.com" not in captured.out + captured.err
+
+
+def test_user_add_with_no_access_creates_nothing(cloud, capsys):
+    cloud.access_error = "ERROR: (gcloud.iap.web.add-iam-policy-binding) INVALID_ARGUMENT: no such account\nsecond line\n"
+    assert cloud.main("user", "add", PERSON, "--env", "dev", "--service-tokens") == 1
+    captured = capsys.readouterr()
+    assert "INVALID_ARGUMENT" in captured.err and len(captured.err.strip().splitlines()) == 1
+    assert "can already open" not in captured.err and captured.out == ""
+    assert cloud.database.documents == {} and cloud.secrets == {} and cloud.bucket.writes == []
+    cloud.access_error = ""
+    assert cloud.main("user", "add", PERSON, "--env", "dev", "--service-tokens") == 0
+
+
+@pytest.mark.parametrize("failure", ["secret", "copy", "exists"])
+def test_a_failure_after_the_access_says_that_the_page_is_open_to_the_address(cloud, capsys, monkeypatch, failure):
+    if failure == "secret":
+        cloud.fail = {"linkcast-api-secret-dev"}
+    elif failure == "copy":
+        cloud.bucket.fail = {".mp3"}
+    else:
+        cloud.main("user", "add", PERSON, "--env", "dev")
+        monkeypatch.setattr(UserRef, "get", lambda self, **options: FakeDocumentSnapshot(None))
+        capsys.readouterr()
+    assert cloud.main("user", "add", PERSON, "--env", "dev", "--service-tokens") == 1
+    assert "The address can already open the page" in capsys.readouterr().err
+
+
+def test_user_add_with_no_page_gives_no_access_and_says_so(cloud, capsys):
+    cloud.page_error = NOT_FOUND
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 0
+    assert cloud.accesses == []
+    assert "No access to a web page was given: dev has none." in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("page_error, line", [
+    ("", "would give the address access to the page (linkcast-ui-dev)"),
+    (NOT_FOUND, "No access to a web page would be given: dev has none."),
+])
+def test_user_add_dry_run_names_the_access_and_gives_none(cloud, capsys, page_error, line):
+    cloud.page_error = page_error
+    assert cloud.main("user", "add", PERSON, "--env", "dev", "--dry-run") == 0
+    assert line in capsys.readouterr().out
+    assert cloud.accesses == []
+
+
+def test_user_add_of_a_user_that_exists_gives_no_access(cloud):
+    cloud.main("user", "add", PERSON, "--env", "dev")
+    cloud.accesses.clear()
+    assert cloud.main("user", "add", PERSON, "--env", "dev") == 1
+    assert cloud.accesses == []
 
 
 def test_user_add_needs_the_feed_bucket(cloud, capsys):

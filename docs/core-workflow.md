@@ -11,7 +11,7 @@ Every responsibility has one owner.
 | Responsibility | Owner |
 |---|---|
 | Start: receive a link and start its run, new or retried | `linkcast-entry-<env>` |
-| Who may open the web page | IAP |
+| Who may open the web page | IAP; the maintainer admits accounts, by hand or with `linkcast-ctl user add` |
 | Who the user of a request of the page is (the signed identity of IAP); regeneration of their tokens | `linkcast-ui-api-<env>` |
 | Creation of a user with their welcome episode (#267) | `linkcast.welcome`, called by `linkcast-ui-api-<env>` at the first sign-in and by `linkcast-ctl user add` |
 | The web page: texts, date format, check that an action comes from the page | `linkcast-ui-<env>` |
