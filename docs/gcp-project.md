@@ -10,7 +10,7 @@
 
 - Every deployed resource of an environment ends in `-dev` or `-prod`.
 - Every object path in the pipeline bucket and in the feed bucket starts with `dev/` or `prod/`, except the template of the welcome episode, under `welcome/` of the feed bucket (#267): one per environment.
-- Each environment has its own project, so its own Firestore (`users`, `links`, `daily_limits`, `digest_links`, `settings`), BigQuery table `linkcast.step_runs`, two buckets and Artifact Registry images. Documents keep the `environment` field and the user id keeps the `<env>-` prefix.
+- Each environment gets its own project, so its own Firestore (`users`, `links`, `daily_limits`, `digest_links`, `settings`), BigQuery table `linkcast.step_runs`, two buckets and Artifact Registry images. Documents keep the `environment` field and the user id keeps the `<env>-` prefix.
 
 Storage permissions are limited to the folder of the environment by IAM conditions. Firestore and BigQuery permissions are not limited within a project.
 

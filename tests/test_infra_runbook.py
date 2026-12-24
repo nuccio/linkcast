@@ -174,6 +174,9 @@ def identifier_problems(body: str) -> list[str]:
             problems.append(f"feed token: {match}")
     if re.search(BILLING_ACCOUNT_PATTERN, body):
         problems.append("billing account")
+    # The form of the id that infra/terraform.md generates for prod.
+    for match in re.findall(r"linkcast-prod-[0-9a-f]{6}", body):
+        problems.append(f"project id: {match}")
     stripped = re.sub(r"https?://\S+", "", body)
     if re.search(r"[A-Za-z0-9_-]{32,}", stripped):
         problems.append("token-like string")
@@ -205,6 +208,13 @@ def test_no_identifiers_in_the_terraform_files(path):
 def test_the_billing_account_check_catches_an_account():
     assert "billing account" in identifier_problems('BILLING_ACCOUNT="01ABCD-234EF5-6789AB"\n')
     assert identifier_problems('BILLING_ACCOUNT="<BILLING_ACCOUNT>"\n') == []
+
+
+def test_the_project_id_check_catches_an_id_of_the_generated_form():
+    real = "linkcast-" + "prod-" + "a1b2c3"
+    for body in (f'project = "{real}"\n', f'NEW_ID="{real}"\n'):
+        assert f"project id: {real}" in identifier_problems(body)
+    assert identifier_problems('NEW_ID="linkcast-prod-$(openssl rand -hex 3)"\n') == []
 
 
 def test_identifier_check_fails_on_real_looking_values():

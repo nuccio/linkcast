@@ -10,7 +10,7 @@ Fixes go to `main`. Older commits are not patched.
 
 ## What the service holds
 
-LinkCast runs on a personal GCP project. The feed service already serves a private bucket behind the feed token. It holds:
+LinkCast runs on personal GCP projects, one for each environment. The feed service already serves a private bucket behind the feed token. It holds:
 
 - the links and briefs sent by the digest, the texts of the articles, extracted and processed, and the MP3 files, in Firestore and Cloud Storage;
 - the title and the source of each article, in Firestore with its link (#15);

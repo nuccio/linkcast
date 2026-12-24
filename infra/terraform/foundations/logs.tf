@@ -5,11 +5,12 @@
 resource "google_logging_project_exclusion" "request_log" {
   project = var.project_id
   name    = "linkcast-request-log"
-  filter  = <<-END
+  filter = trimspace(<<-END
     resource.type="cloud_run_revision"
     resource.labels.service_name="linkcast-feed-${var.environment}"
     log_id("run.googleapis.com/requests")
   END
+  )
 
   depends_on = [google_project_service.api]
 }
@@ -18,12 +19,13 @@ resource "google_logging_project_exclusion" "request_log" {
 resource "google_logging_project_exclusion" "ui_address" {
   project = var.project_id
   name    = "linkcast-ui-address"
-  filter  = <<-END
+  filter = trimspace(<<-END
     resource.type="cloud_run_revision"
     resource.labels.service_name="linkcast-ui-${var.environment}"
     log_id("run.googleapis.com/requests")
     httpRequest.requestUrl=~"url(=|%3D)"
   END
+  )
 
   depends_on = [google_project_service.api]
 }

@@ -4,7 +4,7 @@
 
 **Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards. The help needs no variables and touches nothing.
 
-**`--env prod` waits for the release step of #274.** `prod` has a project of its own, and the tool still takes the project from the `gcp.env` of `dev`.
+**`--env prod` waits for the release step of #274.** `prod` gets a project of its own, and the tool still takes the project from the `gcp.env` of `dev`.
 
 **Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `gcp.env` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME` (the line is in "Loading the variables" of [setup.md](setup.md#loading-the-variables)).
 

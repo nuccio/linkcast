@@ -45,7 +45,7 @@ The only angle-bracket placeholders left are in prose, where a value is typed in
 
 ## Environments
 
-Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. `prod` has a GCP project of its own: its foundations are created with Terraform ([terraform.md](terraform.md)), and its services come in a later step of #274. Do not run the commands of this runbook for `prod`.
+Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. `prod` gets a GCP project of its own: its foundations are created with Terraform ([terraform.md](terraform.md)), and its services come in a later step of #274. Do not run the commands of this runbook for `prod`.
 
 ## Choices of the design
 

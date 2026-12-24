@@ -1,6 +1,6 @@
 # Runbook: the `prod` project with Terraform
 
-`prod` has a GCP project of its own (#274). This runbook creates its foundations (#276): APIs, buckets, Firestore, BigQuery, Artifact Registry, service accounts and their grants, two secrets with no value, two log exclusions and a budget. It creates no service. `dev` is not touched: it stays with [setup.md](setup.md).
+`prod` gets a GCP project of its own (#274). This runbook creates its foundations (#276): APIs, buckets, Firestore, BigQuery, Artifact Registry, service accounts and their grants, two secrets with no value, two log exclusions and a budget. It creates no service. `dev` is not touched: it stays with [setup.md](setup.md).
 
 **Only the maintainer runs it**, from their own terminal, logged in with `gcloud` as the owner of the project. Sessions only format and validate the code. They never run `plan` or `apply`.
 
@@ -72,10 +72,11 @@ Free. **The id can never be used again, not even after a deletion.**
 
 ```bash
 set -a; source infra/terraform/prod/gcp.env; source config/prod.env; set +a
+echo "$PROJECT_ID"
 gcloud projects create "$PROJECT_ID" --name="LinkCast prod"
 ```
 
-Expected: `Create in progress`, then `finished successfully`. If the id is taken, delete the file and repeat from step 2. Go back: `gcloud projects delete "$PROJECT_ID"`.
+Expected: the id of `prod`, then `Create in progress` and `finished successfully`. If the id is taken, delete the file and repeat from step 2. Go back: `gcloud projects delete "$PROJECT_ID"`.
 
 ### 4. Enable the two APIs that Terraform needs to start
 
@@ -100,10 +101,11 @@ Expected: one line. If there are more, the next block takes the first: correct t
 ```bash
 grep -q '^BILLING_ACCOUNT=' infra/terraform/prod/gcp.env || printf 'BILLING_ACCOUNT="%s"\n' "$(gcloud billing accounts list --filter=open=true --limit=1 --format='value(name.basename())' --billing-project "$PROJECT_ID")" >> infra/terraform/prod/gcp.env
 set -a; source infra/terraform/prod/gcp.env; source config/prod.env; set +a
+echo "$PROJECT_ID"
 tail -n 1 infra/terraform/prod/gcp.env
 ```
 
-Expected: `BILLING_ACCOUNT=` with three groups of six characters. If it is empty, type it in the file and load it again with the middle line.
+Expected: the id of `prod`, then `BILLING_ACCOUNT=` with three groups of six characters. If it is empty, type it in the file and load it again with the line that starts with `set -a`.
 
 ### 6. Link the billing account
 
@@ -167,10 +169,11 @@ cd ~/Dev/LinkCast
 git switch main && git pull --ff-only
 git status --short
 set -a; source infra/terraform/prod/gcp.env; source config/prod.env; set +a
+echo "$PROJECT_ID"
 cd infra/terraform/prod
 ```
 
-Expected: `main` is up to date, and `git status --short` prints nothing.
+Expected: `main` is up to date, `git status --short` prints nothing, and the last line is the id of `prod`.
 
 ### 2. Prepare Terraform
 
@@ -194,7 +197,7 @@ Expected: `Plan: 45 to add, 0 to change, 0 to destroy.` Look for:
 
 - [ ] `0 to destroy`, and nothing to change.
 - [ ] Every `project` is the id of `prod`.
-- [ ] Every location is `europe-west1`.
+- [ ] Every location is `europe-west1`; the two buckets show it in capitals, `EUROPE-WEST1`.
 - [ ] No service account has `agent` in its name.
 - [ ] No `google_secret_manager_secret_version`.
 
@@ -229,14 +232,34 @@ What was created stays, and the state records it. Repeat blocks 3 and 4 of "Crea
 | Service account "does not exist" | A new account takes a moment to be visible | The same |
 | `401`, invalid credentials | The token expired, or `gcloud` is not logged in | `gcloud auth login`, then blocks 3 and 4 |
 | `403` on the budget | Your account does not administer the billing account, or the billing project is wrong | Check the last line of the file. Then open an issue |
-| `409` on a bucket | The name is taken by someone else | Change that name in the file, load it again, then blocks 3 and 4 |
+| `409` on a bucket | The name is taken by someone else | Change that name in the file, then blocks 3 and 4 |
 | `Saved plan is stale` | Something changed after the plan | Blocks 3 and 4 |
 | `Error acquiring the state lock` | An earlier run was interrupted | Make sure no other run is open, then `terraform force-unlock` with the id in the message, preceded by the token as in the other blocks |
 
 ## Going back
 
 - **A small mistake:** a PR corrects the code, then blocks 3 and 4. The buckets and Firestore refuse to be deleted.
-- **Everything, while `prod` is empty:** `gcloud projects delete "$PROJECT_ID"`. It also removes the state. You can restore the project for 30 days with `gcloud projects undelete "$PROJECT_ID"`, then link the billing account again. A fresh start needs a new id. Delete the budget by hand in the console: it belongs to the billing account, not to the project.
+- **Everything, while `prod` is empty:** delete the project. It also removes the state. First load the values of `prod` and look at the id:
+
+  ```bash
+  cd ~/Dev/LinkCast
+  set -a; source infra/terraform/prod/gcp.env; source config/prod.env; set +a
+  echo "$PROJECT_ID"
+  ```
+
+  Expected: the id of `prod`. **If it is another id, or empty, stop:** the next command would delete that project. Only then:
+
+  ```bash
+  gcloud projects delete "$PROJECT_ID"
+  ```
+
+  You can restore the project for 30 days: run the first block again, check the id, then:
+
+  ```bash
+  gcloud projects undelete "$PROJECT_ID"
+  ```
+
+  Then link the billing account again. A fresh start needs a new id. Delete the budget by hand in the console: it belongs to the billing account, not to the project.
 - **A damaged state:** the bucket keeps the earlier versions.
 
 ## Changing a version
