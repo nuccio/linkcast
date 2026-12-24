@@ -46,6 +46,13 @@ Where that page exists, ``user add`` also admits the address to it in IAP
 (``roles/iap.httpsResourceAccessor`` on the service, for that address only), after
 every check and before the secrets and the user: with no access nothing is
 created. ``--dry-run`` names the access and gives none. Nothing here removes it.
+There, without ``--service-tokens``, it prints the invitation email of
+``invitation_it.txt`` (#269) with the address of the page, the feed address and
+the sending token, and copies it with ``pbcopy``; the maintainer sends it.
+
+For an active user who cannot open the page yet, ``user add`` only gives the
+access, with no email: the tokens cannot be read again. It reads the policy of
+the page with ``gcloud`` and never prints it. A revoked user is refused.
 
 ``welcome publish <file> [--dry-run]`` writes that template, shared by the
 environments, under ``gs://$BUCKET_NAME/welcome/``: the first line of the file is
@@ -127,6 +134,8 @@ VOICE_NAME = "TTS_VOICE"
 MODEL_ID = re.compile(r"[a-z0-9][a-z0-9.-]{0,63}")
 CONFIG_DIR = Path(__file__).resolve().parents[2] / "config"
 INGRESS_ANNOTATION = "run.googleapis.com/ingress"
+ACCESS_ROLE = "roles/iap.httpsResourceAccessor"
+INVITATION = Path(__file__).with_name("invitation_it.txt")
 TEST_EPISODE = "test-episode.mp3"
 SHOWN = 20
 
@@ -611,6 +620,8 @@ def parse_args(argv):
         description=(
             "Create a user of the environment, admit the address to its web page in IAP, where there "
             "is one, and print the feed address and the sending token once: they cannot be read again. "
+            "With a page and without --service-tokens they come in an invitation email, copied to the "
+            "clipboard. For an active user who cannot open the page, only give the access. "
             "Runbook: infra/users.md."
         ),
     )
@@ -794,12 +805,94 @@ def admit(address: str, service: str, config: Config, run) -> str:
         "--resource-type=cloud-run",
         f"--service={service}",
         f"--member=user:{address}",
-        "--role=roles/iap.httpsResourceAccessor",
+        f"--role={ACCESS_ROLE}",
         "--condition=None",
         "--quiet",
     ]
     result = gcloud(run, argv)
     return error_line(result.stderr) if result.returncode != 0 else ""
+
+
+def has_access(address: str, service: str, config: Config, run) -> tuple[bool | None, str]:
+    """Whether the policy of the page admits ``address``; None with the reason when unknown.
+
+    The policy lists other people, so it is never printed.
+    """
+    argv = [
+        "gcloud", "iap", "web", "get-iam-policy",
+        "--project", config.project,
+        "--region", config.region,
+        "--resource-type=cloud-run",
+        f"--service={service}",
+        "--format=json",
+        "--quiet",
+    ]
+    result = gcloud(run, argv)
+    if result.returncode != 0:
+        return None, error_line(result.stderr)
+    try:
+        members = [
+            member.lower()
+            for binding in json.loads(result.stdout).get("bindings", [])
+            if binding.get("role") == ACCESS_ROLE
+            for member in binding.get("members", [])
+        ]
+    except (ValueError, AttributeError, TypeError):
+        return None, "gcloud did not return a policy"
+    return f"user:{address}" in members, ""
+
+
+def existing_user(args, address: str, config: Config, run) -> int:
+    """A user who is there and active: give the access to the page if it is missing, nothing else (#269)."""
+    exists = "a user with this address exists already"
+    service = f"linkcast-ui-{args.env}"
+    page = ""
+    if not args.service_tokens:
+        page, reason = page_address(args.env, config, run)
+        if page is None:
+            print(f"linkcast-ctl: could not read the address of {service} ({reason})", file=sys.stderr)
+            return 1
+    if not page:
+        print(f"linkcast-ctl: {exists}; nothing changed", file=sys.stderr)
+        return 1
+    admitted, reason = has_access(address, service, config, run)
+    if admitted is None:
+        print(
+            f"linkcast-ctl: {exists}, and who can open {service} could not be read ({reason}); nothing changed",
+            file=sys.stderr,
+        )
+        return 1
+    if admitted:
+        print(f"A user with this address exists already and can open the page ({service}); nothing changed.")
+        return 0
+    if args.dry_run:
+        print(f"Dry run: {exists}: would give the address access to the page ({service}) and change nothing else.")
+        return 0
+    reason = admit(address, service, config, run)
+    if reason:
+        print(
+            f"linkcast-ctl: could not give access to {service} ({reason}). Nothing changed: "
+            "run the same command again.",
+            file=sys.stderr,
+        )
+        return 1
+    print(f"A user with this address exists already. Gave the address access to the page ({service}).")
+    print("Nothing else changed. No email: the feed address and the sending token cannot be read again.")
+    return 0
+
+
+def send_invitation(text: str, run) -> None:
+    """Print the email and copy it; the text goes on the standard input of ``pbcopy`` only."""
+    print()
+    print(text)
+    try:
+        failed = run(["pbcopy"], input=text, capture_output=True, encoding="utf-8", check=False).returncode != 0
+    except OSError:
+        failed = True
+    if failed:
+        print("linkcast-ctl: could not copy the email to the clipboard: copy it from above", file=sys.stderr)
+    else:
+        print("The email is in the clipboard.")
 
 
 def welcome_publish(args, config: Config, build_clients) -> int:
@@ -847,9 +940,12 @@ def user_add(args, config: Config, build_clients, run) -> int:
     clients = build_clients(config)
     database = clients.firestore
     exists = "a user with this address exists already; nothing changed"
-    if users.reference(database, env, address).get().exists:
-        print(f"linkcast-ctl: {exists}", file=sys.stderr)
-        return 1
+    found = users.reference(database, env, address).get()
+    if found.exists:
+        if found.to_dict().get("state") != "active":
+            print("linkcast-ctl: the user with this address is revoked; nothing changed", file=sys.stderr)
+            return 1
+        return existing_user(args, address, config, run)
     service = f"linkcast-feed-{env}"
     description, reason = describe(service, config, run)
     url = ((description or {}).get("status") or {}).get("url")
@@ -872,9 +968,14 @@ def user_add(args, config: Config, build_clients, run) -> int:
         print(f"Dry run: would create a user in users of {env}{extra}.")
         if page:
             print(f"Dry run: would give the address access to the page ({page_service}).")
+            if not args.service_tokens:
+                print("Dry run: would prepare the invitation email.")
         else:
             print(f"No access to a web page would be given: {env} has none.")
         return 0
+
+    # Read before anything changes: the tokens cannot be read again.
+    invitation = INVITATION.read_text(encoding="utf-8") if page and not args.service_tokens else ""
 
     # Before the secrets and the user: with no access nothing is created, and the command runs again.
     opened = ""
@@ -914,9 +1015,17 @@ def user_add(args, config: Config, build_clients, run) -> int:
                 file=sys.stderr,
             )
         return 1
-    print(f"Created a user of {env}. These two values are shown once and cannot be read again.")
-    print(f"  feed address:  {url}/feed/{tokens['feed_token']}/feed.xml")
-    print(f"  sending token: {tokens['sending_token']}")
+    feed_address = f"{url}/feed/{tokens['feed_token']}/feed.xml"
+    if invitation:
+        print(f"Created a user of {env}. Send them this email: its values are shown once and cannot be read again.")
+        send_invitation(
+            invitation.format(page_address=page, feed_address=feed_address, sending_token=tokens["sending_token"]),
+            run,
+        )
+    else:
+        print(f"Created a user of {env}. These two values are shown once and cannot be read again.")
+        print(f"  feed address:  {feed_address}")
+        print(f"  sending token: {tokens['sending_token']}")
     if secrets_of:
         print(f"The service tokens are new versions of {', '.join(secrets_of.values())}; they are not shown.")
     if page:

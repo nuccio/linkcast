@@ -19,7 +19,8 @@
 # show|set, watch and user limit need only PROJECT_ID; user add needs PROJECT_ID,
 # REGION and BUCKET_NAME; welcome publish needs PROJECT_ID and BUCKET_NAME. The login is the gcloud login of
 # the owner (a worker session: its impersonated Application Default Credentials).
-# user add also admits the address to the web page in IAP, where there is one.
+# user add also admits the address to the web page in IAP, where there is one, and there
+# prints an invitation email and copies it with pbcopy (not with --service-tokens).
 # Runbook: infra/ctl.md.
 set -euo pipefail
 
