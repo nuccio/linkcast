@@ -159,6 +159,11 @@ def test_the_parts_are_in_order(page):
     texts = page.texts
     parts = [
         "Tune in to what's worth reading.",
+        "Hear it first.",
+        "You choose twice.",
+        "Something catches your eye",
+        "You hear what it's about",
+        "Now you can tell",
         "A few seconds",
         "A few minutes",
         "All the time it deserves",
@@ -215,6 +220,12 @@ def test_there_is_no_form_cookie_or_storage(page):
 
 def test_the_page_asks_for_no_choice(page):
     assert not [a for tag, a in page.tags if tag == "button" and "data-choice" in a]
+
+
+def test_the_choice_is_told_in_three_ordered_steps(site):
+    html = (site / "index.html").read_text(encoding="utf-8")
+    (steps,) = re.findall(r'<ol class="steps">(.*?)</ol>', html, re.DOTALL)
+    assert steps.count("<li>") == 3
 
 
 def test_every_example_links_to_its_source(page):

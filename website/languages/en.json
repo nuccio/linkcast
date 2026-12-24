@@ -55,6 +55,15 @@
     "mark": "Two chain links that turn into sound waves",
     "text": "A good long read deserves your time, and there are more of them than you have hours. An episode introduces one article, so you can choose where to invest."
   },
+  "steps": {
+    "title": "You choose twice.",
+    "one_title": "Something catches your eye",
+    "one_text": "Send the link. You don't have to decide now whether it deserves an hour.",
+    "two_title": "You hear what it's about",
+    "two_text": "A few minutes later, a short episode is in your podcast app. Listen on a walk, in the car, while you cook.",
+    "three_title": "Now you can tell",
+    "three_text": "Worth it? Open the article and give it your time. If not, let it go: you know what it was about."
+  },
   "times": {
     "opening_title": "A few seconds",
     "opening": "The opening",
