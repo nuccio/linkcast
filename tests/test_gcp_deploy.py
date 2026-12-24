@@ -441,9 +441,10 @@ def test_agents_mode_builds_as_the_agents_account_with_no_api_call():
 
 def test_agents_mode_never_reads_the_feed_token_and_says_so():
     checks = function_body("step_checks")
-    secrets = checks.index("gcloud secrets versions access")
-    assert checks.index("if (( AGENTS )); then") < secrets
-    assert checks.index("else") < secrets
+    # The token is read in one function, called in the maintainer's mode only.
+    assert "gcloud secrets" not in checks
+    assert "  if (( ! AGENTS )); then\n    read_feed_token\n  fi" in checks
+    assert "WITH_TOKEN=1" in function_body("read_feed_token")
     assert "checks with the feed token skipped" in checks
     # Every line that uses the token sits inside a guard (four spaces or more).
     for line in checks.splitlines():
@@ -457,8 +458,9 @@ def test_agents_mode_never_reads_the_feed_token_and_says_so():
 
 def test_agents_mode_deploys_the_feed_service_with_no_invoker_flag():
     deploy = function_body("step_deploy")
-    assert "allow-unauthenticated" not in deploy
-    assert "AGENTS" not in deploy
+    # The flag is set in one place, inside the guard of the maintainer's mode.
+    assert deploy.count("allow-unauthenticated") == 1
+    assert "local invoker_args=()\n  if (( ! AGENTS )); then\n    invoker_args=(--allow-unauthenticated)\n  fi" in deploy
 
 
 def test_gcp_env_falls_back_to_the_main_checkout_in_a_worktree():

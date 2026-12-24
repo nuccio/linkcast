@@ -165,13 +165,13 @@ On the Mac, in your own terminal, logged in with `gcloud`, from the checkout. `c
 ./pipeline-deploy.sh --env dev
 ```
 
-Do not run it for `prod` yet: `prod` waits for the second PR of #288. To deploy only some parts, name them after the environment: `workflow`, `entry`, `ui-api`, `ui` or `step:<name>` (one of `extraction`, `rewrite`, `audio`, `mp3`, `feed`), for example `./pipeline-deploy.sh --env dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when a step image or an image of the web page is built, or the entry function is deployed (its deploy from source uses it). The rest of this section describes a run with no part, which deploys everything but the web page: its parts are deployed only when named, only to `dev` for now, after the steps of [ui.md](ui.md).
+For `prod`, follow [prod-deploy.md](prod-deploy.md), which gives the order. To deploy only some parts, name them after the environment: `workflow`, `entry`, `ui-api`, `ui` or `step:<name>` (one of `extraction`, `rewrite`, `audio`, `mp3`, `feed`), for example `./pipeline-deploy.sh --env dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when a step image or an image of the web page is built, or the entry function is deployed (its deploy from source uses it). The rest of this section describes a run with no part, which deploys everything but the web page: its parts are deployed only when named, only to `dev` for now, after the steps of [ui.md](ui.md).
 
-With the steps of "Pipeline 1" to "Pipeline 5" done, the first deploy of `dev` runs its real steps (`MOCK_STEPS` is empty in `config/dev/app.env`; `prod` keeps the mocks). The step services get `FEED_BUCKET`, `TTS_VOICE` and `GOOGLE_CLOUD_PROJECT` and a request timeout of 600 seconds (a step stops itself at `STEP_TIMEOUT_SECONDS`, 540 in `dev`). The script takes the latest `main`, asks you to type `deploy`, builds the one step image (shared by the five steps; the variable `STEP` chooses the module at deploy time) with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev/app.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then deletes the buckets that Google creates along the way: the Cloud Build source buckets and the regional logs bucket (named with the project number) after a run that built an image. The bucket `run-sources-<project id>-<region>` of the function's uploaded source stays, with the lifecycle rule of [agents-access.md](agents-access.md), as does the Artifact Registry repository `cloud-run-source-deploy` (the teardown removes both). In agents' mode the script asks for no `deploy`, runs only for `dev` from a clean checkout at `origin/main`, refuses unless `gcloud` impersonates `AGENT_SA`, builds as `AGENT_SA` with source and logs under `dev/build/` of `PIPELINE_BUCKET`, sets no invoker policy (so it updates only services that exist, except `ui-api` and `ui`, whose first deploy creates them, private). If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
+With the steps of "Pipeline 1" to "Pipeline 5" done, the first deploy of `dev` runs its real steps (`MOCK_STEPS` is empty in `config/dev/app.env` and `config/prod/app.env`). The step services get `FEED_BUCKET`, `TTS_VOICE` and `GOOGLE_CLOUD_PROJECT` and a request timeout of 600 seconds (a step stops itself at `STEP_TIMEOUT_SECONDS`, 540 in `dev`). The script takes the latest `main`, asks you to type `deploy`, builds the one step image (shared by the five steps; the variable `STEP` chooses the module at deploy time) with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev/app.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev`, then deletes the buckets that Google creates along the way: the Cloud Build source buckets and the regional logs bucket (named with the project number) after a run that built an image. The bucket `run-sources-<project id>-<region>` of the function's uploaded source stays, with the lifecycle rule of [agents-access.md](agents-access.md), as does the Artifact Registry repository `cloud-run-source-deploy` (the teardown removes both). In agents' mode the script asks for no `deploy`, runs only for `dev` from a clean checkout at `origin/main`, refuses unless `gcloud` impersonates `AGENT_SA`, builds as `AGENT_SA` with source and logs under `dev/build/` of `PIPELINE_BUCKET`, sets no invoker policy (so it updates only services that exist, except `ui-api` and `ui`, whose first deploy creates them, private). If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
 
 ## Pipeline 7: Let the workflow call the steps
 
-After the first deploy, once. The commands are for `dev`; the grants of `prod` come with its services, in a later step of #274:
+After the first deploy, once. The commands are for `dev`; for `prod` the script sets the grants itself ([prod-deploy.md](prod-deploy.md)):
 
 ```bash
 for step in extraction rewrite audio mp3 feed; do
@@ -225,69 +225,6 @@ Expected: `202` and the execution id. Within a few minutes:
 - [ ] Pages the extraction refuses end the run as `failed extraction: <reason>`, a permanent error (`422`) with no retry: `too short: <n> words` under 150 words (a short login page too), `too long: <n> characters` over 60,000, `paywalled` for a paywall page, `robots.txt disallows` when the site's `robots.txt` forbids the fetch (a `robots.txt` that times out or answers `5xx` does not stop the fetch: the step logs a warning with the host and goes on), `no article text` for a page that is not HTML or has no text to extract, `page too large` for a download over the size limit and `download failed: <status>` for a client error. A `5xx` or timeout of the download is transient (`503`) and is retried; after the retries are used up, the run can also end as `failed extraction: download unavailable: <status>`.
 - [ ] A rewrite failure shows as `failed rewrite: <reason>` with no article text: `rewrite has no body` and `rewrite blocked: RECITATION` (or `SAFETY`) are permanent (`422`, no fallback); an empty, truncated or unreadable answer, `429`, `5xx` and timeouts are `503` and are retried from the first request. `rewrite failed: HTTP 403` or `404` means the role or the model id is wrong: check "Pipeline 4" and `./linkcast-ctl.sh settings show --env dev`.
 - [ ] The model changes with no deploy: `./linkcast-ctl.sh settings set rewrite_model <model id> --env dev` ([ctl.md](ctl.md)).
-
-## Pipeline 9: Checks with mock steps
-
-These checks apply only to a deployment whose steps are all in `MOCK_STEPS`: `prod`. **They wait for the second PR of #288**, which deploys `prod` into its own project: run none of them before. The short example page, the mock lines in the `feed/` file and `mock_fail` only work with mock code; a mock run publishes no transcript. The real run of `dev` is checked in "Pipeline 8". The commands below are for `prod`: load its variables first (`set -a; source config/prod/gcp.env; source config/prod/app.env; set +a`).
-
-Read the address of the entry and send a link:
-
-```bash
-ENTRY_URL=$(gcloud run services describe linkcast-entry-prod --region="$REGION" --format='value(status.url)')
-API_SECRET=$(gcloud secrets versions access latest --secret="$API_SECRET_NAME")
-curl -s -X POST -H "Authorization: Bearer $API_SECRET" -H "Content-Type: application/json" -d '{"url":"https://example.com/skeleton","brief":"Skeleton test"}' "$ENTRY_URL/links"
-```
-
-The secret stays in the shell variable: do not echo it, and close the shell session when you have finished.
-
-Expected: `{"execution":"<execution id>"}` with status `202`. Set `EXECUTION` to that id, then:
-
-```bash
-bq query --use_legacy_sql=false "SELECT time, link_id, step, event, attempt, output FROM linkcast.step_runs WHERE execution = '$EXECUTION' ORDER BY time"
-gcloud storage ls "gs://$PIPELINE_BUCKET/prod/**"
-```
-
-Checks of the mock run:
-
-- [ ] There are seven files with the link id, one in each of `request/`, `extraction/`, `rewrite/`, `audio/`, `mp3/`, `feed/` and `outcome/`. The `feed/` file has six lines, the request line and one per step, in order, and the `outcome/` file says `processed`.
-- [ ] The tracking rows are `register` `done`, then `started` and `done` for each of the steps called (five), then `finish` `processed`.
-- [ ] In the console, the Firestore document of the link has `status` `processed` and `stage` `feed`.
-- [ ] A link with `mock_reject` in its URL has only the `request/` and `outcome/` files, and no step rows. Its rows are `register` `rejected` and `finish` `rejected`, and its `status` is `rejected`.
-- [ ] A link with `?mock_fail=rewrite:permanent` in its URL has files up to `extraction/`, plus `outcome/`, which says it failed at `rewrite`. It has a `failed` row for `rewrite`, and its `status` is `failed`.
-- [ ] Each step service has the limits of `config/prod/app.env`: maximum instances 1, for the revision and for the service, and concurrency 1. Expected for each of the five: `1`, `1` and `1`:
-
-  ```bash
-  for step in extraction rewrite audio mp3 feed; do
-    gcloud run services describe "linkcast-step-$step-prod" --region="$REGION" --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale",metadata.annotations."run.googleapis.com/maxScale",spec.template.spec.containerConcurrency)'
-  done
-  ```
-
-- [ ] The daily limit: the entry accepts `DAILY_EPISODE_LIMIT` links per calendar day in Rome (`20` in `config/prod/app.env`), counting the ones already sent today, and answers `429` with `{"error":"daily limit of 20 links reached"}` (for a user with no limit of their own, [users.md](users.md)) to the next, with no new execution. Send links until the first `429`:
-
-  ```bash
-  for n in $(seq 1 21); do curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer $API_SECRET" -H "Content-Type: application/json" -d '{"url":"https://example.com/limit","brief":"Limit test"}' "$ENTRY_URL/links"; done
-  ```
-
-  Expected: `202` lines, then `429` from the twenty-first link of the day on. In the console, the Firestore document `daily_limits/<user id>-<today>` has `count` `20`. The counter restarts the next day; to clear it earlier, run `./linkcast-ctl.sh reset limits --env prod` ([ctl.md](ctl.md)).
-- [ ] The entry runs one request at a time on one instance:
-
-  ```bash
-  gcloud run services describe linkcast-entry-prod --region="$REGION" --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale",metadata.annotations."run.googleapis.com/maxScale",spec.template.spec.containerConcurrency)'
-  ```
-
-  Expected: `1`, `1` and `1`: the maximum of the revision, the maximum of the service and the concurrency.
-- [ ] The token is required. A call with no `Authorization` header, and one with a wrong value, answer `401` with `{"error":"unauthorized"}`, start no execution and are not counted against the daily limit:
-
-  ```bash
-  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Content-Type: application/json" -d '{"url":"https://example.com/token","brief":"No token"}' "$ENTRY_URL/links"
-  curl -s -o /dev/null -w '%{http_code}\n' -X POST -H "Authorization: Bearer wrong" -H "Content-Type: application/json" -d '{"url":"https://example.com/token","brief":"Wrong token"}' "$ENTRY_URL/links"
-  ```
-
-  Expected: `401` twice. The daily counter of the user does not change.
-- [ ] Revocation: replace the sending service token as in [users.md](users.md), "A leaked token". The old value answers `401` and the new one `202`, with no deploy of the entry.
-- [ ] The budget with alerts of step 1 of [setup.md](setup.md#step-1-budget-with-alerts) exists (V4): it is the second safety net behind the daily limit.
-- [ ] Three links sent at once all end as `processed`. Some step rows may show a transient `failed` (`429`, step busy) followed by a `done`.
-- [ ] A link with `?mock_fail=audio:transient` has, for `audio`, a `started` and a `failed` (transient) row for attempt 1, then `started` and `done` for attempt 2. The run ends as `processed`.
 
 ## Sending links from the digest
 

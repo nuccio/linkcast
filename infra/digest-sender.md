@@ -4,7 +4,7 @@
 
 `scripts/send-link.sh` sends one link, with its brief, to `POST /links` of `linkcast-entry-<env>`, with your sending service token. **The maintainer runs this runbook by hand** on the Mac, from their own terminal. Sessions never run it, and never read the secret file: `.claude/settings.json` denies `Read(~/.config/linkcast/**)` to every session.
 
-The commands are for `dev`, where the steps are real and the daily limit is 50. For `prod` (limit 20), first run the loading line with `config/prod/app.env` (`set -a; source config/prod/gcp.env; source config/prod/app.env; set +a`), then run the same commands with `prod` in place of `dev` in the names and `--env prod` for the script. Nothing real is written in this repository: the secret and the address of the entry live only in `~/.config/linkcast/`.
+The commands are for `dev`, where the daily limit is 50. For `prod` (limit 10), write the two files with [prod-deploy.md](prod-deploy.md), steps 11 and 12, and use `--env prod` for the script. Nothing real is written in this repository: the secret and the address of the entry live only in `~/.config/linkcast/`.
 
 The script takes `url` and, optionally, `brief` (the brief is not spoken: it goes into the episode notes; without one, the entry starts the episode with an empty brief and the notes show the brief the rewrite step writes, #191), takes the environment from `--env dev|prod` (required), reads the secret from `~/.config/linkcast/api-secret-<env>` and the address from `~/.config/linkcast/entry-url-<env>`, and refuses to run when the secret file is missing, empty, inside a git working tree or has a mode other than `600`. It prints the status and the execution id on `202`; `400`, `401`, `429` and `503`, and any other status, give a one-line message and a non-zero exit code. It never retries or queues.
 
@@ -30,7 +30,7 @@ chmod 600 ~/.config/linkcast/api-secret-dev
 ## Digest 3: Entry address file
 
 ```bash
-gcloud run services describe linkcast-entry-dev --region="$REGION" --format='value(status.url)' > ~/.config/linkcast/entry-url-dev
+gcloud run services describe linkcast-entry-dev --project="$PROJECT_ID" --region="$REGION" --format='value(status.url)' > ~/.config/linkcast/entry-url-dev
 ```
 
 ## Digest 4: Check

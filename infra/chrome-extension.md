@@ -22,10 +22,10 @@ set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
 ```
 
 - [ ] Right-click the icon, choose "Options".
-- [ ] Copy the address for the extension from "Connections" and paste it into the first field. For `prod`, which has no page, read it with `gcloud`:
+- [ ] Copy the address for the extension from "Connections" and paste it into the first field. For `dev` it can also be read with `gcloud`:
 
 ```bash
-gcloud run services describe linkcast-entry-dev --region="$REGION" --format='value(status.url)' | pbcopy
+gcloud run services describe linkcast-entry-dev --project="$PROJECT_ID" --region="$REGION" --format='value(status.url)' | pbcopy
 ```
 
 - [ ] Paste your sending token into the second field. "Connections" shows it once; "Regenerate" gives a new one.

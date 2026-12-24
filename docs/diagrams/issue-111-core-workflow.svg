@@ -165,6 +165,6 @@
 <text x="971" y="1000.0" font-size="12.5" fill="#5f6368" text-anchor="start">each user</text>
 <use href="#linkcast" x="40" y="932" width="22" height="22"/>
 <text x="70" y="948" font-size="12.5" fill="#5f6368" text-anchor="start">External component made by the LinkCast project</text>
-<text x="40" y="974" font-size="12.5" fill="#5f6368" text-anchor="start">The web page runs in dev only.</text>
-<text x="40" y="992" font-size="12.5" fill="#5f6368" text-anchor="start">In prod the steps are mocks until its values are agreed.</text>
+<text x="40" y="974" font-size="12.5" fill="#5f6368" text-anchor="start">The web page runs in dev and prod.</text>
+<text x="40" y="992" font-size="12.5" fill="#5f6368" text-anchor="start">Every step is real in dev and prod.</text>
 </svg>

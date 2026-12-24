@@ -13,7 +13,9 @@
 # never used.
 # With no part it deploys everything but the web page; with parts, only those. The
 # web page parts, ui-api (the backend, deployed first) and ui, are deployed only
-# when named, and only to dev. The script never turns IAP on or off.
+# when named. The script never turns IAP on or off. For prod it also sets the
+# roles/run.invoker grants between the services and, after the page, gives the
+# backend its address (infra/prod-deploy.md).
 #
 # Agents' mode: dev only; it refuses unless gcloud impersonates AGENT_SA and holds
 # only the agents' Google account; it asks for no typed confirmation; it needs a clean
@@ -197,13 +199,11 @@ parse_args() {
   if (( AGENTS )); then
     [[ $ENVIRONMENT == "dev" ]] || die "agents' mode deploys dev only"
   fi
-  parse_parts "$ENVIRONMENT" "$@"
+  parse_parts "$@"
 }
 
 parse_parts() {
-  # Checks the parts before anything else runs; the first argument is the environment.
-  local env=$1
-  shift
+  # Checks the parts before anything else runs.
   local part name count=0
   if (( $# == 0 )); then
     DEPLOY_WORKFLOW=1
@@ -215,7 +215,6 @@ parse_parts() {
       workflow) DEPLOY_WORKFLOW=1 ;;
       entry) DEPLOY_ENTRY=1 ;;
       ui-api | ui)
-        [[ $env == "dev" ]] || die "the web page is deployed to dev only"
         if [[ $part == "ui" ]]; then DEPLOY_UI=1; else DEPLOY_UI_API=1; fi
         ;;
       step:*)
@@ -271,6 +270,9 @@ step_confirm() {
   fi
   if (( DEPLOY_UI )); then
       say "  - the frontend of the web page"
+  fi
+  if [[ $ENVIRONMENT == "prod" ]]; then
+    say "It sets the grants by which these services call each other (roles/run.invoker on each service)."
   fi
   say "It then runs the checks."
   if (( AGENTS )); then
@@ -514,6 +516,17 @@ fill_missing_urls() {
   done
 }
 
+grant_invoker() {
+  # For prod only (#288), maintainer's mode: who may call one service. Terraform
+  # leaves these grants to the services. Safe to repeat; nothing else is granted.
+  local service=$1 account=$2 who=$3
+  [[ $ENVIRONMENT == "prod" ]] && (( ! AGENTS )) || return 0
+  gcloud run services add-iam-policy-binding "$service" --region "$REGION" --project "$PROJECT_ID" \
+    --member="serviceAccount:${account}" --role=roles/run.invoker --quiet </dev/null >/dev/null 2>&1 \
+    || die "could not let $who call $service; wait a few minutes and run the same command again"
+  say "check ok: $who may call $service"
+}
+
 check_live_maxima() {
   # #174: read back both maxima of a service, the one of the live revision
   # (--max-instances) and the one of the service (--max), and die on a mismatch.
@@ -570,6 +583,7 @@ step_deploy() {
       --format='value(spec.template.spec.containerConcurrency)' 2>/dev/null) \
       || die "could not read the live concurrency of $step"
     [[ $concurrency == "$STEP_CONCURRENCY" ]] || die "the live concurrency of $step is not $STEP_CONCURRENCY"
+    grant_invoker "linkcast-step-${step}-${ENVIRONMENT}" "${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceaccount.com" "$WORKFLOW_SA"
     progress_done
   done
 
@@ -624,6 +638,7 @@ step_deploy() {
     deploy_ui_service ui-api "$UI_API_SA" /links \
       --clear-secrets \
       --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@PIPELINE_BUCKET=${PIPELINE_BUCKET}@FEED_BUCKET=${FEED_BUCKET}@ENTRY_URL=${entry_url}@IAP_AUDIENCE=${audience}@PAGE_URL=${page_url}@DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT}@GOOGLE_CLOUD_PROJECT=${PROJECT_ID}"
+    grant_invoker "linkcast-ui-api-${ENVIRONMENT}" "${UI_SA}@${PROJECT_ID}.iam.gserviceaccount.com" "$UI_SA"
   fi
   if (( DEPLOY_UI )); then
     local api_url feed_url entry_url description
@@ -635,10 +650,24 @@ step_deploy() {
       --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@API_URL=${api_url}@FEED_URL=${feed_url}@ENTRY_URL=${entry_url}"
     description=$(gcloud run services describe "linkcast-ui-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" 2>/dev/null) \
       || die "could not read the frontend"
+    local runbook="infra/ui.md"
+    [[ $ENVIRONMENT != "prod" ]] || runbook="infra/prod-deploy.md"
     if [[ $description == *"Iap Enabled: true"* ]]; then
       say "IAP is on for the frontend"
+      # IAP's own account calls the page; it exists once IAP has been turned on.
+      grant_invoker "linkcast-ui-${ENVIRONMENT}" "service-${PROJECT_NUMBER}@gcp-sa-iap.iam.gserviceaccount.com" "IAP"
     else
-      say "IAP is off for the frontend: see infra/ui.md"
+      say "IAP is off for the frontend: see $runbook"
+    fi
+    if [[ $ENVIRONMENT == "prod" ]]; then
+      # The backend reads the address of the page at its deploy, for the link of
+      # the welcome episode; before the page existed it had none.
+      local page_url
+      page_url=$(service_url "linkcast-ui-${ENVIRONMENT}")
+      gcloud run services update "linkcast-ui-api-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
+        --update-env-vars="PAGE_URL=${page_url}" </dev/null >"$LOGDIR/page-url.log" 2>&1 \
+        || die "could not give the backend the address of the page"
+      say "check ok: the backend has the address of the page"
     fi
   fi
 }

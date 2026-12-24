@@ -133,6 +133,8 @@ def test_deploy_script_has_no_real_identifier(monkeypatch):
             "run-sources-${PROJECT_ID}-${REGION}",
         },
     )
+    # The domain of IAP's own service account is no project id.
+    monkeypatch.setattr(runbook, "PROJECT_FORMS", runbook.PROJECT_FORMS | {"gcp-sa-iap"})
     assert runbook.identifier_problems(SCRIPT.read_text(encoding="utf-8")) == []
 
 
@@ -145,22 +147,21 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
         "FEED_TOKEN_SECRET", "API_SECRET_NAME",
         "FEED_SA", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "UI_SA", "UI_API_SA",
     ]
-    limits = {"dev": "50", "prod": "20"}  # decided by the maintainer on #14
+    limits = {"dev": "50", "prod": "10"}  # decided by the maintainer on #14 and #288
     for env in ("dev", "prod"):
         text = (REPO_ROOT / "config" / env / "app.env").read_text(encoding="utf-8")
         values = config_values(env)
         # Only dev has the account of the worker sessions (#233).
         assert list(values) == names + (["AGENT_SA"] if env == "dev" else [])
-        assert values["FEED_TITLE"] == {"dev": "LinkCast (dev)", "prod": "LinkCast"}[env]
+        assert values["FEED_TITLE"] == {"dev": "LinkCast (dev)", "prod": "LinkCast Pro"}[env]
         assert values["ENVIRONMENT"] == env
         assert values["REWRITE_MODEL"] == "gemini-3.8-flash"
         assert values["STEP_MAX_INSTANCES"] == "1"
-        assert values["STEP_CONCURRENCY"] == {"dev": "8", "prod": "1"}[env]
+        assert values["STEP_CONCURRENCY"] == {"dev": "8", "prod": "5"}[env]
         assert values["STEP_RETRY_WAIT_SECONDS"] == "5"
         assert values["DAILY_EPISODE_LIMIT"] == limits[env]
+        assert values["STEP_TIMEOUT_SECONDS"] == "540"
         assert runbook.identifier_problems(text) == []
-    prod = (REPO_ROOT / "config" / "prod" / "app.env").read_text(encoding="utf-8")
-    assert "agreed with the maintainer" in prod
 
 
 def test_runbook_has_no_identifiers_and_known_variables_only():
@@ -171,9 +172,7 @@ def test_runbook_has_no_identifiers_and_known_variables_only():
         assert not re.search(r"<[A-Z_]+>", block), block
         used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", block))
         assert used <= allowed, used - allowed
-    for needle in ("pipeline-deploy.sh --env dev", "mock_reject",
-                   "mock_fail=rewrite:permanent", "mock_fail=audio:transient"):
-        assert needle in body
+    assert "pipeline-deploy.sh --env dev" in body and "prod-deploy.md" in body
 
 
 def test_bigquery_schema_has_the_tracking_columns():
@@ -277,7 +276,7 @@ def test_usage_lists_the_parts_and_bad_parts_are_refused_before_any_gcloud_call(
     # The parts are checked in step_terminal, before the pull and before any gcloud call.
     terminal = code[code.index("step_terminal() {") : code.index("step_confirm() {")]
     assert 'parse_args "$@"' in terminal
-    assert 'parse_parts "$ENVIRONMENT" "$@"' in function("parse_args")
+    assert 'parse_parts "$@"' in function("parse_args")
     assert "gcloud" not in terminal.split('parse_args "$@"')[0].replace("gcloud; do", "")
     main = code[code.index("main() {") :]
     assert main.index("step_terminal") < main.index("step_checkout")
@@ -516,7 +515,7 @@ def test_the_removed_digest_reader_is_an_unknown_part_before_any_gcloud_call(env
         f'USAGE="{usage}"',
         f"AGENTS={agents}",
         parse_parts_body() + "\n}",
-        f"parse_parts {env} digest-reader",
+        "parse_parts digest-reader",
         "echo accepted",
     ])
     result = subprocess.run(["bash", "-c", program], capture_output=True, text=True, check=False)
@@ -533,8 +532,8 @@ def test_digest_max_items_is_the_cap_of_one_mcp_call_and_is_required():
     assert "DIGEST_MAX_ITEMS" in read_config[read_config.index("require_vars") :]
 
 
-def test_prod_mocks_the_five_steps():
-    assert config_values("prod")["MOCK_STEPS"] == "extraction,rewrite,audio,mp3,feed"
+def test_prod_runs_the_real_steps():
+    assert config_values("prod")["MOCK_STEPS"] == ""
 
 
 def test_workflow_calls_the_five_steps_in_order_and_each_output_is_the_next_input():
@@ -705,11 +704,11 @@ def test_metadata_is_saved_by_key():
 UI_PARTS = ["ui-api", "ui"]
 
 
-def test_the_web_page_is_deployed_only_on_request_and_only_to_dev():
+def test_the_web_page_is_deployed_only_on_request():
     usage = re.search(r'^USAGE="(.*)"$', script_code(), flags=re.MULTILINE).group(1)
     assert "[ui-api] [ui]" in usage
     body = parse_parts_body()
-    assert "ui-api | ui)" in body and "the web page is deployed to dev only" in body
+    assert "ui-api | ui)" in body and "dev only" not in body
     # The default run names no web page part.
     default = body[body.index("if (( $# == 0 ))") : body.index("for part in")]
     assert "DEPLOY_UI" not in default
@@ -723,7 +722,13 @@ def test_the_backend_is_deployed_before_the_frontend():
 
 def test_the_script_never_turns_iap_on_or_off_and_checks_both_addresses():
     code = script_code()
-    assert "--iap" not in code and "--no-iap" not in code and "iam-policy-binding" not in code
+    assert "--iap" not in code and "--no-iap" not in code
+    # The one grant of the script: an invoker of one service, for prod, never in agents' mode (#288).
+    assert code.count("iam-policy-binding") == 1
+    grant = function("grant_invoker")
+    assert "gcloud run services add-iam-policy-binding" in grant and "--role=roles/run.invoker" in grant
+    assert '[[ $ENVIRONMENT == "prod" ]] && (( ! AGENTS )) || return 0' in grant
+    assert "projects " not in grant and "allUsers" not in grant
     assert "Iap Enabled: true" in code
     assert 'deploy_ui_service ui-api "$UI_API_SA" /links' in code and 'deploy_ui_service ui "$UI_SA" /' in code
     body = function("deploy_ui_service")

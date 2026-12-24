@@ -1,5 +1,7 @@
 # Runbook: the web page behind IAP
 
+The commands here are for `dev`. For `prod`, follow [prod-deploy.md](prod-deploy.md): it turns IAP on before anyone is admitted, and admits the maintainer with `linkcast-ctl user add`.
+
 The web page of #15 (design #240) is two Cloud Run services of `dev`: `linkcast-ui-dev` serves the page behind [Identity-Aware Proxy](https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run) (IAP), `linkcast-ui-api-dev` is private and does the work. Each user sees and changes only their own links, and creates their user, with a [welcome episode](ctl.md#the-welcome-episode), at the first sign-in (#262, #267): the backend checks the identity that IAP signs. The accounts are `UI_SA` and `UI_API_SA` of `config/dev/app.env`. Each section says who runs it. Every command of the maintainer runs from the owner's terminal, at the root of the checkout on `main`. The deploy scripts and `linkcast-ctl.sh` need nothing loaded. The raw `gcloud` commands run after:
 
 ```bash

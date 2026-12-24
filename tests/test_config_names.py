@@ -147,10 +147,11 @@ def test_files_are_plain_name_value_lists(path):
             assert quoted, f"{path.name}:{number}: a value with spaces or <> is quoted"
 
 
-def test_the_title_with_spaces_is_quoted_in_dev():
+def test_the_title_with_spaces_is_quoted():
     assert 'FEED_TITLE="LinkCast (dev)"' in read(REPO_ROOT / "config" / "dev" / "app.env").splitlines()
     assert config("dev")["FEED_TITLE"] == "LinkCast (dev)"
-    assert config("prod")["FEED_TITLE"] == "LinkCast"
+    assert 'FEED_TITLE="LinkCast Pro"' in read(REPO_ROOT / "config" / "prod" / "app.env").splitlines()
+    assert config("prod")["FEED_TITLE"] == "LinkCast Pro"
 
 
 def test_gitignore_and_dockerignore_keep_gcp_env_out():
@@ -614,7 +615,7 @@ def test_gcp_deploy_reads_the_title_without_quotes_and_the_two_names(env, tmp_pa
     result = gcp_config(tmp_path, env, read(REPO_ROOT / "config" / env / "app.env"))
     assert result.returncode == 0, result.stderr
     values = output_values(result)
-    assert values["FEED_TITLE"] == {"dev": "LinkCast (dev)", "prod": "LinkCast"}[env]
+    assert values["FEED_TITLE"] == {"dev": "LinkCast (dev)", "prod": "LinkCast Pro"}[env]
     assert values["FEED_SA"] == f"linkcast-feed-{env}"
     assert values["FEED_TOKEN_SECRET"] == f"feed-token-{env}"
     assert values["SERVICE"] == f"linkcast-feed-{env}"
@@ -749,7 +750,7 @@ def test_every_runbook_paragraph_that_repeats_the_commands_for_prod_loads_its_co
                 found += 1
                 assert "config/prod/app.env" in paragraph, (path.name, paragraph[:120])
                 assert "`prod` in place of `dev`" in paragraph, (path.name, paragraph[:120])
-    assert found >= 2
+    assert found >= 1
 
 
 def test_the_prod_check_catches_a_paragraph_without_the_file():

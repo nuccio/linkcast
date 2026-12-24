@@ -46,7 +46,7 @@ The only angle-bracket placeholders left are in prose, where a value is typed in
 
 ## Environments
 
-Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. `prod` gets a GCP project of its own: its foundations are created with Terraform ([terraform.md](terraform.md)), and its services come in a later step of #274. Do not run the commands of this runbook for `prod`.
+Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. `prod` gets a GCP project of its own: its foundations are created with Terraform ([terraform.md](terraform.md)), and its services are deployed with [prod-deploy.md](prod-deploy.md). Do not run the commands of this runbook for `prod`.
 
 ## Choices of the design
 
@@ -124,7 +124,7 @@ Expected: the exclusion is listed on the `_Default` sink, enabled. The service's
 
 ### Addresses sent to the web page
 
-The bookmark and the iPhone shortcut of the web page ([ui.md](ui.md), `dev` only) put the address of an article in the URL of a request. Add a second exclusion to the same sink before deploying the page that reads it. The other requests of the page stay in the log.
+The bookmark and the iPhone shortcut of the web page ([ui.md](ui.md); in `prod` Terraform creates the exclusion) put the address of an article in the URL of a request. Add a second exclusion to the same sink before deploying the page that reads it. The other requests of the page stay in the log.
 
 - Name: `linkcast-ui-address`
 - Filter:
@@ -438,7 +438,7 @@ Run it from your own terminal, logged in with `gcloud` there. The script never l
 ./gcp-deploy.sh --env dev
 ```
 
-`--env` takes `dev` or `prod`, with no default; anything else is refused. Do not use `prod` yet: it waits for the second PR of #288. The script deploys `linkcast-feed-<env>` with `AUDIO_PREFIX=<env>/`, the `FEED_TITLE` of `config/<env>/app.env`, the account `FEED_SA` of `config/<env>/app.env` and no secret, and its checks read `<env>/test-episode.mp3`, so that file and the cover must be in the folder. It does not make a new service public: the first deploy of an environment is step 10.
+`--env` takes `dev` or `prod`, with no default; anything else is refused. For `prod`, see [prod-deploy.md](prod-deploy.md). The script deploys `linkcast-feed-<env>` with `AUDIO_PREFIX=<env>/`, the `FEED_TITLE` of `config/<env>/app.env`, the account `FEED_SA` of `config/<env>/app.env` and no secret, and its checks read `<env>/test-episode.mp3`, so that file and the cover must be in the folder: your run uploads each if missing, never over an existing one, and deploys the service public. The checks with the feed token run only when that secret has an enabled version.
 
 What it needs:
 

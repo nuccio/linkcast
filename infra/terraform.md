@@ -19,7 +19,7 @@ Paste one block at a time, and compare the result before the next. The blocks as
 | `config/prod/gcp.example.env` | Its template |
 | `config/prod/app.env` | The names of the service accounts and of the secrets. Terraform reads them there |
 
-`prod` is not deployed yet: **do not run the deploy scripts or `linkcast-ctl` for `prod`** until the second PR of #288.
+The services are deployed after this, with [prod-deploy.md](prod-deploy.md).
 
 The credentials are a token of your `gcloud` login. It lasts one hour and is written in no file. Each command that needs it starts with `GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token)`.
 
