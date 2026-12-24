@@ -1,16 +1,14 @@
 #!/bin/bash
 # Send one link, with or without a brief, to POST /links of the linkcast entry function.
 #
-# Usage: scripts/send-link.sh <url> [brief]
+# Usage: scripts/send-link.sh --env dev|prod <url> [brief]
 #   The brief is not spoken: it goes into the episode notes. Without one the notes show the
 #   brief the rewrite step writes (#191).
 #
-# Environment:
-#   LINKCAST_ENV          dev (default) or prod
-#   LINKCAST_SECRET_FILE  a file with a sending token (the maintainer's: the sending service token);
-#                         default ~/.config/linkcast/api-secret-<env>
-#   LINKCAST_ENTRY_URL    the entry address; default: the content of
-#                         ~/.config/linkcast/entry-url-<env>
+# The value of --env alone decides which files are read, in ~/.config/linkcast:
+#   api-secret-<env>  a sending token (the maintainer's: the sending service token), mode 600
+#   entry-url-<env>   the entry address
+# Values of the shell are never used.
 #
 # Runbook: infra/digest-sender.md. The secret never goes on a command line, to
 # the output or to a trace, and the brief is never printed.
@@ -28,18 +26,20 @@ for tool in curl jq; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is required but not installed"
 done
 
-{ [ "$#" -eq 1 ] || [ "$#" -eq 2 ]; } || fail "usage: send-link.sh <url> [brief]"
+usage="usage: send-link.sh --env dev|prod <url> [brief]"
+[ "${1-}" = "--env" ] || fail "$usage"
+environment=${2-}
+case "$environment" in
+  dev | prod) ;;
+  *) fail "$usage" ;;
+esac
+shift 2
+{ [ "$#" -eq 1 ] || [ "$#" -eq 2 ]; } || fail "$usage"
 url=$1
 brief=${2-}
 
-environment=${LINKCAST_ENV-dev}
-case "$environment" in
-  dev | prod) ;;
-  *) fail "LINKCAST_ENV must be dev or prod" ;;
-esac
-
 config_dir="$HOME/.config/linkcast"
-secret_file=${LINKCAST_SECRET_FILE:-$config_dir/api-secret-$environment}
+secret_file=$config_dir/api-secret-$environment
 
 [ -f "$secret_file" ] || fail "the secret file is missing: $secret_file"
 
@@ -55,11 +55,11 @@ fi
 secret=$(<"$secret_file")
 [ -n "$secret" ] || fail "the secret file is empty: $secret_file"
 
-entry_url=${LINKCAST_ENTRY_URL-}
-if [ -z "$entry_url" ] && [ -f "$config_dir/entry-url-$environment" ]; then
+entry_url=""
+if [ -f "$config_dir/entry-url-$environment" ]; then
   entry_url=$(<"$config_dir/entry-url-$environment")
 fi
-[ -n "$entry_url" ] || fail "no entry address: set LINKCAST_ENTRY_URL or write $config_dir/entry-url-$environment"
+[ -n "$entry_url" ] || fail "no entry address: write $config_dir/entry-url-$environment"
 entry_url=${entry_url%/}
 
 response=$(mktemp) || fail "cannot create a temporary file"

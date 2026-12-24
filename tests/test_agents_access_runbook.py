@@ -10,7 +10,7 @@ RUNBOOK = REPO_ROOT / "infra" / "agents-access.md"
 sys.path.insert(0, str(REPO_ROOT / "tests"))
 import test_infra_runbook as runbook  # noqa: E402
 
-# The variables of gcp.env and config/dev.env, and the shell's own.
+# The variables of config/dev/gcp.env and config/dev/app.env, and the shell's own.
 KNOWN = runbook.VARIABLES | {"HOME", "CLOUDSDK_CONFIG"}
 
 
@@ -103,8 +103,8 @@ def test_the_rollback_stops_at_once_and_cleans_every_grant():
 def test_the_runbook_is_in_the_layout_and_in_the_loading_line_check():
     claude = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
     assert "`infra/agents-access.md`" in claude and "tests/test_agents_access_runbook.py" in claude
-    assert "set -a; source gcp.env; source config/dev.env; set +a" in text()
-    assert "AGENT_SA=linkcast-agent-dev" in (REPO_ROOT / "config" / "dev.env").read_text(encoding="utf-8").splitlines()
+    assert "set -a; source config/dev/gcp.env; source config/dev/app.env; set +a" in text()
+    assert "AGENT_SA=linkcast-agent-dev" in (REPO_ROOT / "config" / "dev" / "app.env").read_text(encoding="utf-8").splitlines()
 
 
 def test_bucket_viewer_is_granted_and_rolled_back_and_its_reach_is_said():
@@ -120,8 +120,8 @@ def test_bucket_viewer_is_granted_and_rolled_back_and_its_reach_is_said():
 
 def test_the_first_step_stops_on_an_empty_agents_google_account():
     first = text().split("## First setup", 1)[1].split("2. Create", 1)[0]
-    load = first.index("source gcp.env")
-    assert ': "${AGENT_GOOGLE_ACCOUNT:?set AGENT_GOOGLE_ACCOUNT in gcp.env}"' in first
+    load = first.index("source config/dev/gcp.env")
+    assert ': "${AGENT_GOOGLE_ACCOUNT:?set AGENT_GOOGLE_ACCOUNT in config/dev/gcp.env}"' in first
     assert first.index(': "${AGENT_GOOGLE_ACCOUNT:?') > load
 
 

@@ -240,7 +240,7 @@ credentials.json
 # they live under ~/.config/linkcast/, outside the repository)
 api-secret-*
 entry-url-*
-# gcp.env holds the real values of the runbook variables (copy of gcp.example.env).
+# gcp.env holds the real values of the runbook variables (copy of config/<env>/gcp.example.env).
 # setup.sh is the file it replaced: an old local copy must never be committed.
 gcp.env
 setup.sh

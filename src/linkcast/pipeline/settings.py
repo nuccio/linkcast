@@ -1,6 +1,6 @@
 """The run-time settings of the Gemini steps: ``settings/<environment>`` in Firestore.
 
-The rewrite step (``rewrite_model``) reads its model here on every call; the default is the ``config/<env>.env``
+The rewrite step (``rewrite_model``) reads its model here on every call; the default is the ``config/<env>/app.env``
 variable the service was deployed with.
 """
 

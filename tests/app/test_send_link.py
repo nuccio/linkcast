@@ -65,12 +65,18 @@ def entry():
     fake.stop()
 
 
+def config_dir(tmp_path):
+    return tmp_path / "home" / ".config" / "linkcast"
+
+
 @pytest.fixture
-def secret_file(tmp_path):
-    path = tmp_path / "secrets" / "api-secret-dev"
-    path.parent.mkdir()
+def secret_file(tmp_path, entry):
+    """The files of dev in a temporary HOME."""
+    path = config_dir(tmp_path) / "api-secret-dev"
+    path.parent.mkdir(parents=True)
     path.write_text(SECRET + "\n")
     path.chmod(0o600)
+    (path.parent / "entry-url-dev").write_text(entry.url + "\n")
     return path
 
 
@@ -91,16 +97,11 @@ def shim_dir(tmp_path):
     return directory, [tmp_path / "argv-curl.log", tmp_path / "argv-jq.log"]
 
 
-def run(tmp_path, entry, secret_file, *args, extra_env=None, bash_flags=(), path=None):
-    env = {
-        "PATH": path or os.environ["PATH"],
-        "HOME": str(tmp_path / "home"),
-        "LINKCAST_SECRET_FILE": str(secret_file),
-        "LINKCAST_ENTRY_URL": entry.url,
-    }
+def run(tmp_path, entry, secret_file, *args, extra_env=None, bash_flags=(), path=None, env_args=("--env", "dev")):
+    env = {"PATH": path or os.environ["PATH"], "HOME": str(tmp_path / "home")}
     env.update(extra_env or {})
     return subprocess.run(
-        ["bash", *bash_flags, str(SCRIPT), *args],
+        ["bash", *bash_flags, str(SCRIPT), *env_args, *args],
         capture_output=True,
         text=True,
         env=env,
@@ -127,14 +128,9 @@ def test_sends_the_link_with_the_bearer_and_prints_the_execution(
 
 
 def test_the_entry_url_may_end_with_a_slash(tmp_path, entry, secret_file):
-    result = run(
-        tmp_path,
-        entry,
-        secret_file,
-        "https://example.com/a",
-        "b",
-        extra_env={"LINKCAST_ENTRY_URL": entry.url + "/"},
-    )
+    (config_dir(tmp_path) / "entry-url-dev").write_text(entry.url + "/\n")
+
+    result = run(tmp_path, entry, secret_file, "https://example.com/a", "b")
 
     assert result.returncode == 0, result.stderr
     assert entry.requests[0]["path"] == "/links"
@@ -173,69 +169,36 @@ def test_the_brief_is_never_printed(tmp_path, entry, secret_file):
         assert "quoted" not in result.stdout + result.stderr
 
 
-def test_default_environment_is_dev_and_files_come_from_the_config_folder(
-    tmp_path, entry
-):
-    config = tmp_path / "home" / ".config" / "linkcast"
-    config.mkdir(parents=True)
-    (config / "api-secret-dev").write_text(SECRET)
-    (config / "api-secret-dev").chmod(0o600)
-    (config / "entry-url-dev").write_text(entry.url + "\n")
-    env = {"PATH": os.environ["PATH"], "HOME": str(tmp_path / "home")}
-
-    result = subprocess.run(
-        ["bash", str(SCRIPT), "https://example.com/a", "b"],
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=60,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
-    assert entry.requests[0]["headers"]["Authorization"] == f"Bearer {SECRET}"
-
-
-def test_prod_reads_the_prod_files(tmp_path, entry):
-    config = tmp_path / "home" / ".config" / "linkcast"
-    config.mkdir(parents=True)
-    (config / "api-secret-prod").write_text("prod-" + SECRET)
-    (config / "api-secret-prod").chmod(0o600)
-    (config / "entry-url-prod").write_text(entry.url)
-    env = {
-        "PATH": os.environ["PATH"],
-        "HOME": str(tmp_path / "home"),
-        "LINKCAST_ENV": "prod",
+@pytest.mark.parametrize("env,other", [("dev", "prod"), ("prod", "dev")])
+def test_the_files_of_env_are_read_and_the_shell_is_ignored(tmp_path, entry, env, other):
+    directory = config_dir(tmp_path)
+    directory.mkdir(parents=True)
+    for name in ("dev", "prod"):
+        (directory / f"api-secret-{name}").write_text(f"{name}-{SECRET}")
+        (directory / f"api-secret-{name}").chmod(0o600)
+        # Only the asked environment has a reachable entry.
+        (directory / f"entry-url-{name}").write_text(entry.url if name == env else "http://127.0.0.1:1")
+    shell = {
+        "LINKCAST_ENV": other,
+        "LINKCAST_SECRET_FILE": str(directory / f"api-secret-{other}"),
+        "LINKCAST_ENTRY_URL": "http://127.0.0.1:1",
     }
 
-    result = subprocess.run(
-        ["bash", str(SCRIPT), "https://example.com/a", "b"],
-        capture_output=True,
-        text=True,
-        env=env,
-        timeout=60,
-        check=False,
-    )
+    result = run(tmp_path, entry, None, "https://example.com/a", extra_env=shell, env_args=("--env", env))
 
     assert result.returncode == 0, result.stderr
-    assert entry.requests[0]["headers"]["Authorization"] == f"Bearer prod-{SECRET}"
+    assert entry.requests[0]["headers"]["Authorization"] == f"Bearer {env}-{SECRET}"
 
 
-@pytest.mark.parametrize("environment", ["staging", "DEV", "", "dev;ls"])
-def test_unknown_environment_is_refused_without_a_call(
-    tmp_path, entry, secret_file, environment
-):
-    result = run(
-        tmp_path,
-        entry,
-        secret_file,
-        "https://example.com/a",
-        "b",
-        extra_env={"LINKCAST_ENV": environment},
-    )
+@pytest.mark.parametrize(
+    "env_args",
+    [(), ("dev",), ("--env",), ("--env", "staging"), ("--env", "DEV"), ("--env", ""), ("--env", "dev;ls")],
+)
+def test_a_missing_or_unknown_env_and_the_old_form_are_refused(tmp_path, entry, secret_file, env_args):
+    result = run(tmp_path, entry, secret_file, "https://example.com/a", "b", env_args=env_args)
 
     assert result.returncode != 0
-    assert "LINKCAST_ENV" in result.stderr
+    assert "usage: send-link.sh --env dev|prod" in result.stderr
     assert entry.requests == []
 
 
@@ -290,15 +253,10 @@ def test_secret_file_with_a_mode_other_than_600_is_refused(
     assert entry.requests == []
 
 
-def test_secret_file_inside_a_git_working_tree_is_refused(tmp_path, entry):
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    subprocess.run(["git", "init", "-q", str(repo)], check=True)
-    inside = repo / "api-secret-dev"
-    inside.write_text(SECRET)
-    inside.chmod(0o600)
+def test_secret_file_inside_a_git_working_tree_is_refused(tmp_path, entry, secret_file):
+    subprocess.run(["git", "init", "-q", str(tmp_path / "home")], check=True)
 
-    result = run(tmp_path, entry, inside, "https://example.com/a", "b")
+    result = run(tmp_path, entry, secret_file, "https://example.com/a", "b")
 
     assert result.returncode != 0
     assert "git" in result.stderr.lower()
@@ -306,17 +264,22 @@ def test_secret_file_inside_a_git_working_tree_is_refused(tmp_path, entry):
 
 
 def test_missing_entry_url_is_refused(tmp_path, entry, secret_file):
-    result = run(
-        tmp_path,
-        entry,
-        secret_file,
-        "https://example.com/a",
-        "b",
-        extra_env={"LINKCAST_ENTRY_URL": ""},
-    )
+    (config_dir(tmp_path) / "entry-url-dev").unlink()
+
+    result = run(tmp_path, entry, secret_file, "https://example.com/a", "b")
 
     assert result.returncode != 0
-    assert "entry" in result.stderr.lower()
+    assert "entry-url-dev" in result.stderr
+    assert entry.requests == []
+
+
+def test_an_entry_url_in_the_shell_does_not_replace_the_missing_file(tmp_path, entry, secret_file):
+    (config_dir(tmp_path) / "entry-url-dev").unlink()
+
+    result = run(tmp_path, entry, secret_file, "https://example.com/a", "b", extra_env={"LINKCAST_ENTRY_URL": entry.url})
+
+    assert result.returncode != 0
+    assert "entry-url-dev" in result.stderr
     assert entry.requests == []
 
 

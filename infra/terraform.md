@@ -15,11 +15,11 @@ Paste one block at a time, and compare the result before the next. The blocks as
 | `infra/terraform/foundations/` | The description, valid for any environment |
 | `infra/terraform/prod/main.tf` | The versions, the state, the login settings and `environment = "prod"` |
 | `infra/terraform/prod/.terraform.lock.hcl` | The exact provider, with its hashes |
-| `infra/terraform/prod/gcp.env` | The real values of `prod`. Git ignores it |
-| `infra/terraform/prod/gcp.example.env` | Its template |
-| `config/prod.env` | The names of the service accounts and of the secrets. Terraform reads them there |
+| `config/prod/gcp.env` | The real values of `prod`. Git ignores it |
+| `config/prod/gcp.example.env` | Its template |
+| `config/prod/app.env` | The names of the service accounts and of the secrets. Terraform reads them there |
 
-The `gcp.env` in the root of the checkout is the one of `dev`. The deploy scripts and `linkcast-ctl` still read it for `prod` too: **do not run them for `prod`** until the release step of #274.
+`prod` is not deployed yet: **do not run the deploy scripts or `linkcast-ctl` for `prod`** until the second PR of #288.
 
 The credentials are a token of your `gcloud` login. It lasts one hour and is written in no file. Each command that needs it starts with `GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token)`.
 
@@ -31,32 +31,31 @@ The state is in the bucket `<project id>-tfstate` of the `prod` project. It hold
 
 ```bash
 cd ~/Dev/LinkCast
-mkdir -p infra/terraform/prod
-git check-ignore infra/terraform/prod/gcp.env
+git check-ignore config/prod/gcp.env
 ```
 
-Expected: it prints `infra/terraform/prod/gcp.env`. If nothing is printed, stop.
+Expected: it prints `config/prod/gcp.env`. If nothing is printed, stop.
 
 ### 2. Create the local file
 
 The block makes a project id with a random ending and derives the bucket names from it. It does not overwrite a file that exists.
 
 ```bash
-[ -e infra/terraform/prod/gcp.env ] && echo "The file exists: nothing changed" || {
+[ -e config/prod/gcp.env ] && echo "The file exists: nothing changed" || {
 NEW_ID="linkcast-prod-$(openssl rand -hex 3)"
-cat > infra/terraform/prod/gcp.env <<END
+cat > config/prod/gcp.env <<END
 PROJECT_ID="${NEW_ID}"
 REGION="europe-west1"
 BUCKET_NAME="${NEW_ID}-feed"
 PIPELINE_BUCKET="${NEW_ID}-pipeline"
 END
 }
-cat infra/terraform/prod/gcp.env
+cat config/prod/gcp.env
 ```
 
-Expected: four lines with real values. To choose another id, edit the file now: 6 to 30 characters, lowercase letters, digits and hyphens. **After step 3 the id cannot change.** Go back: `rm infra/terraform/prod/gcp.env`.
+Expected: four lines with real values. To choose another id, edit the file now: 6 to 30 characters, lowercase letters, digits and hyphens. **After step 3 the id cannot change.** Go back: `rm config/prod/gcp.env`.
 
-The complete file, as in its template `gcp.example.env` (step 5 adds the last line):
+The complete file, as in its template `config/prod/gcp.example.env` (step 5 adds the last line):
 
 ```text
 PROJECT_ID="<PROJECT_ID>"
@@ -71,7 +70,7 @@ BILLING_ACCOUNT="<BILLING_ACCOUNT>"
 Free. **The id can never be used again, not even after a deletion.**
 
 ```bash
-set -a; source infra/terraform/prod/gcp.env; source config/prod.env; set +a
+set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
 echo "$PROJECT_ID"
 gcloud projects create "$PROJECT_ID" --name="LinkCast prod"
 ```
@@ -99,10 +98,10 @@ gcloud billing accounts list --filter=open=true --billing-project "$PROJECT_ID"
 Expected: one line. If there are more, the next block takes the first: correct the last line of the file by hand. If `gcloud` offers to enable an API on another project, answer no.
 
 ```bash
-grep -q '^BILLING_ACCOUNT=' infra/terraform/prod/gcp.env || printf 'BILLING_ACCOUNT="%s"\n' "$(gcloud billing accounts list --filter=open=true --limit=1 --format='value(name.basename())' --billing-project "$PROJECT_ID")" >> infra/terraform/prod/gcp.env
-set -a; source infra/terraform/prod/gcp.env; source config/prod.env; set +a
+grep -q '^BILLING_ACCOUNT=' config/prod/gcp.env || printf 'BILLING_ACCOUNT="%s"\n' "$(gcloud billing accounts list --filter=open=true --limit=1 --format='value(name.basename())' --billing-project "$PROJECT_ID")" >> config/prod/gcp.env
+set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
 echo "$PROJECT_ID"
-tail -n 1 infra/terraform/prod/gcp.env
+tail -n 1 config/prod/gcp.env
 ```
 
 Expected: the id of `prod`, then `BILLING_ACCOUNT=` with three groups of six characters. If it is empty, type it in the file and load it again with the line that starts with `set -a`.
@@ -168,7 +167,7 @@ Expected: a path that ends in `.local/bin/terraform`, then `Terraform v1.17.3`. 
 cd ~/Dev/LinkCast
 git switch main && git pull --ff-only
 git status --short
-set -a; source infra/terraform/prod/gcp.env; source config/prod.env; set +a
+set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
 echo "$PROJECT_ID"
 cd infra/terraform/prod
 ```
@@ -190,7 +189,7 @@ Expected: `Terraform has been successfully initialized!` Go back: `rm -rf .terra
 It changes nothing in the project.
 
 ```bash
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=gcp.env -out=prod.tfplan
+GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=../../../config/prod/gcp.env -out=prod.tfplan
 ```
 
 Expected: `Plan: 45 to add, 0 to change, 0 to destroy.` Look for:
@@ -216,7 +215,7 @@ Expected: `Apply complete! Resources: 45 added, 0 changed, 0 destroyed.`
 ### 5. Check that nothing is left to do
 
 ```bash
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=gcp.env
+GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=../../../config/prod/gcp.env
 rm -f prod.tfplan
 ```
 
@@ -243,7 +242,7 @@ What was created stays, and the state records it. Repeat blocks 3 and 4 of "Crea
 
   ```bash
   cd ~/Dev/LinkCast
-  set -a; source infra/terraform/prod/gcp.env; source config/prod.env; set +a
+  set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
   echo "$PROJECT_ID"
   ```
 

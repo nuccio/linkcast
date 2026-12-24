@@ -556,7 +556,7 @@ def test_a_failed_save_of_the_file_is_a_503():
 
 
 def test_the_timeouts_fit_in_the_step_timeout():
-    line = next(l for l in Path("config/dev.env").read_text().splitlines() if l.startswith("STEP_TIMEOUT_SECONDS="))
+    line = next(l for l in Path("config/dev/app.env").read_text().splitlines() if l.startswith("STEP_TIMEOUT_SECONDS="))
     step_timeout = int(line.split("=")[1])
     assert rewrite.REQUEST_TIMEOUT_MS == 60_000
     assert 7 * rewrite.REQUEST_TIMEOUT_MS / 1000 <= step_timeout

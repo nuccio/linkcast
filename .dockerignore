@@ -15,7 +15,7 @@ client_secret*.json
 **/client_secret*.json
 credentials.json
 **/credentials.json
-gcp.env
+**/gcp.env
 setup.sh
 *-key.json
 **/*-key.json

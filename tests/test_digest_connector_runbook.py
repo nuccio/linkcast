@@ -35,5 +35,5 @@ def test_internal_links_are_valid():
 def test_the_runbook_deploys_the_entry_and_adds_the_step_to_the_task():
     body = text()
     assert "linkcast-digest-reader" not in body and "digest show" not in body
-    assert "./pipeline-deploy.sh dev entry" in body
+    assert "./pipeline-deploy.sh --env dev entry" in body
     assert "Always allow" in body

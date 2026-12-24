@@ -29,7 +29,7 @@ def code() -> str:
 
 def config_names() -> dict[str, str]:
     """The names of the service accounts and of the secrets of prod."""
-    text = (REPO_ROOT / "config" / "prod.env").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "config" / "prod" / "app.env").read_text(encoding="utf-8")
     values = dict(re.findall(r"^([A-Z][A-Z0-9_]*)=(.*)$", text, flags=re.MULTILINE))
     names = {
         name: value
@@ -91,7 +91,7 @@ def test_every_account_and_secret_of_the_config_file_is_used():
 
 
 def test_the_agents_account_is_nowhere():
-    for path in [*TERRAFORM_DIR.rglob("*.tf"), PROD / "gcp.example.env"]:
+    for path in [*TERRAFORM_DIR.rglob("*.tf"), REPO_ROOT / "config" / "prod" / "gcp.example.env"]:
         text = path.read_text(encoding="utf-8")
         for word in ("AGENT_SA", "AGENT_GOOGLE_ACCOUNT", "linkcast-agent"):
             assert word not in text, (path.name, word)

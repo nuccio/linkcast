@@ -38,7 +38,7 @@ def test_every_role_of_the_design_is_granted():
                  "roles/iam.serviceAccountUser", "roles/run.invoker", "roles/iap.httpsResourceAccessor"):
         assert role in code, role
     assert "allUsers" not in code and "--allow-unauthenticated" not in code
-    assert "./pipeline-deploy.sh dev workflow entry step:extraction step:feed ui-api ui" in code
+    assert "./pipeline-deploy.sh --env dev workflow entry step:extraction step:feed ui-api ui" in code
 
 
 def grants() -> list[str]:

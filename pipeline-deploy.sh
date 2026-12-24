@@ -7,7 +7,10 @@
 # only, in agents' mode (set when AGENT_ROLE is set); see "Pipeline" in
 # infra/pipeline.md and "GCP access of the sessions" in
 # docs/maintainer-agent-workflow.md.
-# Usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [ui-api] [ui] [step:<name>]...
+# Usage: ./pipeline-deploy.sh --env dev|prod [workflow] [entry] [ui-api] [ui] [step:<name>]...
+# The value of --env alone decides which files are read: config/<env>/app.env and
+# config/<env>/gcp.env, as data (scripts/read-env.sh). Values of the shell are
+# never used.
 # With no part it deploys everything but the web page; with parts, only those. The
 # web page parts, ui-api (the backend, deployed first) and ui, are deployed only
 # when named, and only to dev. The script never turns IAP on or off.
@@ -69,8 +72,6 @@ WORKFLOW_SA=""
 ENTRY_SA=""
 UI_SA=""
 UI_API_SA=""
-P_NAME=""
-P_VALUE=""
 STEP_URL_EXTRACTION=""
 STEP_URL_REWRITE=""
 STEP_URL_AUDIO=""
@@ -79,7 +80,7 @@ STEP_URL_FEED=""
 BUILD_ARGS=()
 INVOKER_ARGS=()
 STEPS="extraction rewrite audio mp3 feed"
-USAGE="usage: ./pipeline-deploy.sh dev|prod [workflow] [entry] [ui-api] [ui] [step:extraction|step:rewrite|step:audio|step:mp3|step:feed]..."
+USAGE="usage: ./pipeline-deploy.sh --env dev|prod [workflow] [entry] [ui-api] [ui] [step:extraction|step:rewrite|step:audio|step:mp3|step:feed]..."
 # What to deploy: everything unless parts are given (see parse_parts).
 SEL_STEPS=""
 DEPLOY_WORKFLOW=0
@@ -182,14 +183,21 @@ step_terminal() {
   for tool in git gcloud; do
     type -P "$tool" >/dev/null 2>&1 || die "missing tool: $tool"
   done
-  [[ ${1:-} == "dev" || ${1:-} == "prod" ]] || die "$USAGE"
-  if (( AGENTS )); then
-    [[ $1 == "dev" ]] || die "agents' mode deploys dev only"
-  fi
-  parse_parts "$@"
+  parse_args "$@"
   if (( DEPLOY_UI_API || DEPLOY_UI )); then
     type -P curl >/dev/null 2>&1 || die "missing tool: curl"
   fi
+}
+
+parse_args() {
+  # The one form: --env dev or --env prod, then the parts.
+  [[ $# -ge 2 && $1 == "--env" && ( $2 == "dev" || $2 == "prod" ) ]] || die "$USAGE"
+  ENVIRONMENT=$2
+  shift 2
+  if (( AGENTS )); then
+    [[ $ENVIRONMENT == "dev" ]] || die "agents' mode deploys dev only"
+  fi
+  parse_parts "$ENVIRONMENT" "$@"
 }
 
 parse_parts() {
@@ -243,7 +251,7 @@ step_confirm() {
   # marker of the pull never skips it. Agents' mode asks nothing: the session's
   # own decision is the confirmation.
   STEP="confirm"
-  say "This run will: read gcp.env and config/$1.env as data, then deploy to the $1 environment:"
+  say "This run will: read config/${ENVIRONMENT}/gcp.env and config/${ENVIRONMENT}/app.env as data, then deploy to the $ENVIRONMENT environment:"
   if [[ -n $SEL_STEPS ]]; then
     local step real=""
     for step in $SEL_STEPS; do
@@ -310,121 +318,29 @@ step_checkout() {
   exec bash "$root/pipeline-deploy.sh" "$@"
 }
 
-parse_assignment() {
-  # Splits a NAME=value line into P_NAME and P_VALUE. The value is bare (letters,
-  # digits and . _ , / : @ + % = -) or inside one pair of double or single quotes,
-  # with no ", $, backtick or backslash inside (a ' is fine in double quotes); anything else fails (an
-  # export line, a space outside quotes, an unbalanced quote).
-  local line=$1 name raw first last
-  P_NAME=""
-  P_VALUE=""
-  [[ $line =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] || return 1
-  name=${BASH_REMATCH[1]}
-  raw=${BASH_REMATCH[2]}
-  case $raw in
-    \"* | \'*)
-      (( ${#raw} >= 2 )) || return 1
-      first=${raw:0:1}
-      last=${raw: -1}
-      [[ $first == "$last" ]] || return 1
-      raw=${raw:1:${#raw}-2}
-      if [[ $first == '"' ]]; then
-        [[ $raw == *[\"\$\`\\]* ]] && return 1
-      else
-        [[ $raw == *[\"\'\$\`\\]* ]] && return 1
-      fi
-      ;;
-    *)
-      [[ $raw == *[!A-Za-z0-9._,/:@+%=-]* ]] && return 1
-      ;;
-  esac
-  P_NAME=$name
-  P_VALUE=$raw
-  return 0
-}
-
 read_setup() {
-  # Reads gcp.env as data: NAME=value lines of known names, never sourced or executed.
+  # Reads config/<environment>/gcp.env as data, never sourced or executed.
   STEP="variables"
-  local file="gcp.env" line value number=0
-  # In a worktree the file is in the root of the main checkout: read it there.
-  if [[ ! -f $file ]]; then
-    local common
-    common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
-    if [[ -n $common && -f "$(dirname "$common")/gcp.env" ]]; then
-      file="$(dirname "$common")/gcp.env"
-    fi
-  fi
-  [[ -f $file ]] || die "gcp.env not found in the checkout root (copy gcp.example.env to it)"
-  while IFS= read -r line || [[ -n $line ]]; do
-    number=$((number + 1))
-    [[ -z $line || $line == \#* ]] && continue
-    parse_assignment "$line" || die "line $number of $file is not NAME=value (no export; double quotes only around a whole value)"
-    value=$P_VALUE
-    case $P_NAME in
-      PROJECT_ID) [[ $value =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || die "PROJECT_ID in $file has an invalid form"; PROJECT_ID=$value ;;
-      REGION) [[ $value =~ ^[a-z]+-[a-z]+[0-9]+$ ]] || die "REGION in $file has an invalid form"; REGION=$value ;;
-      PIPELINE_BUCKET) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "PIPELINE_BUCKET in $file has an invalid form"; PIPELINE_BUCKET=$value ;;
-      BUCKET_NAME) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "BUCKET_NAME in $file has an invalid form"; FEED_BUCKET=$value ;;
-      # Values of the removed digest reader (#252): an old gcp.env may still hold them.
-      DIGEST_PARENT_PAGE_ID | DIGEST_TITLE_PREFIX) ;;
-      # The test user of `linkcast-ctl verify` (#278): not used here.
-      TEST_USER) ;;
-      # The runbook of the agents' access uses it; agents' mode compares it with the active gcloud account and never prints it.
-      AGENT_GOOGLE_ACCOUNT) AGENT_GOOGLE_ACCOUNT=$value ;;
-      *) die "line $number of $file sets $P_NAME, which is not a variable of gcp.example.env" ;;
-    esac
-  done <"$file"
-  [[ -n $PROJECT_ID ]] || die "PROJECT_ID is missing or empty in $file"
-  [[ -n $REGION ]] || die "REGION is missing or empty in $file"
-  [[ -n $PIPELINE_BUCKET ]] || die "PIPELINE_BUCKET is missing or empty in $file"
-  [[ -n $FEED_BUCKET ]] || die "BUCKET_NAME is missing or empty in $file"
+  local file="config/${ENVIRONMENT}/gcp.env"
+  read_gcp_env "$PWD" "$ENVIRONMENT" || die "$ENV_ERROR"
+  require_vars "$file" PROJECT_ID REGION PIPELINE_BUCKET BUCKET_NAME || die "$ENV_ERROR"
+  FEED_BUCKET=$BUCKET_NAME
   IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast"
 }
 
 read_config() {
-  # Reads config/<environment>.env as data: NAME=value lines of known names.
+  # Reads config/<environment>/app.env as data. The reader comes from the
+  # checkout that step_checkout verified.
   STEP="config"
-  local file="config/$1.env" line name value number=0
-  local account_pattern='^[a-z][a-z0-9-]{4,28}[a-z0-9]$' secret_pattern='^[a-z][a-z0-9-]{4,98}[a-z0-9]$'
-  [[ -f $file ]] || die "$file not found"
-  while IFS= read -r line || [[ -n $line ]]; do
-    number=$((number + 1))
-    [[ -z $line || $line == \#* ]] && continue
-    parse_assignment "$line" || die "line $number of $file is not NAME=value (no export; double quotes only around a whole value)"
-    name=$P_NAME
-    value=$P_VALUE
-    case $name in
-      # The channel title belongs to the feed service: gcp-deploy.sh reads it.
-      FEED_TITLE) [[ $value =~ ^[A-Za-z0-9\ ()_-]+$ ]] || die "FEED_TITLE in $file has an invalid form" ;;
-      ENVIRONMENT | MOCK_STEPS | STEP_MAX_RETRIES | STEP_TIMEOUT_SECONDS | STEP_RETRY_WAIT_SECONDS | STEP_MAX_INSTANCES | STEP_CONCURRENCY | DAILY_EPISODE_LIMIT | TTS_VOICE | DIGEST_MAX_ITEMS)
-        [[ $value =~ ^[A-Za-z0-9,_-]*$ ]] || die "$name in $file has an invalid form"
-        printf -v "$name" '%s' "$value"
-        ;;
-      # A model id has dots: REWRITE_MODEL has a pattern of its own.
-      REWRITE_MODEL) [[ $value =~ ^[a-z0-9][a-z0-9.-]{0,63}$ ]] || die "REWRITE_MODEL in $file has an invalid form"; REWRITE_MODEL=$value ;;
-      # Names of secrets and service accounts (short names, no project id).
-      FEED_TOKEN_SECRET | API_SECRET_NAME)
-        [[ $value =~ $secret_pattern ]] || die "$name in $file has an invalid form (lower-case letters, digits and hyphens)"
-        printf -v "$name" '%s' "$value"
-        ;;
-      FEED_SA | STEP_SA | WORKFLOW_SA | ENTRY_SA | UI_SA | UI_API_SA | AGENT_SA)
-        [[ $value =~ $account_pattern ]] || die "$name in $file has an invalid form (lower-case letters, digits and hyphens)"
-        printf -v "$name" '%s' "$value"
-        ;;
-      *) die "line $number of $file sets $name, which is not a known variable" ;;
-    esac
-  done <"$file"
-  [[ $ENVIRONMENT == "$1" ]] || die "ENVIRONMENT in $file is not $1"
-  local required
-  for required in STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE REWRITE_MODEL DIGEST_MAX_ITEMS API_SECRET_NAME STEP_SA WORKFLOW_SA ENTRY_SA UI_SA UI_API_SA; do
-    [[ -n ${!required} ]] || die "$required is missing in $file"
-  done
-  [[ $DAILY_EPISODE_LIMIT =~ ^[1-9][0-9]*$ ]] || die "DAILY_EPISODE_LIMIT in $file is not a positive integer"
-  [[ $DIGEST_MAX_ITEMS =~ ^[1-9][0-9]*$ ]] || die "DIGEST_MAX_ITEMS in $file is not a positive integer"
+  local file="config/${ENVIRONMENT}/app.env"
+  source scripts/read-env.sh
+  read_app_env "$PWD" "$ENVIRONMENT" || die "$ENV_ERROR"
+  require_vars "$file" STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS STEP_MAX_INSTANCES \
+    STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE REWRITE_MODEL DIGEST_MAX_ITEMS API_SECRET_NAME \
+    STEP_SA WORKFLOW_SA ENTRY_SA UI_SA UI_API_SA || die "$ENV_ERROR"
   # Only dev has AGENT_SA, the account of the worker sessions.
   if (( AGENTS )); then
-    [[ -n $AGENT_SA ]] || die "AGENT_SA is missing in $file"
+    require_vars "$file" AGENT_SA || die "$ENV_ERROR"
   fi
 }
 
@@ -437,7 +353,7 @@ step_account() {
     [[ $impersonated == "${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" ]] \
       || die "gcloud does not impersonate the agents' account"
     # The login of the agents' configuration must be the agents' Google account, and only that.
-    [[ -n $AGENT_GOOGLE_ACCOUNT ]] || die "AGENT_GOOGLE_ACCOUNT is empty in gcp.env"
+    [[ -n $AGENT_GOOGLE_ACCOUNT ]] || die "AGENT_GOOGLE_ACCOUNT is empty in config/${ENVIRONMENT}/gcp.env"
     # Every credentialed account of the configuration, not only the active one: exactly one, the agents' account.
     active=$(gcloud auth list --format='value(account)' 2>/dev/null || true)
     [[ $active == "$AGENT_GOOGLE_ACCOUNT" ]] || die "the gcloud configuration does not hold the agents' Google account alone"
@@ -760,8 +676,8 @@ main() {
   trap 'exit 129' HUP
   step_terminal "$@"
   step_checkout "$@"
-  read_config "$1"
-  step_confirm "$@"
+  read_config
+  step_confirm
   read_setup
   step_account
   step_build

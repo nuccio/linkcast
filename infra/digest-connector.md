@@ -1,8 +1,8 @@
 # Runbook: the digest connector (#200)
 
-The digest task of the Claude app hands its links to LinkCast through a personal custom connector of the maintainer's Claude account. The connector calls `POST /mcp` of the entry function `linkcast-entry-<env>`, with the user's sending token as `Authorization: Bearer`, the header the entry already checks. The route has one tool, `send_links`, which takes a list of items (`url` and an optional `brief`), at most `DIGEST_MAX_ITEMS` (`config/<env>.env`), and answers one line per item: `started` with the execution id, `duplicate`, `rejected: <reason>`, `limit_reached` or `error`. Each item counts against the same daily limit as `POST /links`; a URL already accepted the same day (Europe/Rome) is skipped, recorded in the Firestore collection `digest_links` (a hash of the URL, never the URL). **The maintainer runs this runbook by hand**, from their own terminal and their Claude account. Sessions never run it, and never read or change the digest task.
+The digest task of the Claude app hands its links to LinkCast through a personal custom connector of the maintainer's Claude account. The connector calls `POST /mcp` of the entry function `linkcast-entry-<env>`, with the user's sending token as `Authorization: Bearer`, the header the entry already checks. The route has one tool, `send_links`, which takes a list of items (`url` and an optional `brief`), at most `DIGEST_MAX_ITEMS` (`config/<env>/app.env`), and answers one line per item: `started` with the execution id, `duplicate`, `rejected: <reason>`, `limit_reached` or `error`. Each item counts against the same daily limit as `POST /links`; a URL already accepted the same day (Europe/Rome) is skipped, recorded in the Firestore collection `digest_links` (a hash of the URL, never the URL). **The maintainer runs this runbook by hand**, from their own terminal and their Claude account. Sessions never run it, and never read or change the digest task.
 
-The commands are for `dev`; `prod` gets its own connector, with its own address and token, in a later issue. Load the variables as [setup.md](setup.md#loading-the-variables) says.
+The commands are for `dev`; `prod` gets its own connector, with its own address and token, in a later issue.
 
 What stays unproven until the run below: that the scheduled task calls the tool without waiting for an approval, that the connector accepts a server that answers only JSON and never opens a session, and that the call of a whole digest finishes within the connector's timeout (if not, lower `DIGEST_MAX_ITEMS`). If the task waits for an approval, the fallback is the Notion webhook of #200, and the connector stays useful from any Claude conversation.
 
@@ -11,7 +11,7 @@ What stays unproven until the run below: that the scheduled task calls the tool 
 - [ ] The entry knows `DIGEST_MAX_ITEMS` and the route: if the ingress is closed, open it with `./linkcast-ctl.sh start --env dev`, then deploy:
 
 ```bash
-./pipeline-deploy.sh dev entry
+./pipeline-deploy.sh --env dev entry
 ```
 
 Expected: the check at the end of the deploy passes. A `POST /mcp` without the token answers `401`, as every route.

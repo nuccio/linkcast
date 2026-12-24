@@ -4,9 +4,9 @@
 
 **Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards. The help needs no variables and touches nothing.
 
-**`--env prod` waits for the release step of #274.** `prod` gets a project of its own, and the tool still takes the project from the `gcp.env` of `dev`.
+**`--env prod` waits for the second PR of #288.** `prod` is not deployed yet.
 
-**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `gcp.env` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME`, for `verify` also `TEST_USER` (the line is in "Loading the variables" of [setup.md](setup.md#loading-the-variables)).
+**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, and the Google Cloud SDK (`gcloud`). Load no variable: the tool reads `config/<env>/gcp.env` of the `--env` given, and needs `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME`, for `verify` also `TEST_USER`.
 
 **One login.** Your `gcloud` login is enough (`gcloud auth login`): you need no Application Default Credentials. `start`, `stop` and `status` call `gcloud` and need only `PROJECT_ID` and `REGION`. `reset`, `settings show|set`, `user`, `welcome publish`, `watch` and `verify` ask `gcloud` for a short-lived access token, keep it in memory, renew it when it expires and ignore any application default credentials file; `settings` and `watch` need only `PROJECT_ID`. Without a login they print one line that names `gcloud auth login` and change nothing. Your login lives in your own configuration: `CLOUDSDK_CONFIG` is set in that terminal (item 6 of the owner's set-up in [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)). A worker session uses the impersonated credentials of [agents-access.md](agents-access.md) instead.
 
@@ -24,14 +24,7 @@ If the file was created with `gcloud auth login --update-adc`, revoking it may a
 
 A service is **closed** only when its ingress is exactly `internal`. Any other value, or one that cannot be read, counts as open; `reset` uses the same rule.
 
-1. Load the variables:
-
-   ```bash
-   cd linkcast
-   set -a; source gcp.env; source config/dev.env; set +a
-   ```
-
-2. See where the two services are:
+1. See where the two services are:
 
    ```bash
    ./linkcast-ctl.sh status --env dev
@@ -39,7 +32,7 @@ A service is **closed** only when its ingress is exactly `internal`. Any other v
 
    Expected, per service: `linkcast-entry-dev: open (ingress all)` or `closed (ingress internal)`, then its `URL:` and `serving:` lines (revision names and traffic percentages). If gcloud fails, the line says `open (the ingress could not be read: ...)` and the command ends with an error.
 
-3. Close them:
+2. Close them:
 
    ```bash
    ./linkcast-ctl.sh stop --env dev
@@ -47,7 +40,7 @@ A service is **closed** only when its ingress is exactly `internal`. Any other v
 
    It lists the two services and asks you to type the environment name. Type `dev` to close them; anything else prints `Aborted: nothing changed.` Expected: `linkcast-entry-dev: ingress internal` and `linkcast-feed-dev: ingress internal`.
 
-4. Open them again, with no question asked:
+3. Open them again, with no question asked:
 
    ```bash
    ./linkcast-ctl.sh start --env dev
@@ -67,7 +60,7 @@ For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on on
 
 ## Removing and reopening a user
 
-Run in your own terminal, with `PROJECT_ID`, `REGION` and `BUCKET_NAME` loaded. No deploy and no new role: your `gcloud` login is enough. Type the address when asked.
+Run in your own terminal. No deploy and no new role: your `gcloud` login is enough. Type the address when asked.
 
 ```bash
 printf 'Address: '; read -r OLD_USER; ./linkcast-ctl.sh user remove "$OLD_USER" --env dev --access-only --dry-run
@@ -99,16 +92,16 @@ printf 'Address: '; read -r OLD_USER; ./linkcast-ctl.sh user reopen "$OLD_USER" 
 
 ## The welcome episode
 
-A new user starts with one episode (#267). Its template is in `welcome/` of the feed bucket, one per project: the title, the text, the MP3 and the transcript. `./linkcast-ctl.sh welcome publish <file> [--dry-run]` writes it from a UTF-8 text file, whose first line is the title, with the `TTS_VOICE` of `config/dev.env`. It needs `PROJECT_ID` and `BUCKET_NAME`. Running it again replaces the template; the episodes users already have do not change. Keep the file outside the repository.
+A new user starts with one episode (#267). Its template is in `welcome/` of the feed bucket, one per project: the title, the text, the MP3 and the transcript. `./linkcast-ctl.sh welcome publish <file> --env dev [--dry-run]` writes it from a UTF-8 text file, whose first line is the title, with the `TTS_VOICE` of `config/dev/app.env`. It needs `PROJECT_ID` and `BUCKET_NAME`. Running it again replaces the template; the episodes users already have do not change. Keep the file outside the repository.
 
 The command asks for the path of the file. Check it first:
 
 ```bash
-printf 'Text file: '; read -r WELCOME_TEXT; ./linkcast-ctl.sh welcome publish "$WELCOME_TEXT" --dry-run
+printf 'Text file: '; read -r WELCOME_TEXT; ./linkcast-ctl.sh welcome publish "$WELCOME_TEXT" --env dev --dry-run
 ```
 
 ```bash
-printf 'Text file: '; read -r WELCOME_TEXT; ./linkcast-ctl.sh welcome publish "$WELCOME_TEXT"
+printf 'Text file: '; read -r WELCOME_TEXT; ./linkcast-ctl.sh welcome publish "$WELCOME_TEXT" --env dev
 ```
 
 `reset` never touches `welcome/`: it deletes only under `<env>/`. `reset all` deletes the welcome episodes of the users with their others, and they do not get them again.
@@ -133,16 +126,9 @@ It never deletes the users (Firestore `users`), the cover, `test-episode.mp3`, a
 
 ## Reset steps
 
-1. Load the variables, in your own terminal:
+In your own terminal, from the root of the checkout. The first run of the tool installs the `ctl` dependency group (`google-cloud-firestore`, `google-cloud-bigquery`) in the local environment with `uv`.
 
-   ```bash
-   cd linkcast
-   set -a; source gcp.env; source config/dev.env; set +a
-   ```
-
-   The first run of the tool installs the `ctl` dependency group (`google-cloud-firestore`, `google-cloud-bigquery`) in the local environment with `uv`.
-
-2. See what would be deleted, with nothing deleted and no question asked:
+1. See what would be deleted, with nothing deleted and no question asked:
 
    ```bash
    ./linkcast-ctl.sh reset all --env dev --dry-run
@@ -150,7 +136,7 @@ It never deletes the users (Firestore `users`), the cover, `test-episode.mp3`, a
 
    Expected: per part, the counts and the names of the objects and documents (the first 20, then `... and N more`), never the text of an article; then `Dry run: nothing deleted.`
 
-3. Run it for real:
+2. Run it for real:
 
    ```bash
    ./linkcast-ctl.sh reset all --env dev
@@ -162,9 +148,9 @@ It never deletes the users (Firestore `users`), the cover, `test-episode.mp3`, a
 
 ## The run-time settings
 
-The Firestore document `settings/<env>` holds the run-time settings, which change with no deploy. For now it has one: `rewrite_model`, the Gemini model of the rewrite step (#177; the abstract setting of #159 went with its step, #191). When the document or the field is missing the default `REWRITE_MODEL` of `config/<env>.env` applies. Both commands need only `PROJECT_ID` and your `gcloud` login.
+The Firestore document `settings/<env>` holds the run-time settings, which change with no deploy. For now it has one: `rewrite_model`, the Gemini model of the rewrite step (#177; the abstract setting of #159 went with its step, #191). When the document or the field is missing the default `REWRITE_MODEL` of `config/<env>/app.env` applies. Both commands need only `PROJECT_ID` and your `gcloud` login.
 
-1. Show each setting with its value and where it comes from, `(set)` in Firestore or `(default)` of `config/<env>.env`:
+1. Show each setting with its value and where it comes from, `(set)` in Firestore or `(default)` of `config/<env>/app.env`:
 
    ```bash
    ./linkcast-ctl.sh settings show --env dev
@@ -203,7 +189,7 @@ It does not show the retries and attempts of a step (they are in the BigQuery ta
 
 `linkcast-ctl verify --env dev` (#278) creates a test user with the address `TEST_USER` and the mark `test_user`, sends one article (PEP 274), checks the episode as a podcast app would, and removes the user and what they produced. It runs only for `dev`, costs as much as one short episode and takes a few minutes, at most about 25 when runs hang: a worker session runs it in the background. **One run at a time**: two runs delete each other's user.
 
-Before the first run: `TEST_USER` in `gcp.env`, an address that belongs to nobody, and, for a worker session, [the grant on `welcome/`](agents-access.md#the-welcome-template-for-verify). Run it from the checkout at `origin/main`:
+Before the first run: `TEST_USER` in `config/dev/gcp.env`, an address that belongs to nobody, and, for a worker session, [the grant on `welcome/`](agents-access.md#the-welcome-template-for-verify). Run it from the checkout at `origin/main`:
 
 ```bash
 ./linkcast-ctl.sh verify --env dev
@@ -242,7 +228,7 @@ The workflow writes the history rows with the BigQuery streaming insert. Rows wr
 
 ## Checks
 
-After a full reset of `dev`, a second dry run shows `0` for every part, and the feed bucket still has `gs://$BUCKET_NAME/dev/test-episode.mp3` and the cover:
+After a full reset of `dev`, load the variables for the `gcloud` command below (`set -a; source config/dev/gcp.env; source config/dev/app.env; set +a`). A second dry run shows `0` for every part, and the feed bucket still has `gs://$BUCKET_NAME/dev/test-episode.mp3` and the cover:
 
 ```bash
 gcloud storage ls "gs://$BUCKET_NAME/dev/"

@@ -1,10 +1,10 @@
 # Runbook: scoped GCP access for worker sessions
 
-Worker sessions deploy `dev` with the two deploy scripts, read logs and debug, as the service account `AGENT_SA` (`config/dev.env`, #233). This runbook creates that account, its roles and the agents' gcloud configuration, and takes them away again. **The maintainer runs it by hand**, from the owner's terminal. Sessions never run it. What a session may run without a stop, and the worst it can do, is in "GCP access of the sessions" of [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions); the roles are in [gcp-project.md](../docs/gcp-project.md#the-agents-account).
+Worker sessions deploy `dev` with the two deploy scripts, read logs and debug, as the service account `AGENT_SA` (`config/dev/app.env`, #233). This runbook creates that account, its roles and the agents' gcloud configuration, and takes them away again. **The maintainer runs it by hand**, from the owner's terminal. Sessions never run it. What a session may run without a stop, and the worst it can do, is in "GCP access of the sessions" of [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions); the roles are in [gcp-project.md](../docs/gcp-project.md#the-agents-account).
 
-How it works. A separate Google account, used for nothing else (the agents' Google account, `AGENT_GOOGLE_ACCOUNT` in `gcp.env`), is logged in only to its own gcloud configuration, `~/.config/gcloud-agents`. It has no role on the project, only the right to impersonate `AGENT_SA`. The worker preset sets `CLOUDSDK_CONFIG` to that directory; the coordinator preset does not, so the coordinator has no GCP access. With `roles/datastore.user` a session can read and write every Firestore document, the addresses, token hashes and daily limits of the users included (#260); `linkcast-ctl user` is refused to it. The one user a session creates and deletes is the marked test user of `linkcast-ctl verify --env dev` (#278). No key file exists and the owner's login is never in reach of a session. Nothing here touches `prod`, which is another project: `AGENT_SA` is not in `config/prod.env` and gets no role there.
+How it works. A separate Google account, used for nothing else (the agents' Google account, `AGENT_GOOGLE_ACCOUNT` in `config/dev/gcp.env`), is logged in only to its own gcloud configuration, `~/.config/gcloud-agents`. It has no role on the project, only the right to impersonate `AGENT_SA`. The worker preset sets `CLOUDSDK_CONFIG` to that directory; the coordinator preset does not, so the coordinator has no GCP access. With `roles/datastore.user` a session can read and write every Firestore document, the addresses, token hashes and daily limits of the users included (#260); `linkcast-ctl user` is refused to it. The one user a session creates and deletes is the marked test user of `linkcast-ctl verify --env dev` (#278). No key file exists and the owner's login is never in reach of a session. Nothing here touches `prod`, which is another project: `AGENT_SA` is not in `config/prod/app.env` and gets no role there.
 
-**Before you start.** Create the agents' Google account (with 2-step verification) and add its address to `gcp.env` as `AGENT_GOOGLE_ACCOUNT`; `gcp.example.env` has the line. In a worktree, the scripts and `linkcast-ctl.sh` read `gcp.env` from the root of the main checkout when the worktree has none. Run the steps from the checkout at `main`, in the terminal that holds your own login ([the owner's set-up](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)).
+**Before you start.** Create the agents' Google account (with 2-step verification) and add its address to `config/dev/gcp.env` as `AGENT_GOOGLE_ACCOUNT`; `config/dev/gcp.example.env` has the line. In a worktree, the scripts read `config/dev/gcp.env` from the main checkout when the worktree has none. Run the steps from the checkout at `main`, in the terminal that holds your own login ([the owner's set-up](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)).
 
 ## First setup
 
@@ -12,8 +12,8 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
 
    ```bash
    cd linkcast
-   set -a; source gcp.env; source config/dev.env; set +a
-   : "${AGENT_GOOGLE_ACCOUNT:?set AGENT_GOOGLE_ACCOUNT in gcp.env}"
+   set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
+   : "${AGENT_GOOGLE_ACCOUNT:?set AGENT_GOOGLE_ACCOUNT in config/dev/gcp.env}"
    ```
 
    The last line stops here if the variable is empty: the grant in step 6 would silently do nothing and the login in step 7 would use the wrong browser account.
@@ -105,7 +105,7 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
 
 8. In the app, add `CLOUDSDK_CONFIG` with the absolute path of `~/.config/gcloud-agents` to the worker preset. Do not add it to the coordinator preset.
 
-9. In a new worker session and a new coordinator session, paste the check after setup of [the workflow document](../docs/maintainer-agent-workflow.md#check-after-setup); every line prints `ok`. Then the real run: a worker session runs `./pipeline-deploy.sh dev` and `./gcp-deploy.sh dev` and reads their logs. Run 6 showed that the deploys with `--set-secrets` need no extra secret role and that the entry build runs as `AGENT_SA` through `--build-service-account` (see "Where the builds write" below). Still untested: that disabling `AGENT_SA` stops everything at once.
+9. In a new worker session and a new coordinator session, paste the check after setup of [the workflow document](../docs/maintainer-agent-workflow.md#check-after-setup); every line prints `ok`. Then the real run: a worker session runs `./pipeline-deploy.sh --env dev` and `./gcp-deploy.sh --env dev` and reads their logs. Run 6 showed that the deploys with `--set-secrets` need no extra secret role and that the entry build runs as `AGENT_SA` through `--build-service-account` (see "Where the builds write" below). Still untested: that disabling `AGENT_SA` stops everything at once.
 
 ## The welcome template for verify
 

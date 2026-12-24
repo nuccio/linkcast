@@ -14,15 +14,15 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 RUNBOOK = REPO_ROOT / "infra" / "setup.md"
 GCP_DOC = REPO_ROOT / "docs" / "gcp-project.md"
 TEST_MP3 = REPO_ROOT / "infra" / "test-episode.mp3"
-ENV_EXAMPLE = REPO_ROOT / "gcp.example.env"
-CONFIG_FILES = [REPO_ROOT / "config" / "dev.env", REPO_ROOT / "config" / "prod.env"]
+ENV_EXAMPLE = REPO_ROOT / "config" / "dev" / "gcp.example.env"
+CONFIG_FILES = [REPO_ROOT / "config" / env / "app.env" for env in ("dev", "prod")]
 TERRAFORM_DIR = REPO_ROOT / "infra" / "terraform"
 TERRAFORM_RUNBOOK = REPO_ROOT / "infra" / "terraform.md"
 # Never every file of the folder: the maintainer's gcp.env is there. The lock
 # file holds only hashes of the provider.
 TERRAFORM_FILES = [
     *sorted(path for path in TERRAFORM_DIR.rglob("*.tf") if ".terraform" not in path.parts),
-    TERRAFORM_DIR / "prod" / "gcp.example.env",
+    REPO_ROOT / "config" / "prod" / "gcp.example.env",
     TERRAFORM_RUNBOOK,
 ]
 # The published SHA-256 of the Terraform program, the one allowed long value.
@@ -44,7 +44,7 @@ GCP_VARIABLES = {
     "PROJECT_ID", "REGION", "BUCKET_NAME", "PIPELINE_BUCKET",
     "AGENT_GOOGLE_ACCOUNT", "TEST_USER",
 }
-# The names of the secrets and of the service accounts, in config/<env>.env.
+# The names of the secrets and of the service accounts, in config/<env>/app.env.
 NAME_VARIABLES = {
     "FEED_TOKEN_SECRET", "API_SECRET_NAME",
     "FEED_SA", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "AGENT_SA", "UI_SA", "UI_API_SA",

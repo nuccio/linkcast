@@ -14,6 +14,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PIPELINE = REPO_ROOT / "src" / "linkcast" / "pipeline"
 WORKFLOW = PIPELINE / "workflow.yaml"
 SCRIPT = REPO_ROOT / "pipeline-deploy.sh"
+READER = REPO_ROOT / "scripts" / "read-env.sh"
 RUNBOOK = REPO_ROOT / "infra" / "pipeline.md"
 STEPS = ["extraction", "rewrite", "audio", "mp3", "feed"]
 
@@ -146,7 +147,7 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
     ]
     limits = {"dev": "50", "prod": "20"}  # decided by the maintainer on #14
     for env in ("dev", "prod"):
-        text = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
+        text = (REPO_ROOT / "config" / env / "app.env").read_text(encoding="utf-8")
         values = config_values(env)
         # Only dev has the account of the worker sessions (#233).
         assert list(values) == names + (["AGENT_SA"] if env == "dev" else [])
@@ -158,7 +159,7 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
         assert values["STEP_RETRY_WAIT_SECONDS"] == "5"
         assert values["DAILY_EPISODE_LIMIT"] == limits[env]
         assert runbook.identifier_problems(text) == []
-    prod = (REPO_ROOT / "config" / "prod.env").read_text(encoding="utf-8")
+    prod = (REPO_ROOT / "config" / "prod" / "app.env").read_text(encoding="utf-8")
     assert "agreed with the maintainer" in prod
 
 
@@ -170,7 +171,7 @@ def test_runbook_has_no_identifiers_and_known_variables_only():
         assert not re.search(r"<[A-Z_]+>", block), block
         used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", block))
         assert used <= allowed, used - allowed
-    for needle in ("pipeline-deploy.sh dev", "mock_reject",
+    for needle in ("pipeline-deploy.sh --env dev", "mock_reject",
                    "mock_fail=rewrite:permanent", "mock_fail=audio:transient"):
         assert needle in body
 
@@ -275,8 +276,9 @@ def test_usage_lists_the_parts_and_bad_parts_are_refused_before_any_gcloud_call(
     assert body.count('die "$USAGE"') >= 3
     # The parts are checked in step_terminal, before the pull and before any gcloud call.
     terminal = code[code.index("step_terminal() {") : code.index("step_confirm() {")]
-    assert 'parse_parts "$@"' in terminal
-    assert "gcloud" not in terminal.split('parse_parts "$@"')[0].replace("gcloud; do", "")
+    assert 'parse_args "$@"' in terminal
+    assert 'parse_parts "$ENVIRONMENT" "$@"' in function("parse_args")
+    assert "gcloud" not in terminal.split('parse_args "$@"')[0].replace("gcloud; do", "")
     main = code[code.index("main() {") :]
     assert main.index("step_terminal") < main.index("step_checkout")
 
@@ -336,19 +338,18 @@ def test_entry_is_public_and_receives_no_secret():
     assert "--set-secrets" not in code and "API_SECRET=" not in code
     for name in ("dev", "prod"):
         # Only the name of the secret (API_SECRET_NAME) is there, never the token.
-        assert not re.search(r"^API_SECRET=", (REPO_ROOT / "config" / f"{name}.env").read_text(encoding="utf-8"), flags=re.MULTILINE)
+        assert not re.search(r"^API_SECRET=", (REPO_ROOT / "config" / name / "app.env").read_text(encoding="utf-8"), flags=re.MULTILINE)
 
 
 def test_deploy_script_requires_a_positive_daily_limit():
     code = script_code()
     read_config = code[code.index("read_config() {") : code.index("step_account() {")]
-    assert "DAILY_EPISODE_LIMIT" in read_config.split("BASH_REMATCH")[0]
-    assert "DAILY_EPISODE_LIMIT" in read_config[read_config.index("for required in") :]
-    assert "^[1-9][0-9]*$" in read_config
+    assert "DAILY_EPISODE_LIMIT" in read_config[read_config.index("require_vars") :]
+    assert "DAILY_EPISODE_LIMIT | DIGEST_MAX_ITEMS) pattern='^[1-9][0-9]*$'" in READER.read_text(encoding="utf-8")
 
 
 def config_values(env: str) -> dict[str, str]:
-    text = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
+    text = (REPO_ROOT / "config" / env / "app.env").read_text(encoding="utf-8")
     values = dict(re.findall(r"^([A-Z_]+)=(.*)$", text, flags=re.MULTILINE))
     # One pair of quotes around a value is not part of it.
     return {name: re.sub(r'^"(.*)"$', r"\1", value) for name, value in values.items()}
@@ -402,7 +403,7 @@ def test_files_are_written_as_raw_text():
 def test_step_concurrency_fits_the_threads_of_every_step_image():
     """A request beyond the gunicorn threads would wait inside the instance."""
     for env in ("dev", "prod"):
-        text = (REPO_ROOT / "config" / f"{env}.env").read_text(encoding="utf-8")
+        text = (REPO_ROOT / "config" / env / "app.env").read_text(encoding="utf-8")
         concurrency = int(re.search(r"^STEP_CONCURRENCY=(\d+)$", text, flags=re.MULTILINE).group(1))
         dockerfile = REPO_ROOT / "src" / "linkcast" / "pipeline" / "Dockerfile"
         threads = int(re.search(r"--threads (\d+)", dockerfile.read_text(encoding="utf-8")).group(1))
@@ -491,11 +492,8 @@ def test_a_second_exclusion_covers_the_addresses_sent_to_the_web_page():
 
 
 def test_deploy_script_accepts_the_title_line_of_the_config_files():
-    """The pipeline does not use FEED_TITLE, but must not refuse the file that holds it."""
-    code = script_code()
-    read_config = code[code.index("read_config() {") : code.index("step_account() {")]
-    accepted = "FEED_TITLE) [[ $value =~ ^[A-Za-z0-9\\ ()_-]+$ ]] || die"
-    assert read_config.index(accepted) < read_config.index('*) die "line $number of $file sets $name')
+    """The pipeline does not use FEED_TITLE, but the shared reader must not refuse the file that holds it."""
+    assert "FEED_TITLE) pattern='^[A-Za-z0-9 ()_-]+$'" in READER.read_text(encoding="utf-8")
     for env in ("dev", "prod"):
         assert re.fullmatch(r"[A-Za-z0-9 ()_-]+", config_values(env)["FEED_TITLE"])
 
@@ -532,8 +530,7 @@ def test_digest_max_items_is_the_cap_of_one_mcp_call_and_is_required():
     assert config_values("prod")["DIGEST_MAX_ITEMS"] == "5"
     code = script_code()
     read_config = code[code.index("read_config() {") : code.index("step_account() {")]
-    assert "DIGEST_MAX_ITEMS" in read_config[read_config.index("for required in") :]
-    assert '[[ $DIGEST_MAX_ITEMS =~ ^[1-9][0-9]*$ ]]' in read_config
+    assert "DIGEST_MAX_ITEMS" in read_config[read_config.index("require_vars") :]
 
 
 def test_prod_mocks_the_five_steps():
@@ -550,7 +547,7 @@ def test_workflow_calls_the_five_steps_in_order_and_each_output_is_the_next_inpu
 
 def test_deploy_script_reads_the_model_with_dots_and_hands_it_to_the_workflow():
     code = script_code()
-    assert "REWRITE_MODEL) [[ $value =~ ^[a-z0-9][a-z0-9.-]{0,63}$ ]]" in code
+    assert "REWRITE_MODEL) pattern='^[a-z0-9][a-z0-9.-]{0,63}$'" in READER.read_text(encoding="utf-8")
     assert "ABSTRACT" not in code and "abstract" not in code
     assert "STEP_URL_AUDIO=${STEP_URL_AUDIO},STEP_URL_MP3=${STEP_URL_MP3}" in code
     assert "step:audio|step:mp3|step:feed" in code
@@ -585,7 +582,8 @@ def test_agents_mode_is_chosen_by_the_role_and_asks_nothing_on_a_terminal():
     assert "CLAUDECODE" in terminal and "AGENT_GH_LOGIN" in terminal
     assert terminal.index("AGENTS=1") < terminal.index("/dev/tty")
     assert "if (( ! AGENTS )); then" in terminal
-    assert '[[ $1 == "dev" ]] || die "agents\' mode deploys dev only"' in terminal
+    assert 'parse_args "$@"' in terminal
+    assert '[[ $ENVIRONMENT == "dev" ]] || die "agents\' mode deploys dev only"' in function("parse_args")
     confirm = function("step_confirm")
     assert confirm.index("if (( AGENTS )); then") < confirm.index("/dev/tty")
     assert "return 0" in confirm.split("/dev/tty")[0]
@@ -598,9 +596,9 @@ def test_agents_mode_needs_the_impersonation_before_anything_runs():
     assert "gcloud does not impersonate the agents' account" in account
     main = script_code()[script_code().index("main() {") :]
     assert main.index("read_config") < main.index("step_account") < main.index("step_build")
-    # AGENT_SA is a name of config/dev.env only.
+    # AGENT_SA is a name of config/dev/app.env only.
     assert "AGENT_SA" in function("read_config")
-    assert "AGENT_SA" not in (REPO_ROOT / "config" / "prod.env").read_text(encoding="utf-8")
+    assert "AGENT_SA" not in (REPO_ROOT / "config" / "prod" / "app.env").read_text(encoding="utf-8")
 
 
 def test_agents_mode_deploys_only_reviewed_code_without_switching_or_pulling():
@@ -635,30 +633,30 @@ def test_agents_mode_never_touches_apis_buckets_or_invoker_policy():
 
 
 def test_agents_mode_refuses_prod_before_the_parts_are_read():
-    assert '[[ $1 == "dev" ]] || die "agents\' mode deploys dev only"' in function("step_terminal")
-    assert function("step_terminal").index("agents' mode deploys dev only") < function("step_terminal").index("parse_parts")
+    args = function("parse_args")
+    assert args.index("agents' mode deploys dev only") < args.index("parse_parts")
 
 
 def test_gcp_env_falls_back_to_the_main_checkout_in_a_worktree():
-    body = function("read_setup")
-    assert 'local file="gcp.env"' in body
-    assert "git rev-parse --path-format=absolute --git-common-dir" in body
-    assert 'file="$(dirname "$common")/gcp.env"' in body
-    assert body.index("if [[ ! -f $file ]]; then") < body.index("git rev-parse")
-    assert 'die "gcp.env not found in the checkout root (copy gcp.example.env to it)"' in body
+    assert 'read_gcp_env "$PWD" "$ENVIRONMENT"' in function("read_setup")
+    body = READER.read_text(encoding="utf-8")
+    body = body[body.index("read_gcp_env() {") :]
+    assert "rev-parse --path-format=absolute --git-common-dir" in body
+    assert body.index("if [[ ! -f $path ]]; then") < body.index("git -C")
+    assert "copy config/$env/gcp.example.env to it" in body
 
 
 def test_agents_mode_refuses_when_the_active_account_is_not_the_agents_google_account():
     account = function("step_account")
     agents = account[account.index("if (( AGENTS )); then") : account.index("else")]
-    assert '[[ -n $AGENT_GOOGLE_ACCOUNT ]] || die "AGENT_GOOGLE_ACCOUNT is empty in gcp.env"' in agents
+    assert '[[ -n $AGENT_GOOGLE_ACCOUNT ]] || die "AGENT_GOOGLE_ACCOUNT is empty in config/${ENVIRONMENT}/gcp.env"' in agents
     assert "gcloud auth list --format='value(account)'" in agents and "status:ACTIVE" not in agents
     assert '[[ $active == "$AGENT_GOOGLE_ACCOUNT" ]]' in agents
     for line in agents.splitlines():
         if "die " in line:
             message = line.split("die ", 1)[1]
-            assert "$" not in message, line
-    assert "AGENT_GOOGLE_ACCOUNT) AGENT_GOOGLE_ACCOUNT=$value ;;" in function("read_setup")
+            assert "$" not in message.replace("${ENVIRONMENT}", ""), line
+    assert "AGENT_GOOGLE_ACCOUNT" in re.search(r'^GCP_ENV_NAMES="([^"]*)"', READER.read_text(encoding="utf-8"), flags=re.MULTILINE).group(1)
 
 
 # ------------------------------- retry and metadata in the workflow (#15)

@@ -26,15 +26,15 @@ def test_local_values_file_is_ignored_in_any_folder():
 
 
 def test_gcp_env_is_ignored_in_any_folder():
-    assert is_ignored("gcp.env")
-    assert is_ignored("some/folder/gcp.env")
+    for path in ("gcp.env", "some/folder/gcp.env", "config/dev/gcp.env", "config/prod/gcp.env"):
+        assert is_ignored(path), path
 
 
 def test_runbook_example_and_config_files_are_not_ignored():
     assert not is_ignored("infra/setup.md")
-    assert not is_ignored("gcp.example.env")
-    assert not is_ignored("config/dev.env")
-    assert not is_ignored("config/prod.env")
+    for env in ("dev", "prod"):
+        assert not is_ignored(f"config/{env}/app.env")
+        assert not is_ignored(f"config/{env}/gcp.example.env")
 
 
 def test_digest_sender_secret_and_entry_address_files_are_ignored_anywhere():
@@ -59,7 +59,6 @@ def test_voice_compare_results_are_ignored_but_the_scripts_and_the_readme_are_no
 
 def test_the_local_file_of_prod_and_the_files_terraform_writes_are_ignored():
     for path in (
-        "infra/terraform/prod/gcp.env",
         "infra/terraform/prod/.terraform/terraform.tfstate",
         "infra/terraform/prod/.terraform/providers/x",
         "infra/terraform/prod/terraform.tfstate",
@@ -71,7 +70,6 @@ def test_the_local_file_of_prod_and_the_files_terraform_writes_are_ignored():
 
 def test_the_terraform_code_its_template_and_its_lock_file_are_not_ignored():
     for path in (
-        "infra/terraform/prod/gcp.example.env",
         "infra/terraform/prod/.terraform.lock.hcl",
         "infra/terraform/prod/main.tf",
         "infra/terraform/foundations/main.tf",

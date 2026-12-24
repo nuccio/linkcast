@@ -1,9 +1,9 @@
 # Runbook: the web page behind IAP
 
-The web page of #15 (design #240) is two Cloud Run services of `dev`: `linkcast-ui-dev` serves the page behind [Identity-Aware Proxy](https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run) (IAP), `linkcast-ui-api-dev` is private and does the work. Each user sees and changes only their own links, and creates their user, with a [welcome episode](ctl.md#the-welcome-episode), at the first sign-in (#262, #267): the backend checks the identity that IAP signs. The accounts are `UI_SA` and `UI_API_SA` of `config/dev.env`. Each section says who runs it. Every command of the maintainer runs from the owner's terminal, at the root of the checkout on `main`, after:
+The web page of #15 (design #240) is two Cloud Run services of `dev`: `linkcast-ui-dev` serves the page behind [Identity-Aware Proxy](https://docs.cloud.google.com/run/docs/securing/identity-aware-proxy-cloud-run) (IAP), `linkcast-ui-api-dev` is private and does the work. Each user sees and changes only their own links, and creates their user, with a [welcome episode](ctl.md#the-welcome-episode), at the first sign-in (#262, #267): the backend checks the identity that IAP signs. The accounts are `UI_SA` and `UI_API_SA` of `config/dev/app.env`. Each section says who runs it. Every command of the maintainer runs from the owner's terminal, at the root of the checkout on `main`. The deploy scripts and `linkcast-ctl.sh` need nothing loaded. The raw `gcloud` commands run after:
 
 ```bash
-set -a; source gcp.env; source config/dev.env; set +a
+set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
 ```
 
 ## Round 1: the maintainer, after the merge
@@ -40,10 +40,10 @@ Then give the go-ahead for the first deploy.
 It creates the two services, so the session waits for the go-ahead. From a clean checkout at `origin/main`:
 
 ```bash
-./pipeline-deploy.sh dev workflow entry step:extraction step:feed ui-api ui
+./pipeline-deploy.sh --env dev workflow entry step:extraction step:feed ui-api ui
 ```
 
-Expected: both services exist, and the script reports that each refuses a request with no sign-in. The page shows the addresses of `linkcast-feed-dev` and `linkcast-entry-dev`, so both are deployed first. Later deploys name the parts that changed, for example `./pipeline-deploy.sh dev ui-api ui`. The backend reads the address of the page at its deploy, for the link of the welcome episode: after the first deploy, run `./pipeline-deploy.sh dev ui-api` once more. The script never turns IAP on or off and sets no access policy in agents' mode.
+Expected: both services exist, and the script reports that each refuses a request with no sign-in. The page shows the addresses of `linkcast-feed-dev` and `linkcast-entry-dev`, so both are deployed first. Later deploys name the parts that changed, for example `./pipeline-deploy.sh --env dev ui-api ui`. The backend reads the address of the page at its deploy, for the link of the welcome episode: after the first deploy, run `./pipeline-deploy.sh --env dev ui-api` once more. The script never turns IAP on or off and sets no access policy in agents' mode.
 
 ## Round 2: the maintainer
 

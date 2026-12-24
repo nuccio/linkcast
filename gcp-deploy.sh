@@ -5,7 +5,11 @@
 # worker session runs it for dev only, in agents' mode (set when AGENT_ROLE is
 # set); see "Updating the service" in infra/setup.md and "GCP access of the
 # sessions" in docs/maintainer-agent-workflow.md.
-# Usage: ./gcp-deploy.sh dev|prod
+# Usage: ./gcp-deploy.sh --env dev|prod
+#
+# The value of --env alone decides which files are read: config/<env>/app.env and
+# config/<env>/gcp.env, as data (scripts/read-env.sh). Values of the shell are
+# never used.
 #
 # Agents' mode: dev only; it refuses unless gcloud impersonates AGENT_SA and holds only the agents' Google
 # account; it asks
@@ -44,12 +48,10 @@ AGENT_SA=""
 AGENT_GOOGLE_ACCOUNT=""
 FEED_SA=""
 FEED_TOKEN_SECRET=""
-P_NAME=""
-P_VALUE=""
 ENVIRONMENT=""
 SERVICE=""
 FEED_TITLE=""
-USAGE="usage: ./gcp-deploy.sh dev|prod"
+USAGE="usage: ./gcp-deploy.sh --env dev|prod"
 IMAGE_REPO=""
 COMMIT=""
 SERVICE_URL=""
@@ -140,9 +142,15 @@ step_terminal() {
   for tool in git curl gcloud; do
     type -P "$tool" >/dev/null 2>&1 || die "missing tool: $tool"
   done
-  [[ ${1:-} == "dev" || ${1:-} == "prod" ]] || die "$USAGE"
+  parse_args "$@"
+}
+
+parse_args() {
+  # The one form: --env dev or --env prod.
+  [[ $# -eq 2 && $1 == "--env" && ( $2 == "dev" || $2 == "prod" ) ]] || die "$USAGE"
+  ENVIRONMENT=$2
   if (( AGENTS )); then
-    [[ $1 == "dev" ]] || die "agents' mode deploys dev only"
+    [[ $ENVIRONMENT == "dev" ]] || die "agents' mode deploys dev only"
   fi
 }
 
@@ -151,7 +159,7 @@ step_confirm() {
   # marker of the pull never skips it. Agents' mode asks nothing: the session's
   # own decision is the confirmation.
   STEP="confirm"
-  say "This run will: read gcp.env and config/${ENVIRONMENT}.env as data, build the image of this commit"
+  say "This run will: read config/${ENVIRONMENT}/gcp.env and config/${ENVIRONMENT}/app.env as data, build the image of this commit"
   if (( AGENTS )); then
     say "with Cloud Build as the agents' account, deploy the service ${SERVICE} with --max-instances=1 --max=1,"
     say "then run the checks that need no feed token. It never logs in or out of gcloud."
@@ -193,105 +201,30 @@ step_checkout() {
   exec bash "$root/gcp-deploy.sh" "$@"
 }
 
-parse_assignment() {
-  # Splits a NAME=value line into P_NAME and P_VALUE. The value is bare (letters,
-  # digits and . _ , / : @ + % = -) or inside one pair of double or single quotes,
-  # with no ", $, backtick or backslash inside (a ' is fine in double quotes); anything else fails (an
-  # export line, a space outside quotes, an unbalanced quote).
-  local line=$1 name raw first last
-  P_NAME=""
-  P_VALUE=""
-  [[ $line =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] || return 1
-  name=${BASH_REMATCH[1]}
-  raw=${BASH_REMATCH[2]}
-  case $raw in
-    \"* | \'*)
-      (( ${#raw} >= 2 )) || return 1
-      first=${raw:0:1}
-      last=${raw: -1}
-      [[ $first == "$last" ]] || return 1
-      raw=${raw:1:${#raw}-2}
-      if [[ $first == '"' ]]; then
-        [[ $raw == *[\"\$\`\\]* ]] && return 1
-      else
-        [[ $raw == *[\"\'\$\`\\]* ]] && return 1
-      fi
-      ;;
-    *)
-      [[ $raw == *[!A-Za-z0-9._,/:@+%=-]* ]] && return 1
-      ;;
-  esac
-  P_NAME=$name
-  P_VALUE=$raw
-  return 0
-}
-
 read_config() {
-  # Reads config/<environment>.env as data: the channel title, the name of the
-  # feed service account and the name of the feed token secret. The title goes
-  # into a comma-separated list of variables, so only these characters pass.
-  # Other valid NAME=value lines are not used here: pipeline-deploy.sh checks them.
+  # Reads config/<environment>/app.env as data: this script uses the channel
+  # title, the name of the feed service account and the name of the feed token
+  # secret. The reader comes from the checkout that step_checkout verified.
   STEP="config"
-  local file="config/$1.env" line
-  ENVIRONMENT=$1
+  local file="config/${ENVIRONMENT}/app.env"
   SERVICE="linkcast-feed-${ENVIRONMENT}"
-  [[ -f $file ]] || die "$file not found"
-  while IFS= read -r line || [[ -n $line ]]; do
-    parse_assignment "$line" || continue
-    case $P_NAME in
-      FEED_TITLE) [[ $P_VALUE =~ ^[A-Za-z0-9\ ()_-]+$ ]] && FEED_TITLE=$P_VALUE ;;
-      FEED_SA) [[ $P_VALUE =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] && FEED_SA=$P_VALUE ;;
-      FEED_TOKEN_SECRET) [[ $P_VALUE =~ ^[a-z][a-z0-9-]{4,98}[a-z0-9]$ ]] && FEED_TOKEN_SECRET=$P_VALUE ;;
-      # Only dev has it: the account of the worker sessions, for agents' mode.
-      AGENT_SA) [[ $P_VALUE =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] && AGENT_SA=$P_VALUE ;;
-    esac
-  done <"$file"
-  [[ -n $FEED_TITLE ]] || die "FEED_TITLE is missing or has an invalid form in $file"
-  [[ -n $FEED_SA ]] || die "FEED_SA is missing or has an invalid form in $file (lower-case letters, digits and hyphens)"
-  [[ -n $FEED_TOKEN_SECRET ]] || die "FEED_TOKEN_SECRET is missing or has an invalid form in $file (lower-case letters, digits and hyphens)"
+  source scripts/read-env.sh
+  read_app_env "$PWD" "$ENVIRONMENT" || die "$ENV_ERROR"
+  require_vars "$file" FEED_TITLE FEED_SA FEED_TOKEN_SECRET || die "$ENV_ERROR"
+  # Only dev has it: the account of the worker sessions, for agents' mode.
   if (( AGENTS )); then
-    [[ -n $AGENT_SA ]] || die "AGENT_SA is missing or has an invalid form in $file (lower-case letters, digits and hyphens)"
+    require_vars "$file" AGENT_SA || die "$ENV_ERROR"
   fi
 }
 
 read_setup() {
-  # Reads gcp.env as data: NAME=value lines of known names, never sourced or executed.
-  # This script uses three of them (four in agents' mode) and only checks that the others are known names.
+  # Reads config/<environment>/gcp.env as data, never sourced or executed.
   STEP="variables"
-  local file="gcp.env" line value number=0
-  # In a worktree the file is in the root of the main checkout: read it there.
-  if [[ ! -f $file ]]; then
-    local common
-    common=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || common=""
-    if [[ -n $common && -f "$(dirname "$common")/gcp.env" ]]; then
-      file="$(dirname "$common")/gcp.env"
-    fi
-  fi
-  [[ -f $file ]] || die "gcp.env not found in the checkout root (copy gcp.example.env to it)"
-  while IFS= read -r line || [[ -n $line ]]; do
-    number=$((number + 1))
-    [[ -z $line || $line == \#* ]] && continue
-    parse_assignment "$line" || die "line $number of $file is not NAME=value (no export; double quotes only around a whole value)"
-    value=$P_VALUE
-    case $P_NAME in
-      PROJECT_ID) [[ $value =~ ^[a-z][a-z0-9-]{4,28}[a-z0-9]$ ]] || die "PROJECT_ID in $file has an invalid form"; PROJECT_ID=$value ;;
-      REGION) [[ $value =~ ^[a-z]+-[a-z]+[0-9]+$ ]] || die "REGION in $file has an invalid form"; REGION=$value ;;
-      BUCKET_NAME) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "BUCKET_NAME in $file has an invalid form"; BUCKET_NAME=$value ;;
-      PIPELINE_BUCKET) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "PIPELINE_BUCKET in $file has an invalid form"; PIPELINE_BUCKET=$value ;;
-      # Values of the removed digest reader (#252): an old gcp.env may still hold them.
-      DIGEST_PARENT_PAGE_ID | DIGEST_TITLE_PREFIX) ;;
-      # The test user of `linkcast-ctl verify` (#278): not used here.
-      TEST_USER) ;;
-      # Agents' mode compares it with the active gcloud account; it is never printed.
-      AGENT_GOOGLE_ACCOUNT) AGENT_GOOGLE_ACCOUNT=$value ;;
-      *) die "line $number of $file sets $P_NAME, which is not a variable of gcp.example.env" ;;
-    esac
-  done <"$file"
-  [[ -n $PROJECT_ID ]] || die "PROJECT_ID is missing or empty in $file"
-  [[ -n $REGION ]] || die "REGION is missing or empty in $file"
-  [[ -n $BUCKET_NAME ]] || die "BUCKET_NAME is missing or empty in $file"
+  local file="config/${ENVIRONMENT}/gcp.env"
+  read_gcp_env "$PWD" "$ENVIRONMENT" || die "$ENV_ERROR"
+  require_vars "$file" PROJECT_ID REGION BUCKET_NAME || die "$ENV_ERROR"
   if (( AGENTS )); then
-    [[ -n $PIPELINE_BUCKET ]] || die "PIPELINE_BUCKET is missing or empty in $file"
+    require_vars "$file" PIPELINE_BUCKET || die "$ENV_ERROR"
   fi
   IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast"
 }
@@ -305,7 +238,7 @@ step_account() {
     [[ $impersonated == "${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" ]] \
       || die "gcloud does not impersonate the agents' account"
     # The login of the agents' configuration must be the agents' Google account, and only that.
-    [[ -n $AGENT_GOOGLE_ACCOUNT ]] || die "AGENT_GOOGLE_ACCOUNT is empty in gcp.env"
+    [[ -n $AGENT_GOOGLE_ACCOUNT ]] || die "AGENT_GOOGLE_ACCOUNT is empty in config/${ENVIRONMENT}/gcp.env"
     # Every credentialed account of the configuration, not only the active one: exactly one, the agents' account.
     active=$(gcloud auth list --format='value(account)' 2>/dev/null || true)
     [[ $active == "$AGENT_GOOGLE_ACCOUNT" ]] || die "the gcloud configuration does not hold the agents' Google account alone"
@@ -472,7 +405,7 @@ main() {
   trap 'exit 129' HUP
   step_terminal "$@"
   step_checkout "$@"
-  read_config "$1"
+  read_config
   step_confirm
   read_setup
   step_account
