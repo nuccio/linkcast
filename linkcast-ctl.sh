@@ -7,6 +7,8 @@
 #        ./linkcast-ctl.sh settings set rewrite_model <model id> --env dev|prod [--dry-run]
 #        ./linkcast-ctl.sh user add <address> --env dev|prod [--service-tokens] [--dry-run]
 #        ./linkcast-ctl.sh user limit <address> <number|default> --env dev|prod
+#        ./linkcast-ctl.sh user remove <address> --env dev|prod --access-only|--all [--dry-run]
+#        ./linkcast-ctl.sh user reopen <address> --env dev|prod
 #        ./linkcast-ctl.sh welcome publish <file> [--dry-run]
 #
 # Worker sessions (AGENT_ROLE set) may use --env dev only; the tool refuses prod,
@@ -21,6 +23,8 @@
 # the owner (a worker session: its impersonated Application Default Credentials).
 # user add also admits the address to the web page in IAP, where there is one, and there
 # prints an invitation email and copies it with pbcopy (not with --service-tokens).
+# user remove needs PROJECT_ID, REGION and BUCKET_NAME, user reopen PROJECT_ID and
+# REGION; remove --all takes at least 15 minutes, with the Mac awake.
 # Runbook: infra/ctl.md.
 set -euo pipefail
 
