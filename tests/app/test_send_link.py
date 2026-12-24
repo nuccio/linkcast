@@ -273,6 +273,16 @@ def test_missing_entry_url_is_refused(tmp_path, entry, secret_file):
     assert entry.requests == []
 
 
+def test_an_entry_url_in_the_shell_does_not_replace_the_missing_file(tmp_path, entry, secret_file):
+    (config_dir(tmp_path) / "entry-url-dev").unlink()
+
+    result = run(tmp_path, entry, secret_file, "https://example.com/a", "b", extra_env={"LINKCAST_ENTRY_URL": entry.url})
+
+    assert result.returncode != 0
+    assert "entry-url-dev" in result.stderr
+    assert entry.requests == []
+
+
 def test_unreachable_entry_gives_one_line_and_a_non_zero_exit(
     tmp_path, entry, secret_file
 ):

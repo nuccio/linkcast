@@ -2,7 +2,7 @@
 
 Every link has a user, and each feed holds only the links of its user (#260). A user is a document of the Firestore collection `users`, with the hashes of their tokens. **The maintainer runs this runbook by hand.** `linkcast-ctl user` is refused to sessions.
 
-Every command runs from the root of the checkout on `main`, after:
+Every command runs from the root of the checkout on `main`. `linkcast-ctl.sh` needs nothing loaded. The raw `gcloud` commands of this page run after:
 
 ```bash
 set -a; source config/dev/gcp.env; source config/dev/app.env; set +a

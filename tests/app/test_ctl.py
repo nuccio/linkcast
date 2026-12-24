@@ -1412,6 +1412,25 @@ def test_the_tool_refuses_a_missing_or_unknown_env(args, capsys):
     assert "usage:" in capsys.readouterr().err
 
 
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("status", "--en", "dev"),
+        ("status", "--env", "dev", "--en", "prod"),
+        ("reset", "limits", "--env", "dev", "--dry"),
+        ("user", "remove", "someone@example.com", "--env", "dev", "--access"),
+        ("user", "add", "someone@example.com", "--en", "dev"),
+        ("settings", "show", "--en", "dev"),
+        ("welcome", "publish", "x.txt", "--env", "dev", "--dry"),
+    ],
+)
+def test_an_abbreviated_option_is_refused(args, capsys):
+    with pytest.raises(SystemExit) as error:
+        ctl.main(list(args), environ=dict(ENVIRON))
+    assert error.value.code == 2
+    assert "usage:" in capsys.readouterr().err
+
+
 def test_welcome_publish_uses_the_voice_of_its_environment(cloud, text_file, monkeypatch):
     asked = []
     monkeypatch.setattr(ctl, "config_value", lambda env, name: asked.append((env, name)) or "")

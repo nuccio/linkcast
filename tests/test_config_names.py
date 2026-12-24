@@ -835,3 +835,12 @@ def test_deploy_scripts_stop_when_the_files_of_env_are_missing(script, tmp_path)
     for call, named in (("read_config", "config/prod/app.env"), ("read_setup", "config/prod/gcp.env")):
         result = run_bash(script, [call], f"ENVIRONMENT=prod; {call}", tmp_path, [], {"PROJECT_ID": "shell"})
         assert result.returncode == 1 and named in result.stderr, result.stderr
+
+
+def test_the_reader_accepts_the_billing_account_and_a_last_line_with_no_newline(tmp_path):
+    write_gcp_env(tmp_path, 'PROJECT_ID="test-project"\nBILLING_ACCOUNT="x"\nREGION="europe-west1"', "prod")
+    result = run_bash(
+        PIPELINE_DEPLOY, [], 'read_gcp_env "$PWD" prod || die "$ENV_ERROR"', tmp_path, ["BILLING_ACCOUNT", "REGION"]
+    )
+    assert result.returncode == 0, result.stderr
+    assert output_values(result) == {"BILLING_ACCOUNT": "x", "REGION": "europe-west1"}

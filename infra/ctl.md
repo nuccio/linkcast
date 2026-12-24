@@ -128,7 +128,6 @@ It never deletes the users (Firestore `users`), the cover, `test-episode.mp3`, a
 
 In your own terminal, from the root of the checkout. The first run of the tool installs the `ctl` dependency group (`google-cloud-firestore`, `google-cloud-bigquery`) in the local environment with `uv`.
 
-
 1. See what would be deleted, with nothing deleted and no question asked:
 
    ```bash

@@ -605,8 +605,17 @@ def verify_command(args, config: Config, build_clients, run, variables, now) -> 
     return 1
 
 
+class _Parser(argparse.ArgumentParser):
+    """Options only in full, so the wrapper and the parser read the same environment."""
+
+    def __init__(self, *args, **kwargs) -> None:
+        # The subparsers are of the parser's class, so they get this too.
+        kwargs.setdefault("allow_abbrev", False)
+        super().__init__(*args, **kwargs)
+
+
 def parse_args(argv):
-    parser = argparse.ArgumentParser(
+    parser = _Parser(
         prog="linkcast-ctl", description="Control one LinkCast environment.", epilog=MAIN_EPILOG
     )
     commands = parser.add_subparsers(dest="command", required=True)

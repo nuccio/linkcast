@@ -377,7 +377,7 @@ def test_deploy_names_the_service_account_secret_and_folder_of_the_environment()
     text = code()
     assert 'SERVICE="linkcast-feed-${ENVIRONMENT}"' in text
     assert 'gcloud run deploy "$SERVICE"' in text
-    # The account and the secret are the variables of config/<env>.env, which
+    # The account and the secret are the variables of config/<env>/app.env, which
     # hold the names in use today, for both environments.
     assert '--service-account="${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in text
     assert "AUDIO_PREFIX=${ENVIRONMENT}/,FEED_TITLE=${FEED_TITLE}" in text
