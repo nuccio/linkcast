@@ -1333,6 +1333,30 @@ def test_the_wrapper_falls_back_to_the_main_checkout_in_a_worktree():
     assert not re.search(r"\b(source|eval)\b", block) and "echo" not in block and "printf" not in block
 
 
+@pytest.mark.parametrize(
+    "line,read",
+    [
+        ('TEST_USER="a.b+c%d@example.com"', "a.b+c%d@example.com"),
+        ("TEST_USER=test@example.com", "test@example.com"),
+        ('TEST_USER="a b@example.com"', "unset"),
+        ("TEST_USER=a@example.com;touch pwned", "unset"),
+        ('TEST_USER="$(touch pwned)@example.com"', "unset"),
+        ('TEST_USER="<TEST_USER>"', "unset"),
+    ],
+)
+def test_the_wrapper_reads_the_test_user_with_a_pattern_of_its_own(tmp_path, line, read):
+    body = WRAPPER.read_text(encoding="utf-8")
+    block = body[body.index("env_file=gcp.env") : body.index("PYTHONPATH=src exec")]
+    (tmp_path / "gcp.env").write_text(f"PROJECT_ID=proj-x\nBUCKET_NAME=a@b\n{line}\n", encoding="utf-8")
+    program = "set -euo pipefail\n" + block + 'printf "%s %s\\n" "${TEST_USER:-unset}" "${BUCKET_NAME:-unset}"\n'
+    result = subprocess.run(
+        ["bash", "-c", program], cwd=tmp_path, env={"PATH": os.environ["PATH"]}, capture_output=True, text=True
+    )
+    # The pattern of the other names stays narrow: BUCKET_NAME takes no @.
+    assert result.stdout == f"{read} unset\n", result.stderr
+    assert not (tmp_path / "pwned").exists()
+
+
 # --- the gcloud login of the owner (#158) ------------------------------------------
 
 DATA_COMMANDS = [

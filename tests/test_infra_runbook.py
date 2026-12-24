@@ -42,7 +42,7 @@ BILLING_ACCOUNT_PATTERN = r"\b[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}\b"
 
 GCP_VARIABLES = {
     "PROJECT_ID", "REGION", "BUCKET_NAME", "PIPELINE_BUCKET",
-    "AGENT_GOOGLE_ACCOUNT",
+    "AGENT_GOOGLE_ACCOUNT", "TEST_USER",
 }
 # The names of the secrets and of the service accounts, in config/<env>.env.
 NAME_VARIABLES = {

@@ -10,6 +10,7 @@
 #        ./linkcast-ctl.sh user remove <address> --env dev|prod --access-only|--all [--dry-run]
 #        ./linkcast-ctl.sh user reopen <address> --env dev|prod
 #        ./linkcast-ctl.sh welcome publish <file> [--dry-run]
+#        ./linkcast-ctl.sh verify --env dev
 #
 # Worker sessions (AGENT_ROLE set) may use --env dev only; the tool refuses prod,
 # and refuses `user` for dev too, and `welcome`.
@@ -25,6 +26,8 @@
 # prints an invitation email and copies it with pbcopy (not with --service-tokens).
 # user remove needs PROJECT_ID, REGION and BUCKET_NAME, user reopen PROJECT_ID and
 # REGION; remove --all stops while a link is in progress: run it again later.
+# verify proves that dev works, with the test user TEST_USER, and removes it; it needs
+# PROJECT_ID, REGION, PIPELINE_BUCKET, BUCKET_NAME and TEST_USER.
 # Runbook: infra/ctl.md.
 set -euo pipefail
 
@@ -42,6 +45,8 @@ if [[ -z ${PROJECT_ID:-} && -f $env_file ]]; then
   while IFS= read -r line || [[ -n $line ]]; do
     if [[ $line =~ ^(PROJECT_ID|REGION|PIPELINE_BUCKET|BUCKET_NAME)=\"?([A-Za-z0-9._-]+)\"?$ ]]; then
       export "${BASH_REMATCH[1]}=${BASH_REMATCH[2]}"
+    elif [[ $line =~ ^TEST_USER=\"?([A-Za-z0-9._%+@-]+)\"?$ ]]; then
+      export "TEST_USER=${BASH_REMATCH[1]}"
     fi
   done <"$env_file"
 fi

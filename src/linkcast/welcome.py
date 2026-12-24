@@ -43,7 +43,9 @@ def _copy(bucket, source, name: str, content_type: str, metadata: dict | None = 
         token, _, _ = blob.rewrite(source, token=token)
 
 
-def create_user(database, bucket, environment: str, address: str, hashes: dict, page_url: str, now) -> None:
+def create_user(
+    database, bucket, environment: str, address: str, hashes: dict, page_url: str, now, test_user: bool = False
+) -> None:
     """Create the user of this (normalized) address with their welcome episode.
 
     ``hashes`` holds the hashed tokens by field name, ``page_url`` the address of
@@ -51,7 +53,8 @@ def create_user(database, bucket, environment: str, address: str, hashes: dict, 
     ``Conflict`` when the user exists and ``NoTemplate`` when there is no
     template. The files are copied first, then user and link are created in one
     write: after a failure the call runs again, and a copy left behind is in no
-    feed. No daily counter changes and no workflow starts.
+    feed. No daily counter changes and no workflow starts. ``test_user`` adds the
+    mark of the user of ``linkcast-ctl verify`` (#278) in the same write.
     """
     from google.api_core.exceptions import Conflict
 
@@ -79,7 +82,8 @@ def create_user(database, bucket, environment: str, address: str, hashes: dict, 
         "updated": now,
     }
     batch = database.batch()
-    batch.create(user, users.entry(environment, address, hashes, now))
+    mark = {"test_user": True} if test_user else {}
+    batch.create(user, {**users.entry(environment, address, hashes, now), **mark})
     batch.create(database.collection("links").document(link_id), link)
     batch.commit()
 

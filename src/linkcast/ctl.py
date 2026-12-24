@@ -4,7 +4,8 @@
 ``python -m linkcast.ctl start|stop|status --env dev|prod``,
 ``python -m linkcast.ctl settings show|set ... --env dev|prod``,
 ``python -m linkcast.ctl user add|limit|remove|reopen ... --env dev|prod``,
-``python -m linkcast.ctl welcome publish <file> [--dry-run]`` and
+``python -m linkcast.ctl welcome publish <file> [--dry-run]``,
+``python -m linkcast.ctl verify --env dev`` (#278, ``linkcast.verify``) and
 ``python -m linkcast.ctl watch --env dev|prod [link_id]`` (follows the links step by step).
 
 ``reset`` brings one environment back to a clean state, by parts:
@@ -72,10 +73,16 @@ the title, the rest the text, read with the ``TTS_VOICE`` of
 ``reset`` never touches ``welcome/``.
 
 The commands that read or write data (``reset``, ``settings``, ``user``,
-``watch``) use the ``gcloud`` login in the owner's terminal (``AGENT_ROLE``
+``watch``, ``verify``) use the ``gcloud`` login in the owner's terminal (``AGENT_ROLE``
 empty, #158): a short-lived token from ``gcloud``, kept in memory and never
 printed. In a worker session the Google libraries find the impersonated
 Application Default Credentials of ``infra/agents-access.md``.
+
+``verify --env dev`` (#278, design #283) proves that ``dev`` works, with the test
+user ``TEST_USER``, and removes it (``linkcast.verify``). It accepts only
+``--env dev``, and needs ``PROJECT_ID``, ``REGION``, ``PIPELINE_BUCKET``,
+``BUCKET_NAME`` and ``TEST_USER``. It stops when the entry or the feed service is
+closed.
 
 A worker session (``AGENT_ROLE`` set, #233) may use ``--env dev`` only: the tool
 refuses ``--env prod``, whatever the command, before it reads anything else.
@@ -118,7 +125,7 @@ import threading
 from dataclasses import dataclass
 from typing import Any, Callable
 
-from linkcast import removal, welcome
+from linkcast import removal, verify, welcome
 from linkcast.pipeline.entry import users
 
 ENVIRONMENTS = ("dev", "prod")
@@ -134,6 +141,7 @@ DATA_VARIABLES = ("PROJECT_ID",)
 USER_ADD_VARIABLES = ("PROJECT_ID", "REGION", "BUCKET_NAME")
 REOPEN_VARIABLES = ("PROJECT_ID", "REGION")
 WELCOME_VARIABLES = ("PROJECT_ID", "BUCKET_NAME")
+VERIFY_VARIABLES = (*VARIABLES, "TEST_USER")
 DIGEST_LINKS = "digest_links"
 SETTINGS = "settings"
 # The one run-time setting: its name in Firestore, the line of config/<env>.env that
@@ -320,10 +328,10 @@ def services(env: str) -> tuple[str, str]:
     return (f"linkcast-entry-{env}", f"linkcast-feed-{env}")
 
 
-def gcloud(run, argv):
+def gcloud(run, argv, **options):
     """Run gcloud; a missing gcloud is reported like a failed one."""
     try:
-        return run(argv, capture_output=True, text=True, check=False)
+        return run(argv, capture_output=True, text=True, check=False, **options)
     except OSError as error:
         return subprocess.CompletedProcess(argv, 127, "", str(error))
 
@@ -566,6 +574,36 @@ def is_streaming_buffer_error(error: Exception) -> bool:
 # --- command line --------------------------------------------------------------
 
 
+def verify_command(args, config: Config, build_clients, run, variables, now) -> int:
+    """Read the addresses of the two services, then ``linkcast.verify``."""
+    address = users.normalize(variables["TEST_USER"])
+    if address is None:
+        print("linkcast-ctl: TEST_USER is not an address", file=sys.stderr)
+        return 2
+    urls = []
+    for service in services(args.env):
+        description, _ = describe(service, config, run)
+        url = ((description or {}).get("status") or {}).get("url")
+        # The reason gcloud gives could name the project: it is not printed.
+        if not url:
+            print(f"linkcast-ctl: could not read the address of {service}", file=sys.stderr)
+            return 1
+        if not is_open(description):
+            print(f"linkcast-ctl: {service} is closed: run `linkcast-ctl start --env {args.env}`", file=sys.stderr)
+            return 1
+        urls.append(url)
+    settings = verify.Settings(
+        config.project, config.region, config.pipeline_bucket, config.feed_bucket, address, *urls
+    )
+    try:
+        return verify.Verification(settings, build_clients(config), functools.partial(gcloud, run), now).run()
+    except KeyboardInterrupt:
+        print("linkcast-ctl: interrupted: the next run removes what is left", file=sys.stderr)
+    except Exception as error:  # noqa: BLE001 - its text could hold an address
+        print(f"linkcast-ctl: stopped ({type(error).__name__})", file=sys.stderr)
+    return 1
+
+
 def parse_args(argv):
     parser = argparse.ArgumentParser(
         prog="linkcast-ctl", description="Control one LinkCast environment.", epilog=MAIN_EPILOG
@@ -595,6 +633,15 @@ def parse_args(argv):
     ):
         command = commands.add_parser(name, help=help_text)
         command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
+    verify_parser = commands.add_parser(
+        "verify",
+        help="prove that dev works, with a test user that is removed at the end",
+        description=(
+            "Create the test user TEST_USER, send one article, check the episode as a podcast app "
+            "would, and remove the user and what they produced. One run at a time. Runbook: infra/ctl.md."
+        ),
+    )
+    verify_parser.add_argument("--env", required=True, choices=("dev",), help="only dev")
     watch_command = commands.add_parser(
         "watch",
         help="follow the links of an environment step by step (the stage each one is in)",
@@ -1461,6 +1508,8 @@ def main(
         )
     elif args.command == "welcome":
         names = WELCOME_VARIABLES
+    elif args.command == "verify":
+        names = VERIFY_VARIABLES
     elif args.command in ("settings", "watch"):
         names = DATA_VARIABLES
     else:
@@ -1483,6 +1532,8 @@ def main(
         if login:
             # Asked before anything else: a missing login is never reported as something else.
             build_clients = functools.partial(build_clients, credentials=login.credentials(config.project))
+        if args.command == "verify":
+            return verify_command(args, config, build_clients, run, variables, now)
         if args.command == "watch":
             return watch(args, config, build_clients, wait, now, login)
         if args.command == "settings":
