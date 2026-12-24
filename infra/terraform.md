@@ -1,6 +1,6 @@
 # Runbook: the `prod` project with Terraform
 
-`prod` gets a GCP project of its own (#274). This runbook creates its foundations (#276): APIs, buckets, Firestore, BigQuery, Artifact Registry, service accounts and their grants, two secrets with no value, two log exclusions and a budget. It creates no service. `dev` is not touched: it stays with [setup.md](setup.md).
+`prod` gets a GCP project of its own (#274). This runbook creates its foundations (#276): APIs, buckets, Firestore, BigQuery, Artifact Registry, service accounts and their grants, two secrets with no value, two log exclusions and a budget. It also creates the site and the domains of [the website](website.md) (#291). It creates no service. `dev` is not touched: it stays with [setup.md](setup.md).
 
 **Only the maintainer runs it**, from their own terminal, logged in with `gcloud` as the owner of the project. Sessions only format and validate the code. They never run `plan` or `apply`.
 
@@ -14,7 +14,8 @@ Paste one block at a time, and compare the result before the next. The blocks as
 |---|---|
 | `infra/terraform/foundations/` | The description, valid for any environment |
 | `infra/terraform/prod/main.tf` | The versions, the state, the login settings and `environment = "prod"` |
-| `infra/terraform/prod/.terraform.lock.hcl` | The exact provider, with its hashes |
+| `infra/terraform/prod/website.tf` | The website: Firebase Hosting and its domains |
+| `infra/terraform/prod/.terraform.lock.hcl` | The exact providers, `google` and `google-beta`, with their hashes |
 | `config/prod/gcp.env` | The real values of `prod`. Git ignores it |
 | `config/prod/gcp.example.env` | Its template |
 | `config/prod/app.env` | The names of the service accounts and of the secrets. Terraform reads them there |
@@ -192,7 +193,7 @@ It changes nothing in the project.
 GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=../../../config/prod/gcp.env -out=prod.tfplan
 ```
 
-Expected: `Plan: 45 to add, 0 to change, 0 to destroy.` Look for:
+Expected: `Plan: 53 to add, 0 to change, 0 to destroy.` Of these, 8 are [the website](website.md): do its steps 1 and 3 first. **Firebase cannot be removed from a project afterwards.** Look for:
 
 - [ ] `0 to destroy`, and nothing to change.
 - [ ] Every `project` is the id of `prod`.
@@ -210,7 +211,7 @@ It does exactly what you read, and asks no further question. **The locations of 
 GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform apply prod.tfplan
 ```
 
-Expected: `Apply complete! Resources: 45 added, 0 changed, 0 destroyed.`
+Expected: `Apply complete! Resources: 53 added, 0 changed, 0 destroyed.`
 
 ### 5. Check that nothing is left to do
 
@@ -263,4 +264,4 @@ What was created stays, and the state records it. Repeat blocks 3 and 4 of "Crea
 
 ## Changing a version
 
-Terraform and the provider are pinned, and updated by hand with an issue. The version and the SHA-256 are in `infra/terraform/prod/main.tf`, `.github/workflows/tests.yml` and step 9 above. The lock file is remade for both platforms with `terraform providers lock -platform=darwin_arm64 -platform=linux_amd64`, in `infra/terraform/prod`.
+Terraform and the two providers, at the same version, are pinned, and updated by hand with an issue. The version and the SHA-256 are in `infra/terraform/prod/main.tf`, `.github/workflows/tests.yml` and step 9 above. The lock file is remade for both platforms with `terraform providers lock -platform=darwin_arm64 -platform=linux_amd64`, in `infra/terraform/prod`.

@@ -1,0 +1,146 @@
+# Runbook: the website linkcast.it
+
+The website of #291 is one static page in [`website/`](../website/template.html), served by Firebase Hosting in the `prod` project. [`website.tf`](terraform/prod/website.tf) describes two APIs, Firebase, the site `linkcast-it` and four domains: `linkcast.it` shows the page; `www.linkcast.it`, `linkcast.online` and `linkcast.org` redirect to it.
+
+**Only the maintainer runs it**, from their own terminal, at the root of the checkout. Use a new window, and close it at the end: the variables of `prod` stay in it. Paste one block at a time.
+
+- **Cost:** Hosting has a free quota, then $0.15 per GB sent. The budget of `prod` warns and stops nothing.
+- **Public:** the site id and everything in `website/static/`, the MP3 included. The feed bucket stays private.
+
+## Set up once
+
+### 1. Accept the terms of Firebase
+
+Open the [Firebase console](https://console.firebase.google.com) with the account that owns `prod`, and accept the terms if it asks. Create no project there.
+
+### 2. Load the values
+
+```bash
+cd ~/Dev/LinkCast
+git switch main && git pull --ff-only
+set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
+echo "$PROJECT_ID"
+```
+
+Expected: the id of `prod`. If it is empty, stop.
+
+### 3. Enable the two APIs
+
+Free. Done first, so that the `apply` does not meet an API that is still starting.
+
+```bash
+gcloud services enable firebase.googleapis.com firebasehosting.googleapis.com --project "$PROJECT_ID"
+```
+
+Expected: `finished successfully`.
+
+### 4. Read the plan
+
+`init` downloads the second provider, `google-beta`. Nothing changes in the project.
+
+```bash
+cd infra/terraform/prod
+GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform init -backend-config="bucket=${PROJECT_ID}-tfstate"
+GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=../../../config/prod/gcp.env -out=prod.tfplan
+```
+
+Expected: `Plan: 8 to add, 0 to change, 0 to destroy.` when the foundations exist; `53 to add` on a new project. If anything is to change or destroy, stop. Go back: `rm prod.tfplan`.
+
+### 5. Apply that plan
+
+**Firebase cannot be removed from a project afterwards.** The site and the domains can.
+
+```bash
+GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform apply prod.tfplan
+rm -f prod.tfplan
+```
+
+Expected: `Apply complete! Resources: 8 added, 0 changed, 0 destroyed.`
+
+| Message | What to do |
+|---|---|
+| `403` on the Firebase project | Step 1 is missing. Then steps 4 and 5 again |
+| `SERVICE_DISABLED` | Wait 5 minutes, then steps 4 and 5 again |
+| The site id is taken or reserved | Open an issue: the id changes in `website.tf` and in `website/firebase.json` |
+
+### 6. Deploy the page
+
+[Deploy](#deploy) now: the page is ready when the domains start to work.
+
+### 7. Set the DNS records
+
+In the Firebase console, open the project of `prod`, then Hosting. The setup of each of the four domains shows the records to add. Terraform prints them too:
+
+```bash
+cd ~/Dev/LinkCast/infra/terraform/prod
+GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform apply -refresh-only -var-file=../../../config/prod/gcp.env
+GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform output website_dns
+cd ~/Dev/LinkCast
+```
+
+Answer `yes` to the first command: it only updates the state. Then, where each domain is registered:
+
+- [ ] Add every record under `desired`.
+- [ ] Remove the `A`, `AAAA` and `CNAME` records of the same name that the registrar put there, such as a parking page.
+- [ ] Leave the records for email (`MX`, and the `TXT` of SPF).
+- [ ] Keep the `TXT` record of Firebase for good: it proves the ownership. Without it for 30 days, Firebase removes the domain.
+
+The certificate comes by itself once the records are visible. It can take some hours.
+
+### 8. Check the addresses
+
+```bash
+curl -sS -o /dev/null -w '%{http_code} %{url_effective}\n' https://linkcast.it/
+for name in www.linkcast.it linkcast.online linkcast.org; do curl -sS -o /dev/null -w "%{http_code} ${name} -> %{redirect_url}\n" "https://${name}/"; done
+```
+
+Expected: `200` for `linkcast.it`, and `301` to `https://linkcast.it/` for the others. A certificate error means that it is not ready yet.
+
+## Deploy
+
+The first time on a computer, this opens the browser: choose the account that owns `prod`.
+
+```bash
+firebase login
+```
+
+Then, for every deploy:
+
+```bash
+cd ~/Dev/LinkCast
+git switch main && git pull --ff-only
+set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
+cd website
+firebase deploy --only hosting --project "$PROJECT_ID"
+cd ..
+```
+
+Expected: `Written: website/dist`, then `Deploy complete!`. The command builds the page first, and stops if a text or the MP3 is missing. The page is at once on `https://linkcast-it.web.app`, which stays public. A browser can keep the old files for one hour.
+
+To look at the page before a deploy, with no login:
+
+```bash
+python3 website/build.py
+python3 -m http.server 8000 --bind 127.0.0.1 --directory website/dist
+```
+
+Open `http://localhost:8000`. Stop it with Ctrl+C.
+
+## Return to an earlier version
+
+In the Firebase console, Hosting, "Release history": open the menu of the version, then "Roll back".
+
+From the terminal: copy the id of the version in that table, then:
+
+```bash
+set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
+VERSION="$(pbpaste)"
+echo "$VERSION"
+firebase hosting:clone "linkcast-it@${VERSION}" linkcast-it:live --project "$PROJECT_ID"
+```
+
+Expected: the id you copied, then the confirmation of the copy to `live`. The next deploy publishes `main` again, so correct `main` too.
+
+## Change a text, or add a language
+
+The texts are in `website/languages/en.json`. A new language is a new file with the same keys, for example `it.json`: the build writes it under `/it/`. An Italian file also needs a line in `tests/test_repository_language.py`.

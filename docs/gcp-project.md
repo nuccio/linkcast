@@ -42,6 +42,10 @@ The APIs of #1 do not include Text-to-Speech or Vertex AI. Step 10 of [`infra/se
 
 [`infra/terraform/`](../infra/terraform/foundations) describes its foundations (#276): the APIs, the two buckets, Firestore, the BigQuery dataset and table, the Artifact Registry repository, the six service accounts of `config/prod/app.env` with the grants that do not depend on a service, the two secrets with no value, the two log exclusions and a budget of 10 per month, in the currency of the billing account. The buckets and Firestore are protected from deletion. It creates no service (the services are deployed with [`infra/prod-deploy.md`](../infra/prod-deploy.md)), and the account of the worker sessions gets no role there. The maintainer runs it by hand: [`infra/terraform.md`](../infra/terraform.md).
 
+### The website
+
+`infra/terraform/prod/website.tf` adds Firebase to the project of `prod` (#291): the APIs `firebase.googleapis.com` and `firebasehosting.googleapis.com`, the Hosting site `linkcast-it` and its domains. `linkcast.it` shows the page; `www.linkcast.it`, `linkcast.online` and `linkcast.org` redirect to it. The site is public and static: it reads no data of the project and has no account and no secret. It holds a copy of the welcome episode. Firebase cannot be removed from the project. Runbook: [`infra/website.md`](../infra/website.md).
+
 ## Status
 
 The resources exist only once the maintainer has run the runbook; this page does not record whether that has happened. Identifiers (project id, bucket name, service address, token) are never written here.
