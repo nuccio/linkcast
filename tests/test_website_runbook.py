@@ -16,7 +16,7 @@ def body() -> str:
 
 
 def commands() -> str:
-    return "\n".join(runbook.bash_blocks(body()))
+    return "".join(f"{block.rstrip()}\n" for block in runbook.bash_blocks(body()))
 
 
 def test_the_runbook_has_no_identifiers_and_no_placeholders():
@@ -43,7 +43,8 @@ def test_it_covers_the_first_set_up_the_deploy_and_the_way_back():
         "terraform apply prod.tfplan",
         "terraform output website_dns",
         "firebase login",
-        'firebase deploy --only hosting --project "$PROJECT_ID"',
+        "./website-deploy.sh --dry-run\n",
+        "./website-deploy.sh\n",
         f'firebase hosting:clone "{SITE}@${{VERSION}}" {SITE}:live',
     ):
         assert command in text, command

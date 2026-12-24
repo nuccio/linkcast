@@ -104,18 +104,31 @@ The first time on a computer, install the Firebase CLI (`brew install firebase-c
 firebase login
 ```
 
-Then, for every deploy:
+Then, for every deploy, [`website-deploy.sh`](../website-deploy.sh) (#295). First the dry run, which checks and builds and publishes nothing:
 
 ```bash
 cd ~/Dev/LinkCast
 git switch main && git pull --ff-only
-set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
-cd website
-firebase deploy --only hosting --project "$PROJECT_ID"
-cd ..
+./website-deploy.sh --dry-run
 ```
 
-Expected: `Written: website/dist`, then `Deploy complete!`. The command builds the page first, and stops if a text or the MP3 is missing. The page is at once on `https://linkcast-it.web.app`, which stays public. A browser can keep the old files for one hour.
+Expected: `Written: website/dist`, then `Dry run: nothing was published.` Then publish:
+
+```bash
+cd ~/Dev/LinkCast
+./website-deploy.sh
+```
+
+Expected: `Published commit:` with the commit, then `https://linkcast.it/ answers 200`. The page is also at once on `https://linkcast-it.web.app`, which stays public. A browser can keep the old files for one hour.
+
+The script takes the project id from `config/prod/gcp.env`, never prints it, and never logs in or out. It refuses to run in a Claude session.
+
+| Message | What to do |
+|---|---|
+| `not on main`, `not clean`, `not the same commit as origin/main` | Bring the checkout to a clean `main`, equal to `origin/main` |
+| `missing tool`, `no working Firebase login` | Install the CLI or log in, as above |
+| `the build or the deploy failed` | Read the log named in the message: it may hold the project id. Then delete its folder |
+| `the site is published, but` | The deploy is done. Open the page, and repeat step 8 |
 
 To look at the page before a deploy, with no login:
 
