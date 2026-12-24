@@ -102,5 +102,7 @@ def test_step_7_is_the_only_one_that_loads_dev_and_it_only_reads():
 def test_step_9_checks_the_feed_with_no_build_and_no_token_in_an_argument():
     body = step(9)
     assert "gcp-deploy.sh" not in body and "gcloud" not in body
-    assert "./scripts/feed-url.sh --env prod" in body
+    # One block: pasting a second one would replace the address in the clipboard.
+    (block,) = re.findall(r"```bash\n(.*?)```", body, re.DOTALL)
+    assert block.index("./scripts/feed-url.sh --env prod || exit") < block.index("pbpaste")
     assert "--config -" in body and "pbpaste" in body and "--print" not in body

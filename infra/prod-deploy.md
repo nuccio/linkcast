@@ -110,17 +110,12 @@ If it says that the user exists already, find out why. This writes nothing:
 
 ### 9. Check the feed with your token
 
-No build and no deploy. Copy the feed address:
-
-```bash
-./scripts/feed-url.sh --env prod
-```
-
-Then check it from the clipboard. The token is not printed and is in no process argument:
+No build and no deploy. This copies the feed address and checks it from the clipboard. The token is not printed and is in no process argument:
 
 ```bash
 (
   set -u
+  ./scripts/feed-url.sh --env prod || exit
   base=$(pbpaste); base=${base%/feed.xml}
   check() { printf 'url = "%s/%s"\n%s\n' "$base" "$1" "${2-}" | curl -s -o /dev/null -w "$1: %{http_code} %{content_type}\n" --max-time 60 --config -; }
   check feed.xml
