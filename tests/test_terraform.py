@@ -154,3 +154,14 @@ def test_the_lock_file_has_the_provider_for_the_two_platforms():
     assert re.search(r'version\s*=\s*"8\.12\.0"', lock)
     # One "h1" hash for each platform: the Mac (darwin_arm64) and CI (linux_amd64).
     assert len(re.findall(r'"h1:', lock)) == 2
+
+
+def test_the_runbook_enables_early_the_apis_that_the_code_declares():
+    declared = re.findall(r'"([a-z]+\.googleapis\.com)"', (FOUNDATIONS / "apis.tf").read_text())
+    runbook = (REPO_ROOT / "infra" / "terraform.md").read_text()
+    link = runbook.index("gcloud billing projects link ")
+    state = runbook.index("gcloud storage buckets create ")
+    commands = re.findall(r"^gcloud services enable (.+)$", runbook[link:state], re.MULTILINE)
+    assert len(commands) == 1
+    assert sorted(re.findall(r"\S+\.googleapis\.com", commands[0])) == sorted(declared)
+    assert commands[0].endswith('--project "$PROJECT_ID"')

@@ -77,7 +77,7 @@ gcloud projects create "$PROJECT_ID" --name="LinkCast prod"
 
 Expected: `Create in progress`, then `finished successfully`. If the id is taken, delete the file and repeat from step 2. Go back: `gcloud projects delete "$PROJECT_ID"`.
 
-### 4. Enable the two APIs that come before Terraform
+### 4. Enable the two APIs that Terraform needs to start
 
 Free.
 
@@ -115,7 +115,17 @@ gcloud billing projects link "$PROJECT_ID" --billing-account="$BILLING_ACCOUNT" 
 
 Expected: `billingEnabled: true`. An error about a quota of projects means that the account has reached its limit of linked projects. Go back: `gcloud billing projects unlink "$PROJECT_ID"`.
 
-### 7. Create the state bucket
+### 7. Enable the APIs of the foundations
+
+A new API takes some minutes to be usable, so enabling it now makes the first `apply` less likely to stop; Terraform accepts the APIs already enabled. Free.
+
+```bash
+gcloud services enable aiplatform.googleapis.com artifactregistry.googleapis.com bigquery.googleapis.com billingbudgets.googleapis.com cloudbuild.googleapis.com firestore.googleapis.com iam.googleapis.com iap.googleapis.com run.googleapis.com secretmanager.googleapis.com texttospeech.googleapis.com workflowexecutions.googleapis.com workflows.googleapis.com --project "$PROJECT_ID"
+```
+
+Expected: `finished successfully`. Go back: not needed.
+
+### 8. Create the state bucket
 
 Less than a cent per month. Its location cannot change.
 
@@ -127,7 +137,7 @@ gcloud storage buckets describe "gs://${PROJECT_ID}-tfstate" | grep -i -E 'versi
 
 Expected: versioning and uniform access `true`, public access prevention `enforced`. Go back, only while it is empty: `gcloud storage buckets delete "gs://${PROJECT_ID}-tfstate"`.
 
-### 8. Install Terraform
+### 9. Install Terraform
 
 The first block downloads and checks the file:
 
@@ -231,4 +241,4 @@ What was created stays, and the state records it. Repeat blocks 3 and 4 of "Crea
 
 ## Changing a version
 
-Terraform and the provider are pinned, and updated by hand with an issue. The version and the SHA-256 are in `infra/terraform/prod/main.tf`, `.github/workflows/tests.yml` and step 8 above. The lock file is remade for both platforms with `terraform providers lock -platform=darwin_arm64 -platform=linux_amd64`, in `infra/terraform/prod`.
+Terraform and the provider are pinned, and updated by hand with an issue. The version and the SHA-256 are in `infra/terraform/prod/main.tf`, `.github/workflows/tests.yml` and step 9 above. The lock file is remade for both platforms with `terraform providers lock -platform=darwin_arm64 -platform=linux_amd64`, in `infra/terraform/prod`.
