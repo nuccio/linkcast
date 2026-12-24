@@ -185,4 +185,5 @@ def what_stays(option: str, has_page: bool) -> str:
         ]
     if has_page:
         lines.append("the audit log of the changes to the access in IAP, with the address: 400 days")
-    return "What stays:\n" + "\n".join(f"  - {line}" for line in lines)
+    heading = "Copies and logs that stay:" if option == "all" else "What stays:"
+    return f"{heading}\n" + "\n".join(f"  - {line}" for line in lines)

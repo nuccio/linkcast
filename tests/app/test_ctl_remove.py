@@ -488,6 +488,42 @@ def test_no_query_holds_the_address_or_the_user_id(world):
     assert world.queries  # the fake refuses the address and the id in the SQL and in the parameters
 
 
+# ------------------------------------------------------------- the final messages
+
+
+def ending(capsys, world, flag, address=ADDRESS):
+    """What the command prints after the confirmation."""
+    assert world.remove(flag, address=address) == 0
+    out = capsys.readouterr().out
+    return out[min(i for i in (out.find("Deleted:"), out.find("What stays:")) if i >= 0):]
+
+
+def test_access_only_ends_saying_that_nothing_was_deleted(world, capsys):
+    end = ending(capsys, world, "--access-only")
+    assert end.startswith("What stays:\n")
+    assert "\nAccess closed. Nothing was deleted. Send this email, if you want to:\n" in end
+    assert "Deleted" not in end and "Removed" not in end and "Copies and logs" not in end
+
+
+def test_all_ends_with_what_was_deleted_and_then_what_stays(world, capsys):
+    end = ending(capsys, world, "--all")
+    assert end.startswith(
+        "Deleted: the user, 2 links, 2 episodes, 2 transcripts, 2 rows of the run history.\n"
+        "Copies and logs that stay:\n"
+    )
+    assert "\nSend this email, if you want to:\n" in end
+    assert "What stays" not in end and "Removed" not in end
+
+
+@pytest.mark.parametrize("flag", ["--access-only", "--all"])
+def test_an_account_that_never_signed_in_ends_with_the_access_alone(world, flag, capsys):
+    world.members[SERVICE].append("user:new@example.com")
+    end = ending(capsys, world, flag, address="new@example.com")
+    assert end.startswith("What stays:\n")
+    assert end.endswith("\nAccess removed. No email: the account never signed in.\n")
+    assert "Deleted" not in end
+
+
 # ------------------------------------------------------------- what stops --all
 
 

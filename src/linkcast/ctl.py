@@ -1350,13 +1350,16 @@ def user_remove(args, config: Config, build_clients, run, ask, now, login) -> in
             raise
         return code
 
+    if option == "all" and not never_signed_in:
+        print(f"Deleted: the user, {', '.join(f'{count} {what}' for what, count in totals)}.")
     print(removal.what_stays("never signed in" if never_signed_in else option, bool(page)))
+    closed = "Access closed. Nothing was deleted. " if option == "access-only" else ""
     if never_signed_in:
-        print("Removed. No email: the account never signed in.")
+        print("Access removed. No email: the account never signed in.")
     elif not page:
-        print(f"Removed. No email: {env} has no web page, so neither text is true.")
+        print(f"{closed}No email: {env} has no web page, so neither text is true.")
     else:
-        print("Removed. Send this email, if you want to:")
+        print(f"{closed}Send this email, if you want to:")
         send_email(REMOVAL_EMAILS[option].read_text(encoding="utf-8"), run)
     return 0
 

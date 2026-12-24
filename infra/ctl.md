@@ -95,7 +95,7 @@ printf 'Address: '; read -r OLD_USER; ./linkcast-ctl.sh user reopen "$OLD_USER" 
 - **A group or a domain.** If the address may still get in through one, the command cannot remove that access: it revokes the user, deletes nothing and stops. First remove the group or the domain in IAP, then run the same command again. An access given on the whole project is not seen.
 - **An account that never signed in** has no entry: with either option the command removes the access and nothing else, with no email.
 - **The email.** A complete removal of a user prints an email in Italian, copied to the clipboard: `src/linkcast/removal_access_it.txt` or `removal_all_it.txt`. You decide whether to send it. There is none where no text is true: an account that never signed in, an environment with no page.
-- **What stays** is listed at the end. The longest are the audit log of IAP, with the address (400 days), and the history of links deleted from the page, which holds no address and no article and stays with no end. The work files of the pipeline bucket are never touched.
+- **The end.** `--access-only` says that the access is closed and nothing was deleted, and lists what stays. `--all` says what was deleted, with the counts taken before the confirmation, and lists the copies and logs that stay. The longest are the audit log of IAP, with the address (400 days), and the history of links deleted from the page, which holds no address and no article and stays with no end. The work files of the pipeline bucket are never touched.
 
 ## The welcome episode
 
