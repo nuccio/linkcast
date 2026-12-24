@@ -93,54 +93,6 @@
 <p class="lead">{{why.text}}</p>
 </div>
 </section>
-<section aria-labelledby="queue-title">
-<div class="queue-head">
-<h3 id="queue-title">{{queue.title}}</h3>
-<p class="tally" aria-live="polite" data-none="{{queue.none}}" data-some="{{queue.some}}">{{queue.none}}</p>
-</div>
-<ul class="queue">
-<li class="row">
-<div class="row-text">
-<p class="row-title" id="article-context"><a href="https://arxiv.org/abs/2611.34147">{{articles.context}}</a></p>
-<p class="row-kind">{{articles.context_kind}}</p>
-</div>
-<div class="choices">
-<button type="button" data-choice="keep" aria-pressed="false" aria-describedby="article-context">{{queue.keep}}</button>
-<button type="button" data-choice="drop" aria-pressed="false" aria-describedby="article-context">{{queue.drop}}</button>
-</div>
-</li>
-<li class="row">
-<div class="row-text">
-<p class="row-title" id="article-rust"><a href="https://www.anthropic.com/research/migrating-api-to-rust">{{articles.rust}}</a></p>
-<p class="row-kind">{{articles.rust_kind}}</p>
-</div>
-<div class="choices">
-<button type="button" data-choice="keep" aria-pressed="false" aria-describedby="article-rust">{{queue.keep}}</button>
-<button type="button" data-choice="drop" aria-pressed="false" aria-describedby="article-rust">{{queue.drop}}</button>
-</div>
-</li>
-<li class="row">
-<div class="row-text">
-<p class="row-title" id="article-bench"><a href="https://huggingface.co/blog/ggml-org/llamacpp-amd-bench">{{articles.bench}}</a></p>
-<p class="row-kind">{{articles.bench_kind}}</p>
-</div>
-<div class="choices">
-<button type="button" data-choice="keep" aria-pressed="false" aria-describedby="article-bench">{{queue.keep}}</button>
-<button type="button" data-choice="drop" aria-pressed="false" aria-describedby="article-bench">{{queue.drop}}</button>
-</div>
-</li>
-<li class="row">
-<div class="row-text">
-<p class="row-title" id="article-swarms"><a href="https://huggingface.co/blog/training-swarms">{{articles.swarms}}</a></p>
-<p class="row-kind">{{articles.swarms_kind}}</p>
-</div>
-<div class="choices">
-<button type="button" data-choice="keep" aria-pressed="false" aria-describedby="article-swarms">{{queue.keep}}</button>
-<button type="button" data-choice="drop" aria-pressed="false" aria-describedby="article-swarms">{{queue.drop}}</button>
-</div>
-</li>
-</ul>
-</section>
 <section class="three times">
 <div>
 <h3>{{times.opening_title}}</h3>

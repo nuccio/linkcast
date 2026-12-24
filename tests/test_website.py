@@ -159,7 +159,6 @@ def test_the_parts_are_in_order(page):
     texts = page.texts
     parts = [
         "Tune in to what's worth reading.",
-        "Where will your time go?",
         "A few seconds",
         "A few minutes",
         "All the time it deserves",
@@ -175,7 +174,7 @@ def test_every_text_is_in_the_language_file():
     template = Page((WEBSITE / "template.html").read_text(encoding="utf-8"))
     assert not [text for text in template.texts if not re.fullmatch(r"(\{\{[\w.]+\}\}\s*)+", text)]
     for tag, attributes in template.tags:
-        for name in ("aria-label", "alt", "title", "data-none", "data-some"):
+        for name in ("aria-label", "alt", "title"):
             if name in attributes:
                 assert attributes[name].startswith("{{"), (tag, name)
 
@@ -214,16 +213,14 @@ def test_there_is_no_form_cookie_or_storage(page):
     assert not re.search(r"cookie|localStorage|sessionStorage", static("site.js"))
 
 
-def test_no_choice_is_made_in_advance(page):
-    choices = [a for tag, a in page.tags if tag == "button" and "data-choice" in a]
-    assert len(choices) == 8
-    assert {choice["aria-pressed"] for choice in choices} == {"false"}
+def test_the_page_asks_for_no_choice(page):
+    assert not [a for tag, a in page.tags if tag == "button" and "data-choice" in a]
 
 
 def test_every_example_links_to_its_source(page):
     articles = (ROOT / "scouting" / "articles.md").read_text(encoding="utf-8")
     links = {title: address for title, address in page.links.items() if address.startswith("http")}
-    assert len(links) == 4
+    assert len(links) == 3
     for title, address in links.items():
         assert f"| {title} | {address} |" in articles
 
@@ -270,7 +267,6 @@ def contrast(one: str, two: str) -> float:
         ("soft", "ink"),
         ("soft", "panel"),
         ("quiet", "panel"),
-        ("faded", "ivory"),
     ],
 )
 def test_the_contrast_is_sufficient(text, background):

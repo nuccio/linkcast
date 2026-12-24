@@ -74,18 +74,6 @@ button:focus-visible,a:focus-visible{outline:3px solid #F3EFE6;outline-offset:3p
 <h2 style="margin: 0; font-size: clamp(38px, 4.8vw, 61px); line-height: 0.98; letter-spacing: -0.04em; font-weight: 700">Hear it first.<br>Read what matters.</h2>
 <div style="display: flex; flex-direction: column; gap: 32px"><svg class="mark" viewBox="100 100 800 800" role="img" aria-label="Two chain links that turn into sound waves" style="display: block; width: clamp(180px, 22vw, 280px); height: auto; overflow: visible"><g transform="translate(167.3 832.7) scale(1.0559) rotate(-45)" fill="none" stroke-width="66" stroke-linecap="round"><g class="ring-a"><rect x="0" y="-105" width="300" height="210" rx="105" stroke="#FF6B35"></rect></g><g class="ring-b"><rect x="210" y="-105" width="300" height="210" rx="105" stroke="#F3EFE6" stroke-width="114"></rect><rect x="210" y="-105" width="300" height="210" rx="105" stroke="#14171C"></rect></g><g class="ring-a"><path d="M299.6 -9.2 A105 105 0 0 1 195 105 H150" stroke="#F3EFE6" stroke-width="114" stroke-linecap="butt"></path><path d="M299.6 -9.2 A105 105 0 0 1 195 105 H150" stroke="#FF6B35"></path></g><path class="wave w1" d="M542.5 -123.8 A185 185 0 0 1 542.5 123.8" stroke="#FF6B35"></path><path class="wave w2" d="M613.1 -187.4 A280 280 0 0 1 613.1 187.4" stroke="#FF6B35"></path><path class="wave w3" d="M683.7 -250.9 A375 375 0 0 1 683.7 250.9" stroke="#FF6B35"></path></g></svg><p style="margin: 0; font-size: 20px; max-width: 30em; text-wrap: pretty">A good long read deserves your time, and there are more of them than you have hours. An episode introduces one article, so you can choose where to invest.</p></div>
 </div>
-<section id="queue" aria-labelledby="queue-title" style="display: flex; flex-direction: column">
-<div style="display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px 24px; padding-bottom: 16px; border-bottom: 3px solid #14171C">
-<h3 id="queue-title" style="margin: 0; font-size: 26px; letter-spacing: -0.02em">Where will your time go?</h3>
-<p aria-live="polite" style="margin: 0; font-weight: 700">{{tally}}</p>
-</div>
-<ul style="list-style: none; margin: 0; padding: 0">
-<sc-for list="{{rows}}" as="r" hint-placeholder-count="5"><li style="display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 18px clamp(12px, 1.6vw, 20px); border-bottom: 1px solid #B9B4A8; background: {{r.bg}}">
-<div style="flex: 999 1 420px; min-width: 0"><p style="margin: 0; font-size: 22px; line-height: 1.25; font-weight: 700; letter-spacing: -0.01em; color: {{r.color}}; text-decoration: {{r.line}}">{{r.title}}</p><p style="margin: 4px 0 0; font-size: 16px; color: {{r.sub}}">{{r.kind}}</p></div>
-<div style="display: flex; gap: 8px"><button type="button" onClick="{{r.keep}}" aria-pressed="{{r.isKeep}}" style="min-height: 44px; padding: 0 18px; border-radius: 22px; border: 2px solid #14171C; background: {{r.keepBg}}; color: {{r.keepInk}}; font: inherit; font-size: 16px; font-weight: 700; cursor: pointer">Read it</button><button type="button" onClick="{{r.drop}}" aria-pressed="{{r.isDrop}}" style="min-height: 44px; padding: 0 18px; border-radius: 22px; border: 2px solid #14171C; background: {{r.dropBg}}; color: {{r.dropInk}}; font: inherit; font-size: 16px; font-weight: 700; cursor: pointer">Not for me</button></div>
-</li></sc-for>
-</ul>
-</section>
 <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr)); gap: 40px">
 <div style="border-top: 3px solid #14171C; padding-top: 18px"><h3 style="margin: 0 0 8px; font-size: 32px; line-height: 1.05; letter-spacing: -0.025em; font-weight: 700">A few seconds</h3><p style="margin: 0; text-wrap: pretty"><strong>The opening</strong> says who made it, what is new and why it counts. Skip it, or keep listening.</p></div>
 <div style="border-top: 3px solid #14171C; padding-top: 18px"><h3 style="margin: 0 0 8px; font-size: 32px; line-height: 1.05; letter-spacing: -0.025em; font-weight: 700">A few minutes</h3><p style="margin: 0; text-wrap: pretty"><strong>The episode</strong> walks through the main idea, the results and the limits.</p></div>
@@ -107,8 +95,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #F3EFE6;outline-offset:3p
 </x-dc>
 <script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":2904}}'>
 class Component extends DCLogic {
-constructor(props) { super(props); this.state = { at: 0, v: { 1: 'keep', 2: 'drop' } }; }
-set(i, k) { this.setState((s) => ({ v: { ...s.v, [i]: s.v[i] === k ? null : k } })); }
+constructor(props) { super(props); this.state = { at: 0 }; }
 dial() {
 const all = [
 { name: 'AI & software', status: 'Ready today', about: 'Papers, engineering posts and open-source releases.', items: ['Letting Models Manage Their Own Context: Where We Stand', 'Migrating our Messages API to Rust', 'llama.cpp benchmark dashboard for AMD Ryzen and Radeon'] },
@@ -123,27 +110,7 @@ needle: at * 25 + '%',
 stations: all.map((s, i) => ({ name: s.name, on: i === at, color: i === at ? '#F3EFE6' : '#A9AEB8', pick: () => this.setState({ at: i }) }))
 };
 }
-queue() {
-const data = [
-['Letting Models Manage Their Own Context: Where We Stand', 'Paper'],
-['Migrating our Messages API to Rust', 'Engineering post'],
-['llama.cpp benchmark dashboard for AMD Ryzen and Radeon', 'Open source'],
-['Swarms, Flocks, Gangs: building, training and evaluating multi-agent systems', 'Blog post']
-];
-const ink = '#14171C', v = this.state.v;
-const kept = data.filter((_, i) => v[i] === 'keep').length;
-return {
-tally: kept === 0 ? 'Nothing picked yet' : kept + ' worth your time',
-rows: data.map(([title, kind], i) => {
-const k = v[i] === 'keep', d = v[i] === 'drop';
-return { title, kind, isKeep: k, isDrop: d,
-bg: k ? '#FF6B35' : 'transparent', color: d ? '#625E56' : ink, sub: k ? ink : '#5A564F', line: 'none',
-keepBg: k ? ink : 'transparent', keepInk: k ? '#F3EFE6' : ink, dropBg: d ? ink : 'transparent', dropInk: d ? '#F3EFE6' : ink,
-keep: () => this.set(i, 'keep'), drop: () => this.set(i, 'drop') };
-})
-};
-}
-renderVals() { return { ...this.dial(), ...this.queue() }; }
+renderVals() { return this.dial(); }
 }
 </script>
 </body>

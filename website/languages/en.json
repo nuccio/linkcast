@@ -46,26 +46,14 @@
   },
   "articles": {
     "context": "Letting Models Manage Their Own Context: Where We Stand",
-    "context_kind": "Paper",
     "rust": "Migrating our Messages API to Rust",
-    "rust_kind": "Engineering post",
-    "bench": "llama.cpp benchmark dashboard for AMD Ryzen and Radeon",
-    "bench_kind": "Open source",
-    "swarms": "Swarms, Flocks, Gangs: building, training and evaluating multi-agent systems",
-    "swarms_kind": "Blog post"
+    "bench": "llama.cpp benchmark dashboard for AMD Ryzen and Radeon"
   },
   "why": {
     "title_1": "Hear it first.",
     "title_2": "Read what matters.",
     "mark": "Two chain links that turn into sound waves",
     "text": "A good long read deserves your time, and there are more of them than you have hours. An episode introduces one article, so you can choose where to invest."
-  },
-  "queue": {
-    "title": "Where will your time go?",
-    "none": "Nothing picked yet",
-    "some": "{count} worth your time",
-    "keep": "Read it",
-    "drop": "Not for me"
   },
   "times": {
     "opening_title": "A few seconds",
