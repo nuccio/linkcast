@@ -159,9 +159,9 @@ Worker sessions whose preset sets `CLOUDSDK_CONFIG` to the agents' gcloud config
 | Action | Rule |
 |---|---|
 | `./gcp-deploy.sh dev`, `./pipeline-deploy.sh dev [workflow] [entry] [ui-api] [ui] [step:<name>]`, with the checkout at `origin/main` | no stop, except the first deploy of a service that does not exist yet: it creates a resource, so the worker waits for the maintainer's go-ahead |
-| Any deploy to `prod`; `terraform plan`, `apply`, `destroy`, `import`, `state` or an `init` with the state ([runbook](../infra/terraform.md)): no session runs them | hard stop (the maintainer's) |
+| Any deploy to `prod`; `terraform plan`, `apply`, `destroy`, `import`, `state` or an `init` with the state ([runbook](../infra/terraform.md)): no session runs them (`fmt`, `validate`, `providers lock` and `init -backend=false` use no credentials and need no stop) | hard stop (the maintainer's) |
 | A deploy without the scripts (`gcloud run deploy`, `workflows deploy`, `run services update` or `delete`, `builds submit` by hand) | hard stop |
-| Reading: `gcloud logging read`, `run services describe`, `workflows executions list/describe`, `builds list/log`, `gcloud storage ls/cat`; writing a new object under `dev/` (a test file); `terraform fmt`, `init -backend=false`, `validate` and `providers lock`, with no credentials | no stop |
+| Reading: `gcloud logging read`, `run services describe`, `workflows executions list/describe`, `builds list/log`, `gcloud storage ls/cat`; writing a new object under `dev/` (a test file) | no stop |
 | Overwriting or deleting an existing object, a Firestore document or a BigQuery row | hard stop (stored data) |
 | `gcloud workflows run`, or an execution started by hand | hard stop (cloud costs, outside the daily limit) |
 | `linkcast-ctl status`, `start`, `stop`, `settings show`, `watch`, all with `--env dev` | no stop |
