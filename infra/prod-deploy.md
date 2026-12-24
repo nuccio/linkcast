@@ -86,7 +86,14 @@ The account that `gcloud` uses must be the Google account that opens the page. T
 
 Expected: your feed address and your sending token, shown once, then `The service tokens are new versions of ...` and `The address can open the page (linkcast-ui-prod)`. **Save the sending token in your password manager**: the connector and the extension need it. Then clear the window (Cmd+K).
 
-If it says that the user exists already, the page was opened first: run `./linkcast-ctl.sh user remove <your address> --env prod --all`, then this step again.
+If it says that the user exists already, find out why. This writes nothing:
+
+```bash
+./linkcast-ctl.sh user remove "$(gcloud config get account)" --env prod --all --dry-run
+```
+
+- **It says `this is the maintainer, who is never removed`:** this step had already worked. Run it no more and go to step 9. If you did not save the sending token, at step 10 open "Connections" and press "Regenerate" for the sending token.
+- **It lists what would be deleted:** the page was opened before this step, and the user has no service tokens. Run `./linkcast-ctl.sh user remove "$(gcloud config get account)" --env prod --all`, type your address, then run this step again. If it says that the run history cannot be deleted yet, wait 30 minutes and run the same command.
 
 ### 9. Check the feed with your token
 
@@ -169,7 +176,7 @@ In the page of `prod`, "Connections" has the steps and the address for the conne
 - [ ] Change the digest task so that it uses the new connector.
 - [ ] Set the `send_links` of the `dev` connector to **Blocked**, or remove that connector, so that links are not sent twice.
 
-Do not press "Regenerate" in "Connections": it makes a new sending token, and the old one stops everywhere. If you do, set the connector and the extension again.
+Do not press "Regenerate" in "Connections" once a sender uses the token: it makes a new sending token, and the old one stops everywhere. If you do, set the connector and the extension again.
 
 ### 16. Point the Chrome extension to `prod`
 
@@ -217,7 +224,7 @@ Expected: `entry` and `feed` open, each serving the new revision at 100%. Then s
 
 ## Going back
 
-A service goes back to an earlier revision. First list them:
+A service goes back to the **previous** revision only: the registry keeps the last 2 images, so an older revision may not start. To go back further, revert with a PR and release. First list the revisions:
 
 ```bash
 (

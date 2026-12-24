@@ -354,6 +354,14 @@ def test_the_maintainer_is_never_removed(world, flag, capsys):
     assert world.state() == before and not world.prompts
 
 
+def test_a_dry_run_tells_the_maintainer_apart(world, capsys):
+    """infra/prod-deploy.md, step 8, relies on it (#288): refused, and nothing is written."""
+    before = world.state()
+    assert world.remove("--all", "--dry-run", address=OWNER) == 1
+    assert "this is the maintainer, who is never removed" in capsys.readouterr().err
+    assert world.state() == before and not world.prompts and not world.writes
+
+
 @pytest.mark.parametrize("flag", ["--access-only", "--all"])
 def test_dry_run_shows_the_counts_and_changes_nothing(world, flag, capsys):
     before = world.state()

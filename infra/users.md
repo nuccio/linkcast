@@ -20,7 +20,7 @@ A feed token never sends links, and a sending token never reads a feed. Firestor
 
 ## A new user
 
-The address must be their Google account, where the environment has the web page (`dev`). Type it when asked:
+The address must be their Google account, where the environment has the web page. Type it when asked:
 
 ```bash
 printf 'Address: '; read -r NEW_USER; ./linkcast-ctl.sh user add "$NEW_USER" --env dev
@@ -88,4 +88,4 @@ It applies at the next link. The most the environment can process in a day is th
 
 ## A new project
 
-[setup.md](setup.md) and [pipeline.md](pipeline.md) create the two secrets empty and deploy the feed service, then [the welcome episode](ctl.md#the-welcome-episode) is published and `user add --service-tokens` writes the first versions.
+[setup.md](setup.md) and [pipeline.md](pipeline.md) create the two secrets empty and deploy the feed service, then [the welcome episode](ctl.md#the-welcome-episode) is published and `user add --service-tokens` writes the first versions. For `prod`, follow [prod-deploy.md](prod-deploy.md).

@@ -29,7 +29,7 @@ In the project of `dev`, the maintainer creates these resources by hand, followi
 | Firestore `(default)` database, Native mode | The users and the links, read by the feed service |
 | Secret `FEED_TOKEN_SECRET` (name in `config/<env>/app.env`) in Secret Manager | The maintainer's feed service token of an environment; no service reads it |
 | Artifact Registry repository `linkcast`, keeping the last 2 images | Holds the container image |
-| Cloud Run service `linkcast-feed-<env>` | Serves the feed and the MP3 files of its folder, only with the right token. Its channel title is `LinkCast (dev)` or `LinkCast` |
+| Cloud Run service `linkcast-feed-<env>` | Serves the feed and the MP3 files of its folder, only with the right token. Its channel title is `LinkCast (dev)` or `LinkCast Pro` |
 | Cloud Build API | Stays enabled ([`infra/agents-access.md`](../infra/agents-access.md), step 3): the deploy scripts and the fallback of step 9 use it. Its bucket (`<project id>_cloudbuild` or `<project id>_<region>_cloudbuild`) is temporary: the maintainer's runs of the deploy scripts delete it at the end. The image tag is the commit for every deploy made with the script |
 
 IAM roles of `FEED_SA`: `roles/storage.objectViewer` on the feed bucket with a condition (it lists the whole bucket, so it sees the names and metadata of every object, and reads the contents under `<env>/` only) and `roles/datastore.viewer` on the project (read-only: `users` and `links`). It reads no secret. No account reads the secret `API_SECRET_NAME` of an environment: the maintainer copies its value for the scripts. `roles/run.invoker` for `allUsers` is on `linkcast-feed-<env>` and `linkcast-entry-<env>` only. No service account key is created.
@@ -40,7 +40,7 @@ The APIs of #1 do not include Text-to-Speech or Vertex AI. Step 10 of [`infra/se
 
 ## The `prod` project
 
-[`infra/terraform/`](../infra/terraform/foundations) describes its foundations (#276): the APIs, the two buckets, Firestore, the BigQuery dataset and table, the Artifact Registry repository, the six service accounts of `config/prod/app.env` with the grants that do not depend on a service, the two secrets with no value, the two log exclusions and a budget of 10 per month, in the currency of the billing account. The buckets and Firestore are protected from deletion. It creates no service, and the account of the worker sessions gets no role there. The maintainer runs it by hand: [`infra/terraform.md`](../infra/terraform.md).
+[`infra/terraform/`](../infra/terraform/foundations) describes its foundations (#276): the APIs, the two buckets, Firestore, the BigQuery dataset and table, the Artifact Registry repository, the six service accounts of `config/prod/app.env` with the grants that do not depend on a service, the two secrets with no value, the two log exclusions and a budget of 10 per month, in the currency of the billing account. The buckets and Firestore are protected from deletion. It creates no service (the services are deployed with [`infra/prod-deploy.md`](../infra/prod-deploy.md)), and the account of the worker sessions gets no role there. The maintainer runs it by hand: [`infra/terraform.md`](../infra/terraform.md).
 
 ## Status
 

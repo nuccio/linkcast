@@ -21,7 +21,7 @@ printf '%s\n' "$*" >> "$LOG"
 case "$*" in
   "secrets versions list"*) [[ ${LIST_FAILS:-} ]] && exit 1; printf '%s' "${VERSIONS:-}" ;;
   "secrets versions access"*) printf 'tok-fake' ;;
-  "run services add-iam-policy-binding"*) [[ ${GRANT_FAILS:-} ]] && exit 1 ;;
+  "run services add-iam-policy-binding"*) [[ ${GRANT_FAILS:-} ]] && { echo "NOT_FOUND-fake" >&2; exit 1; } ;;
   "storage cp --no-clobber"*)
     [[ ${COPY_FAILS:-} ]] && exit 1
     target="$BUCKET_DIR/${5##*/}"
@@ -222,3 +222,6 @@ def test_a_grant_that_fails_stops_and_says_to_run_again(tmp_path):
     result = deploy(tmp_path, "prod", GRANT_FAILS="1")
     assert result.returncode == 1
     assert "run the same command again" in result.stderr
+    log = tmp_path / "logs" / "grant-linkcast-step-extraction-prod.log"
+    assert log.read_text() == "NOT_FOUND-fake\n"
+    assert str(log) in result.stderr and "NOT_FOUND-fake" not in result.stdout + result.stderr

@@ -463,6 +463,11 @@ def test_agents_mode_deploys_the_feed_service_with_no_invoker_flag():
     assert "local invoker_args=()\n  if (( ! AGENTS )); then\n    invoker_args=(--allow-unauthenticated)\n  fi" in deploy
 
 
+def test_main_uploads_the_files_after_the_deploy_and_before_the_checks():
+    """#288: without step_files the first deploy of an environment has no cover and no test episode."""
+    assert "  step_deploy\n  step_files\n  step_checks\n" in function_body("main")
+
+
 def test_gcp_env_falls_back_to_the_main_checkout_in_a_worktree():
     assert 'read_gcp_env "$PWD" "$ENVIRONMENT"' in function_body("read_setup")
     body = READER.read_text(encoding="utf-8")

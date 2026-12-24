@@ -522,8 +522,8 @@ grant_invoker() {
   local service=$1 account=$2 who=$3
   [[ $ENVIRONMENT == "prod" ]] && (( ! AGENTS )) || return 0
   gcloud run services add-iam-policy-binding "$service" --region "$REGION" --project "$PROJECT_ID" \
-    --member="serviceAccount:${account}" --role=roles/run.invoker --quiet </dev/null >/dev/null 2>&1 \
-    || die "could not let $who call $service; wait a few minutes and run the same command again"
+    --member="serviceAccount:${account}" --role=roles/run.invoker --quiet </dev/null >/dev/null 2>"$LOGDIR/grant-${service}.log" \
+    || die "could not let $who call $service; wait a few minutes and run the same command again (the error of gcloud is in $LOGDIR/grant-${service}.log)"
   say "check ok: $who may call $service"
 }
 

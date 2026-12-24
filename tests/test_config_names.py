@@ -743,14 +743,11 @@ REPEAT_FOR_PROD = re.compile(r"in place of `dev`|in the names|run again|again wi
 
 
 def test_every_runbook_paragraph_that_repeats_the_commands_for_prod_loads_its_config():
-    found = 0
     for path in sorted((REPO_ROOT / "infra").glob("*.md")):
         for paragraph in read(path).split("\n\n"):
             if "`prod`" in paragraph and REPEAT_FOR_PROD.search(paragraph):
-                found += 1
                 assert "config/prod/app.env" in paragraph, (path.name, paragraph[:120])
                 assert "`prod` in place of `dev`" in paragraph, (path.name, paragraph[:120])
-    assert found >= 1
 
 
 def test_the_prod_check_catches_a_paragraph_without_the_file():

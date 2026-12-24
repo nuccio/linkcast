@@ -29,7 +29,7 @@ The service reads these environment variables. A template with placeholders is i
 |---|---|
 | `AUDIO_BUCKET` | Name of the private bucket that holds the MP3 files. Required. |
 | `AUDIO_PREFIX` | Folder of the episodes in the bucket. Required, `dev/` or `prod/`; the service refuses to start with anything else. |
-| `FEED_TITLE` | Title of the podcast channel. Required; the service refuses to start without it. `gcp-deploy.sh` takes it from `config/<env>/app.env` (`LinkCast (dev)`, `LinkCast`). |
+| `FEED_TITLE` | Title of the podcast channel. Required; the service refuses to start without it. `gcp-deploy.sh` takes it from `config/<env>/app.env` (`LinkCast (dev)`, `LinkCast Pro`). |
 | `COVER_FILE` | Optional. Name of the cover, a file name directly under `AUDIO_PREFIX`, ending in `.png`. Default `linkcast-cover-v1.png`. Checked at start: a name the file route would refuse (anything but a plain name, with letters, digits, `.`, `_` and `-`, starting with a letter or digit, in lowercase `.png`, at most 100 characters, without `..`; an empty value is refused too) stops the service. |
 | `PORT` | Port to listen on. Set by Cloud Run; default 8080. |
 
@@ -58,8 +58,6 @@ The pipeline reads the variables of `config/dev/app.env` or `config/prod/app.env
 | `DIGEST_MAX_ITEMS` | Links one call of the MCP tool `send_links` accepts, at most (`20` in dev, `5` in prod); in `config/`. Items over it are rejected. |
 | `PIPELINE_BUCKET` | Name of the private pipeline bucket (in the local, ignored `config/<env>/gcp.env`). |
 | `WORKFLOW` | Set on the entry function: the full name of the workflow to start. |
-
-The values of `config/prod/app.env`, except the daily limit and `DIGEST_MAX_ITEMS`, are the development ones until the operation values are agreed with the maintainer.
 
 ### Web page
 
