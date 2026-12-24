@@ -1,10 +1,10 @@
 # Runbook: the control tool (linkcast-ctl)
 
-`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl settings show|set` reads and writes the run-time settings in Firestore; `linkcast-ctl user add|limit` creates a user and sets their daily limit; `linkcast-ctl user remove|reopen` [removes a user, or closes and reopens their access](#removing-and-reopening-a-user); `linkcast-ctl welcome publish` writes the template of the welcome episode; `linkcast-ctl watch` follows the links of one environment step by step. **The maintainer runs it by hand**, from the checkout on the Mac. Worker sessions run it for `dev` only, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; `reset` asks first, and `--env prod`, every `user` command and `welcome` are refused when `AGENT_ROLE` is set.
+`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl settings show|set` reads and writes the run-time settings in Firestore; `linkcast-ctl user add|limit` creates a user and sets their daily limit; `linkcast-ctl user remove|reopen` [removes a user, or closes and reopens their access](#removing-and-reopening-a-user); `linkcast-ctl welcome publish` writes the template of the welcome episode; `linkcast-ctl watch` follows the links of one environment step by step; `linkcast-ctl verify` [proves that `dev` works](#verifying-dev). **The maintainer runs it by hand**, from the checkout on the Mac. Worker sessions run it for `dev` only, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; `reset` asks first, and `--env prod`, every `user` command and `welcome` are refused when `AGENT_ROLE` is set.
 
 **Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards. The help needs no variables and touches nothing.
 
-**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `gcp.env` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME` (the line is in "Loading the variables" of [setup.md](setup.md#loading-the-variables)).
+**Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, the Google Cloud SDK (`gcloud`), and the variables of `gcp.env` loaded: `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME`, for `verify` also `TEST_USER` (the line is in "Loading the variables" of [setup.md](setup.md#loading-the-variables)).
 
 **One login.** Your `gcloud` login is enough (`gcloud auth login`): you need no Application Default Credentials. `start`, `stop` and `status` call `gcloud` and need only `PROJECT_ID` and `REGION`. `reset`, `settings show|set`, `user`, `welcome publish` and `watch` ask `gcloud` for a short-lived access token, keep it in memory, renew it when it expires and ignore any application default credentials file; `settings` and `watch` need only `PROJECT_ID`. Without a login they print one line that names `gcloud auth login` and change nothing. Your login lives in your own configuration: `CLOUDSDK_CONFIG` is set in that terminal (item 6 of the owner's set-up in [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)). A worker session uses the impersonated credentials of [agents-access.md](agents-access.md) instead.
 
@@ -196,6 +196,43 @@ It follows every link created in `dev` after it started, until Ctrl-C. To follow
 ```
 
 It does not show the retries and attempts of a step (they are in the BigQuery table `step_runs`).
+
+## Verifying dev
+
+`linkcast-ctl verify --env dev` (#278) creates a test user with the address `TEST_USER` and the mark `test_user`, sends one article (PEP 274), checks the episode as a podcast app would, and removes the user and what they produced. It runs only for `dev`, costs as much as one short episode and takes a few minutes, at most about 15: a worker session runs it in the background. **One run at a time**: two runs delete each other's user.
+
+Before the first run: `TEST_USER` in `gcp.env`, an address that belongs to nobody, and, for a worker session, [the grant on `welcome/`](agents-access.md#the-welcome-template-for-verify). Run it from the checkout at `origin/main`:
+
+```bash
+./linkcast-ctl.sh verify --env dev
+```
+
+It prints one progress line per phase, then one line per check, `ok`, `FAILED (reason)` or `not checked (reason)`, and never an address, token, title, text, project id or service address. It exits with `0` with no `FAILED`, `1` with at least one or when it stops, `2` for a wrong argument or a missing variable.
+
+| Line | `ok` when |
+|---|---|
+| `User` | the feed lists the welcome episode |
+| `Run` | the entry accepts the article and the workflow processes it within 10 minutes |
+| `Feed and MP3` | the feed is RSS with both episodes, the sizes of the MP3 agree and a byte range is answered |
+| `Duration` | measured and recorded duration differ by at most 2 seconds, and the words per minute are from 100 to 190 |
+| `Transcript` | it is WebVTT, its times are in order and it ends with the audio |
+| `Access` | a wrong token, a token of the other kind and an episode of another user are refused |
+| `Removal` | both tokens are refused and no user, link, counter or file is left |
+| `Logs` | the entry, feed and step services wrote no error during the run |
+
+`not checked` is normal only for `Access` when `dev` has no episode of another user.
+
+On a `FAILED` line:
+
+- `Run` names the step and its reason: look at the logs of that step.
+- `Removal`: the user is still there, marked. Run the command again: it removes what is left, then verifies.
+- `Logs` names the service and the number of errors: read them with `gcloud logging read`. An error of another user in the same minutes counts too.
+- It stops because the user `TEST_USER` has no mark: that address belongs to a real user. Nothing was changed; use another address.
+- It stops because a service is closed: `./linkcast-ctl.sh start --env dev`.
+
+A killed process leaves the marked user: the next run removes it. Change `TEST_USER` only after a run that ended, or the old user stays.
+
+What stays after a run: the runs of the workflow (user id, article address) 90 days, Cloud Logging 30 days, the deleted files in Cloud Storage 7 days, old versions of the Firestore documents 1 hour, and the run history in BigQuery (link ids, times, results) with no end.
 
 ## The streaming buffer
 

@@ -368,6 +368,8 @@ read_setup() {
       BUCKET_NAME) [[ $value =~ ^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$ ]] || die "BUCKET_NAME in $file has an invalid form"; FEED_BUCKET=$value ;;
       # Values of the removed digest reader (#252): an old gcp.env may still hold them.
       DIGEST_PARENT_PAGE_ID | DIGEST_TITLE_PREFIX) ;;
+      # The test user of `linkcast-ctl verify` (#278): not used here.
+      TEST_USER) ;;
       # The runbook of the agents' access uses it; agents' mode compares it with the active gcloud account and never prints it.
       AGENT_GOOGLE_ACCOUNT) AGENT_GOOGLE_ACCOUNT=$value ;;
       *) die "line $number of $file sets $P_NAME, which is not a variable of gcp.example.env" ;;

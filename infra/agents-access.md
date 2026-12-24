@@ -2,7 +2,7 @@
 
 Worker sessions deploy `dev` with the two deploy scripts, read logs and debug, as the service account `AGENT_SA` (`config/dev.env`, #233). This runbook creates that account, its roles and the agents' gcloud configuration, and takes them away again. **The maintainer runs it by hand**, from the owner's terminal. Sessions never run it. What a session may run without a stop, and the worst it can do, is in "GCP access of the sessions" of [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions); the roles are in [gcp-project.md](../docs/gcp-project.md#the-agents-account).
 
-How it works. A separate Google account, used for nothing else (the agents' Google account, `AGENT_GOOGLE_ACCOUNT` in `gcp.env`), is logged in only to its own gcloud configuration, `~/.config/gcloud-agents`. It has no role on the project, only the right to impersonate `AGENT_SA`. The worker preset sets `CLOUDSDK_CONFIG` to that directory; the coordinator preset does not, so the coordinator has no GCP access. With `roles/datastore.user` a session can read and write every Firestore document, the addresses, token hashes and daily limits of the users included (#260); `linkcast-ctl user` is refused to it. No key file exists and the owner's login is never in reach of a session. Nothing here touches `prod`: `AGENT_SA` is not in `config/prod.env` and gets no role in any other project.
+How it works. A separate Google account, used for nothing else (the agents' Google account, `AGENT_GOOGLE_ACCOUNT` in `gcp.env`), is logged in only to its own gcloud configuration, `~/.config/gcloud-agents`. It has no role on the project, only the right to impersonate `AGENT_SA`. The worker preset sets `CLOUDSDK_CONFIG` to that directory; the coordinator preset does not, so the coordinator has no GCP access. With `roles/datastore.user` a session can read and write every Firestore document, the addresses, token hashes and daily limits of the users included (#260); `linkcast-ctl user` is refused to it. The one user a session creates and deletes is the marked test user of `linkcast-ctl verify --env dev` (#278). No key file exists and the owner's login is never in reach of a session. Nothing here touches `prod`: `AGENT_SA` is not in `config/prod.env` and gets no role in any other project.
 
 **Before you start.** Create the agents' Google account (with 2-step verification) and add its address to `gcp.env` as `AGENT_GOOGLE_ACCOUNT`; `gcp.example.env` has the line. In a worktree, the scripts and `linkcast-ctl.sh` read `gcp.env` from the root of the main checkout when the worktree has none. Run the steps from the checkout at `main`, in the terminal that holds your own login ([the owner's set-up](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)).
 
@@ -53,7 +53,7 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
    gcloud storage buckets add-iam-policy-binding "gs://run-sources-${PROJECT_ID}-${REGION}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.admin
    ```
 
-   The condition lets `AGENT_SA` read, write and delete the objects under `dev/` only. It still lists the names of every object of the bucket.
+   The condition lets `AGENT_SA` read, write and delete the objects under `dev/` only. It still lists the names of every object of the bucket. `verify` needs one more grant, [below](agents-access.md#the-welcome-template-for-verify).
 
 5. BigQuery. The `bq` CLI cannot set dataset permissions in this project, so, as in "Pipeline 3" of [pipeline.md](pipeline.md), use the Google Cloud console:
 
@@ -107,6 +107,26 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
 
 9. In a new worker session and a new coordinator session, paste the check after setup of [the workflow document](../docs/maintainer-agent-workflow.md#check-after-setup); every line prints `ok`. Then the real run: a worker session runs `./pipeline-deploy.sh dev` and `./gcp-deploy.sh dev` and reads their logs. Run 6 showed that the deploys with `--set-secrets` need no extra secret role and that the entry build runs as `AGENT_SA` through `--build-service-account` (see "Where the builds write" below). Still untested: that disabling `AGENT_SA` stops everything at once.
 
+## The welcome template for verify
+
+`linkcast-ctl verify --env dev` (#278) creates a user with the welcome episode, so `AGENT_SA` must read `welcome/` of the feed bucket. It cannot write it. With the variables loaded:
+
+```bash
+gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectViewer --condition="title=agent-welcome-folder,expression=resource.name.startsWith('projects/_/buckets/${BUCKET_NAME}/objects/welcome/')"
+```
+
+Check, as the agents' account. It prints `WEBVTT`; a new grant can take a few minutes:
+
+```bash
+CLOUDSDK_CONFIG="$HOME/.config/gcloud-agents" gcloud storage cat "gs://${BUCKET_NAME}/welcome/welcome.vtt" | head -n 1
+```
+
+To take it back:
+
+```bash
+gcloud storage buckets remove-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectViewer --all
+```
+
 ## Where the builds write
 
 From the sixth real run. The two image builds (pipeline and feed) stage their source and logs under `gs://${PIPELINE_BUCKET}/dev/build/`. The source build of the entry function stages its zip in the bucket `run-sources-…`, writes its logs only to Cloud Logging, and runs as `AGENT_SA` through `--build-service-account`.
@@ -140,6 +160,7 @@ Remove the grants on the buckets, repositories, dataset and runtime accounts bef
 ```bash
 gcloud storage buckets remove-iam-policy-binding "gs://${PIPELINE_BUCKET}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectAdmin --all
 gcloud storage buckets remove-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectAdmin --all
+gcloud storage buckets remove-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectViewer --all
 gcloud storage buckets remove-iam-policy-binding "gs://run-sources-${PROJECT_ID}-${REGION}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.admin
 for repo in linkcast cloud-run-source-deploy; do
   gcloud artifacts repositories remove-iam-policy-binding "$repo" --location="$REGION" --project "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/artifactregistry.writer

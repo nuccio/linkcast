@@ -1,0 +1,765 @@
+"""``linkcast-ctl verify --env dev`` (#278, design #283), with fake stores.
+
+Nothing here touches the network or the real GCP project: Firestore, the two
+buckets, the entry, ``gcloud`` and the HTTP client are fakes. The feed is served
+by the real feed service on those fakes.
+"""
+
+import json
+import re
+import subprocess
+from datetime import datetime, timezone
+from urllib.parse import urlsplit
+
+import pytest
+from google.api_core import exceptions as google_exceptions
+
+from conftest import FakeBucket
+from linkcast import ctl, verify, welcome
+from linkcast.app import Config, create_app
+from linkcast.pipeline.captions import mp3_seconds, webvtt
+from linkcast.pipeline.entry import users
+from linkcast.storage import AudioStorage
+from user_fakes import FakeFirestore, add_user
+from welcome_fakes import Writable
+
+ADDRESS = "test-user@example.com"
+OTHER = "other@example.com"
+ENVIRON = {
+    "PROJECT_ID": "proj-secret",
+    "REGION": "europe-west1",
+    "PIPELINE_BUCKET": "pipe-b",
+    "BUCKET_NAME": "feed-b",
+    "TEST_USER": ADDRESS,
+}
+NOW = datetime(2026, 12, 24, 12, 0, tzinfo=timezone.utc)
+UID = users.user_id("dev", ADDRESS)
+ENTRY = "https://entry.secret-service.test"
+FEED = "https://feed.secret-service.test"
+RUN_LINK = "20261224-120100-abcdef"
+OTHER_LINK = "20261220-110000-eeeeee"
+EXECUTION = "exec-run-1"
+
+# 24 ms frames of 32 kbit/s at 24 kHz mono: MPEG 2 Layer III, 96 bytes each.
+FRAME = b"\xff\xf3\x44\xc4" + b"\0" * 92
+
+
+def mp3(seconds: float) -> bytes:
+    return FRAME * round(seconds / mp3_seconds(FRAME))
+
+
+class Database(FakeFirestore):
+    def check(self, options):
+        if self.down:
+            raise RuntimeError("firestore down")
+
+
+class Blob(Writable):
+    def delete(self):
+        if self.bucket.blobs.pop(self.name, None) is None:
+            raise google_exceptions.NotFound(self.name)
+
+
+class Bucket(FakeBucket):
+    def __init__(self):
+        super().__init__([])
+        self.writes, self.fail = [], set()
+
+    def fail_if(self, name):
+        pass
+
+    def blob(self, name):
+        found = self.blobs.get(name)
+        blob = Blob(self, name, found.data if found else b"")
+        blob.metadata = found.metadata if found else None
+        return blob
+
+
+class Storage:
+    def __init__(self):
+        self.buckets = {"feed-b": Bucket(), "pipe-b": Bucket()}
+
+    def bucket(self, name):
+        return self.buckets[name]
+
+    def list_blobs(self, name, prefix=""):
+        return [self.buckets[name].blob(b.name) for b in self.buckets[name].list_blobs(prefix=prefix)]
+
+
+class Response:
+    def __init__(self, status_code, content=b"", headers=None):
+        self.status_code, self.content, self.headers = status_code, content, headers or {}
+
+    def json(self):
+        return json.loads(self.content)
+
+
+class World:
+    """One world: stores, the two public services, ``gcloud`` and the clock."""
+
+    def __init__(self):
+        self.db, self.storage = Database(), Storage()
+        self.feed_bucket = self.storage.buckets["feed-b"]
+        self.pipeline_bucket = self.storage.buckets["pipe-b"]
+        for name, data, metadata in (
+            (welcome.TEXT, b"T\nB\n", None),
+            (welcome.VTT, b"WEBVTT\n", None),
+            (welcome.MP3, mp3(20), {"title": "Welcome", "duration": "20"}),
+        ):
+            self.put("feed-b", name, data, metadata)
+        add_user(self.db, OTHER, feed_token="other-feed", sending_token="other-send")
+        self.db.data["links"] = {
+            OTHER_LINK: {"environment": "dev", "user": OTHER, "status": "processed", "execution": "old"}
+        }
+        self.put("feed-b", f"dev/{OTHER_LINK}.mp3", mp3(5))
+        self.put("feed-b", f"dev/{OTHER_LINK}.vtt", b"WEBVTT\n")
+        self.put("feed-b", "dev/test-episode.mp3", mp3(5))
+        self.db.data["daily_limits"] = {f"{users.user_id('dev', OTHER)}-2026-12-24": {"count": 1}}
+
+        app = create_app(
+            Config(audio_bucket="feed-b", audio_prefix="dev/", feed_title="LinkCast"),
+            AudioStorage(self.feed_bucket, "dev/"),
+            self.db,
+        )
+        self.feed = app.test_client()
+
+        self.audio = mp3(100)
+        self.metadata = {"duration": "100", "rewrite_words": "240", "title": "Secret title"}
+        self.fail_run = None  # (stage, reason)
+        self.states = []  # the states `describe` gives before the final one
+        self.cancel_ends = True
+        self.cancelled, self.gcloud, self.requests, self.logs = [], [], [], []
+        self.ingress = "all"
+        self.logs_fail = False
+        self.interrupt_at = None  # a part of a URL: Ctrl-C at that request
+        self.explode_at = None  # a part of a URL: an unexpected error at that request
+        self.patch_http = lambda method, url, response: response
+        self.sleeps = []
+        self.executions = {}  # id -> state
+
+    # ---------------------------------------------------------------- stores
+
+    def put(self, bucket, name, data, metadata=None):
+        blob = self.storage.buckets[bucket].blob(name)
+        blob.metadata = metadata
+        blob.upload_from_string(data, "audio/mpeg")
+        self.storage.buckets[bucket].blobs[name].time_created = NOW
+
+    def query(self, sql, env, **arrays):
+        raise AssertionError("verify runs no query")
+
+    def clients(self, config):
+        return ctl.Clients(storage=self.storage, firestore=self.db, query=self.query, field_filter=field_filter)
+
+    # ---------------------------------------------------------------- HTTP
+
+    def request(self, method, url, headers=None, json=None, **options):
+        headers = headers or {}
+        self.requests.append((method, url))
+        if self.interrupt_at and self.interrupt_at in url:
+            self.interrupt_at = None
+            raise KeyboardInterrupt
+        if self.explode_at and self.explode_at in url:
+            self.explode_at = None
+            raise RuntimeError(f"boom {url} {ADDRESS}")
+        if url.startswith(ENTRY):
+            response = self.entry(method, url, headers, json)
+        else:
+            parts = urlsplit(url)
+            flask = self.feed.open(parts.path, method=method, headers=headers, base_url=FEED)
+            response = Response(flask.status_code, flask.data, dict(flask.headers))
+        return self.patch_http(method, url, response)
+
+    def entry(self, method, url, headers, body):
+        token = headers.get("Authorization", "").removeprefix("Bearer ")
+        user = users.find(self.db, "dev", "sending", token)
+        if user is None:
+            return Response(401)
+        if body is None:
+            return Response(400)
+        assert body == {"url": verify.ARTICLE_URL, "brief": ""}
+        self.executions[EXECUTION] = "ACTIVE"
+        self.db.data["links"][RUN_LINK] = {
+            "environment": "dev", "user": user.email, "status": "running", "stage": "rewrite",
+            "execution": EXECUTION, "metadata": {}, "url": body["url"],
+        }
+        self.db.data.setdefault("daily_limits", {})[f"{user.id}-2026-12-24"] = {"count": 1}
+        for folder in ("request", "rewrite", "audio"):
+            self.put("pipe-b", f"dev/{folder}/{RUN_LINK}.txt", b"x")
+        return Response(202, dumps({"execution": EXECUTION}))
+
+    def finish_run(self):
+        """The workflow ends: the link and its files, or the error."""
+        link = self.db.data["links"].get(RUN_LINK)
+        if self.fail_run:
+            self.executions[EXECUTION] = "FAILED"
+            stage, reason = self.fail_run
+            link.update(status="failed", stage=stage, error={"step": stage, "reason": reason, "kind": "transient"})
+            return
+        self.executions[EXECUTION] = "SUCCEEDED"
+        link.update(status="processed", stage="feed", metadata=dict(self.metadata))
+        transcript = webvtt([("First.\nSecond.", mp3_seconds(self.audio))])
+        self.put("feed-b", f"dev/{RUN_LINK}.mp3", self.audio, {"title": "Secret title", "duration": "100"})
+        self.put("feed-b", f"dev/{RUN_LINK}.vtt", self.vtt or transcript.encode())
+
+    vtt = None
+
+    # ---------------------------------------------------------------- gcloud
+
+    def run(self, argv, **options):
+        self.gcloud.append(argv)
+        out = ""
+        if argv[1:4] == ["run", "services", "describe"]:
+            url = ENTRY if "entry" in argv[4] else FEED
+            out = json.dumps({
+                "metadata": {"annotations": {"run.googleapis.com/ingress": self.ingress}},
+                "status": {"url": url},
+            })
+        elif argv[1:4] == ["workflows", "executions", "describe"]:
+            execution = argv[4]
+            assert "--workflow=linkcast-episode-dev" in argv
+            if execution == EXECUTION and self.executions.get(execution) == "ACTIVE" and execution not in self.cancelled:
+                if self.states:
+                    out = self.states.pop(0)
+                    if out == "done":
+                        self.finish_run()
+                        out = self.executions[execution]
+                elif self.hang:
+                    out = "ACTIVE"
+                else:
+                    self.finish_run()
+                    out = self.executions[execution]
+            else:
+                out = self.executions.get(execution, "SUCCEEDED")
+        elif argv[1:4] == ["workflows", "executions", "cancel"]:
+            self.cancelled.append(argv[4])
+            if self.cancel_ends:
+                self.executions[argv[4]] = "CANCELLED"
+        elif argv[1:3] == ["logging", "read"]:
+            if self.logs_fail:
+                return subprocess.CompletedProcess(argv, 1, "", f"ERROR: proj-secret {ADDRESS}")
+            out = json.dumps(self.logs)
+        else:
+            raise AssertionError(argv)
+        return subprocess.CompletedProcess(argv, 0, out + "\n", "")
+
+    hang = False
+
+    def main(self, *argv, environ=ENVIRON):
+        return ctl.main(
+            list(argv) or ["verify", "--env", "dev"],
+            environ=environ,
+            build_clients=self.clients,
+            run=self.run,
+            now=lambda: NOW,
+        )
+
+    def mine(self):
+        """Everything of the test user that is still stored."""
+        links = [i for i, d in self.db.data["links"].items() if d.get("user") == ADDRESS]
+        files = [n for b in self.storage.buckets.values() for n in b.blobs if RUN_LINK in n]
+        counters = [i for i in self.db.data.get("daily_limits", {}) if i.startswith(UID)]
+        entry = [UID] if UID in self.db.data["users"] else []
+        return links + files + counters + entry
+
+
+def dumps(value):
+    return json.dumps(value).encode()
+
+
+class Filter:
+    def __init__(self, field, op, value):
+        self.field_path, self.op_string, self.value = field, op, value
+
+
+def field_filter(field, op, value):
+    return Filter(field, op, value)
+
+
+@pytest.fixture
+def world(monkeypatch):
+    w = World()
+    monkeypatch.setattr(verify, "http_client", lambda: w)
+    monkeypatch.setattr(verify, "sleep", w.sleeps.append)
+    # In a worker session the tool uses the application default credentials.
+    monkeypatch.setitem(ENVIRON, "AGENT_ROLE", "worker")
+    return w
+
+
+def lines(out: str) -> dict[str, str]:
+    """The check lines by name."""
+    found = {}
+    for name in verify.CHECKS:
+        match = re.search(rf"^{name}: (.*)$", out, flags=re.MULTILINE)
+        if match:
+            found[name] = match.group(1)
+    return found
+
+
+def run(world, capsys, **options):
+    code = world.main(**options)
+    captured = capsys.readouterr()
+    return code, lines(captured.out), captured.out + captured.err
+
+
+PRIVATE = (ADDRESS, OTHER, "proj-secret", "secret-service", "Secret title", "feed-b", "pipe-b")
+
+
+def assert_private_stays_private(text, world):
+    for value in PRIVATE:
+        assert value not in text, value
+    assert not re.search(r"[A-Za-z0-9_-]{40,}", text)
+
+
+# ------------------------------------------------------------------ the good run
+
+
+def test_a_good_run_passes_every_check_and_leaves_nothing(world, capsys):
+    other_before = dict(world.db.data["links"])
+    code, result, text = run(world, capsys)
+    assert code == 0, text
+    assert list(result) == list(verify.CHECKS)
+    assert result["Duration"] == "ok (144 words per minute)"
+    for name, value in result.items():
+        assert value.startswith("ok"), (name, value)
+    assert world.mine() == []
+    assert set(world.db.data["links"]) == set(other_before)
+    assert f"dev/{OTHER_LINK}.mp3" in world.feed_bucket.blobs
+    assert f"dev/test-episode.mp3" in world.feed_bucket.blobs
+    assert len(world.db.data["daily_limits"]) == 1
+    assert "What stays" in text and "no end" in text
+    assert 30 in world.sleeps
+    assert_private_stays_private(text, world)
+
+
+def test_the_user_and_the_mark_are_in_one_write(world, capsys):
+    writes = []
+    original = world.db.batch
+
+    def batch():
+        made = original()
+        create = made.create
+        made.create = lambda ref, data: (writes.append((ref.name, data)), create(ref, data))
+        return made
+
+    world.db.batch = batch
+    run(world, capsys)
+    entry = dict(writes)["users"]
+    assert entry["test_user"] is True and entry["feed_token"] and entry["sending_token"]
+
+
+def test_a_user_created_in_the_normal_way_has_no_mark():
+    db, bucket = Database(), Bucket()
+    for name, metadata in ((welcome.VTT, None), (welcome.MP3, {"title": "t", "duration": "1"})):
+        blob = bucket.blob(name)
+        blob.metadata = metadata
+        blob.upload_from_string(b"x", "audio/mpeg")
+    welcome.create_user(db, bucket, "dev", ADDRESS, {"feed_token": "h"}, "", NOW)
+    assert "test_user" not in db.data["users"][UID]
+
+
+# ------------------------------------------------------------------ refusals
+
+
+@pytest.mark.parametrize("environ", [ENVIRON, {**ENVIRON, "AGENT_ROLE": "worker"}], ids=["owner", "worker"])
+def test_prod_is_refused(world, environ, capsys):
+    environ = {k: v for k, v in environ.items()}
+    with pytest.raises(SystemExit) as stop:
+        code = world.main("verify", "--env", "prod", environ=environ)
+        raise SystemExit(code)
+    assert stop.value.code == 2
+    assert world.gcloud == [] and world.requests == []
+
+
+def test_a_missing_or_invalid_test_user_stops_with_code_2(world, capsys):
+    for value in ("", "not an address"):
+        assert world.main(environ={**ENVIRON, "AGENT_ROLE": "w", "TEST_USER": value}) == 2
+    assert world.requests == [] and world.db.data["links"].keys() == {OTHER_LINK}
+
+
+def test_a_user_without_the_mark_is_left_alone(world, capsys):
+    add_user(world.db, ADDRESS, feed_token="real", sending_token="real2")
+    world.db.data["links"]["20261201-100000-cccccc"] = {"environment": "dev", "user": ADDRESS}
+    before = json.dumps(world.db.data, default=str, sort_keys=True)
+    objects = [set(b.blobs) for b in world.storage.buckets.values()]
+    code, result, text = run(world, capsys)
+    assert code == 1
+    assert json.dumps(world.db.data, default=str, sort_keys=True) == before
+    assert [set(b.blobs) for b in world.storage.buckets.values()] == objects
+    assert world.requests == []
+    assert "test_user" in text
+    assert_private_stays_private(text, world)
+
+
+def test_the_mark_gone_before_the_last_deletion_keeps_the_entry(world, capsys, monkeypatch):
+    original = verify.removal.delete_counters
+
+    def unmark(*args):
+        world.db.data["users"][UID].pop("test_user")
+        original(*args)
+
+    monkeypatch.setattr(verify.removal, "delete_counters", unmark)
+    code, result, text = run(world, capsys)
+    assert code == 1
+    assert UID in world.db.data["users"]
+    assert result["Removal"].startswith("FAILED")
+
+
+def test_a_closed_service_stops_before_anything_is_created(world, capsys):
+    world.ingress = "internal"
+    code, result, text = run(world, capsys)
+    assert code == 1 and "linkcast-ctl start" in text
+    assert world.requests == [] and UID not in world.db.data["users"]
+
+
+# ------------------------------------------------------------------ the checks
+
+
+def answer(part, response_of):
+    """Change the answers to the requests whose URL holds ``part``."""
+
+    def patch(method, url, response):
+        return response_of(method, url, response) if part in url else response
+
+    return patch
+
+
+def break_answer(world, part, **changes):
+    world.patch_http = answer(
+        part, lambda m, u, r: Response(changes.get("status", r.status_code), changes.get("content", r.content),
+                                       changes.get("headers", r.headers))
+    )
+
+
+def failed(result, name):
+    assert result[name].startswith("FAILED"), (name, result[name])
+
+
+def test_user_check_fails_without_the_welcome_episode(world, capsys):
+    calls = []
+
+    def empty_first_feed(method, url, response):
+        calls.append(url)
+        return Response(200, b"<rss><channel/></rss>") if len(calls) == 1 else response
+
+    world.patch_http = answer("feed.xml", empty_first_feed)
+    code, result, _ = run(world, capsys)
+    assert code == 1
+    failed(result, "User")
+    assert result["Run"] == "ok"
+
+
+def test_user_check_fails_when_the_feed_is_refused(world, capsys):
+    break_answer(world, "feed.xml", status=503)
+    _, result, _ = run(world, capsys)
+    failed(result, "User")
+
+
+def test_a_failed_run_names_its_step(world, capsys):
+    world.fail_run = ("rewrite", "HTTP 503")
+    code, result, _ = run(world, capsys)
+    assert code == 1
+    assert result["Run"] == "FAILED (rewrite: HTTP 503)"
+    for name in ("Feed and MP3", "Duration", "Transcript"):
+        assert result[name] == "not checked (Run failed)", name
+    assert result["Access"].startswith("ok") and result["Removal"].startswith("ok")
+    assert world.mine() == []
+
+
+def test_a_run_over_the_time_limit_names_the_step_in_progress(world, capsys):
+    world.hang = True
+    code, result, _ = run(world, capsys)
+    assert code == 1
+    failed(result, "Run")
+    assert "rewrite" in result["Run"] and "10 minutes" in result["Run"]
+    assert world.sleeps.count(10) >= 60
+    assert world.cancelled == [EXECUTION]
+    assert world.mine() == []
+
+
+def test_a_refused_link_fails_the_run(world, capsys):
+    break_answer(world, "/links", status=429)
+    _, result, _ = run(world, capsys)
+    failed(result, "Run")
+    assert "429" in result["Run"]
+
+
+def test_a_run_that_waits_passes(world, capsys):
+    world.states = ["ACTIVE", "ACTIVE"]
+    code, result, text = run(world, capsys)
+    assert code == 0, text
+
+
+def feed_edit(world, edit):
+    """Edit the answers of the feed once the run is over."""
+
+    def change(method, url, response):
+        if RUN_LINK.encode() in response.content:
+            return Response(200, edit(response.content), response.headers)
+        return response
+
+    world.patch_http = answer("feed.xml", change)
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda xml: b"<rss><broken",
+        lambda xml: xml.replace(b"<rss", b"<feed").replace(b"</rss>", b"</feed>"),
+        lambda xml: re.sub(rb"<item>.*?</item>", b"", xml, count=1),
+        lambda xml: re.sub(rb'length="\d+"', b'length="7"', xml),
+    ],
+    ids=["not XML", "not RSS", "an episode missing", "size in the feed"],
+)
+def test_feed_check_fails_on_a_bad_feed(world, capsys, edit):
+    feed_edit(world, edit)
+    code, result, _ = run(world, capsys)
+    assert code == 1
+    failed(result, "Feed and MP3")
+    assert result["Duration"] == "not checked (Feed and MP3 failed)"
+    assert result["Transcript"] == "not checked (Feed and MP3 failed)"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda r: Response(r.status_code, r.content, {**r.headers, "Content-Length": "5"}),
+        lambda r: Response(r.status_code, r.content[:-1], r.headers),
+    ],
+    ids=["size in the answer", "bytes received"],
+)
+def test_feed_check_fails_on_a_bad_mp3(world, capsys, change):
+    world.patch_http = lambda m, u, r: change(r) if RUN_LINK + ".mp3" in u and r.status_code == 200 else r
+    _, result, _ = run(world, capsys)
+    failed(result, "Feed and MP3")
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda r: Response(200, r.content, r.headers),
+        lambda r: Response(206, b"x" * len(r.content), r.headers),
+    ],
+    ids=["no range", "wrong bytes"],
+)
+def test_feed_check_fails_on_a_bad_range(world, capsys, change):
+    world.patch_http = lambda m, u, r: change(r) if RUN_LINK + ".mp3" in u and r.status_code == 206 else r
+    _, result, _ = run(world, capsys)
+    failed(result, "Feed and MP3")
+
+
+@pytest.mark.parametrize(
+    "duration,words",
+    [("103", "240"), ("100", "150"), ("100", "320"), ("x", "240")],
+    ids=["recorded duration", "too few words", "too many words", "no duration"],
+)
+def test_duration_check_fails(world, capsys, duration, words):
+    world.metadata.update(duration=duration, rewrite_words=words)
+    code, result, _ = run(world, capsys)
+    assert code == 1
+    failed(result, "Duration")
+
+
+@pytest.mark.parametrize(
+    "duration,words", [("102", "240"), ("100", "170"), ("100", "316")], ids=["2 seconds", "low", "high"]
+)
+def test_duration_check_passes_at_the_limits(world, capsys, duration, words):
+    world.metadata.update(duration=duration, rewrite_words=words)
+    _, result, _ = run(world, capsys)
+    assert result["Duration"].startswith("ok")
+
+
+def vtt(*times):
+    cues = "".join(f"{a} --> {b}\nx\n\n" for a, b in times)
+    return ("WEBVTT\n\n" + cues).encode()
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        vtt(("00:00:50.000", "00:01:40.000"), ("00:00:00.000", "00:00:50.000")),
+        vtt(("00:00:00.000", "00:01:30.000")),
+        b"WEBVTT\n\n",
+        b"<html>",
+    ],
+    ids=["out of order", "ends early", "no cue", "not WebVTT"],
+)
+def test_transcript_check_fails(world, capsys, content):
+    world.vtt = content
+    _, result, _ = run(world, capsys)
+    failed(result, "Transcript")
+
+
+def test_transcript_check_fails_on_the_content_type_and_status(world, capsys):
+    break_answer(world, RUN_LINK + ".vtt", headers={"Content-Type": "text/plain"})
+    _, result, _ = run(world, capsys)
+    failed(result, "Transcript")
+
+
+@pytest.mark.parametrize(
+    "part,when,status",
+    [
+        ("feed.xml", "wrong", 200),
+        ("/links", "wrong", 400),
+        (f"{OTHER_LINK}.mp3", None, 200),
+        (f"{OTHER_LINK}.vtt", None, 200),
+    ],
+    ids=["wrong token on the feed", "wrong token on the entry", "another user's MP3", "another user's transcript"],
+)
+def test_access_check_fails_when_a_refusal_is_missing(world, capsys, part, when, status):
+    # Answers of the Access phase only: after the run, and before the removal.
+    seen = []
+
+    def change(method, url, response):
+        seen.append(url)
+        if part in url and response.status_code in (401, 404):
+            return Response(status, b"")
+        return response
+
+    world.patch_http = change
+    code, result, _ = run(world, capsys)
+    assert code == 1
+    failed(result, "Access")
+
+
+def test_access_check_accepts_the_other_kind_of_token_only_as_a_refusal(world, capsys):
+    """A sending token on the feed, and a feed token on the entry, are refused."""
+    code, result, _ = run(world, capsys)
+    assert result["Access"] == "ok"
+    refused = [u for _, u in world.requests if u.endswith("feed.xml")]
+    assert len(refused) >= 3
+
+
+def test_access_without_an_episode_of_another_user_is_not_checked(world, capsys):
+    del world.db.data["links"][OTHER_LINK]
+    code, result, _ = run(world, capsys)
+    assert code == 0
+    assert result["Access"] == "not checked (no episode of another user in dev; the other refusals passed)"
+
+
+# ------------------------------------------------------------------ errors, Ctrl-C, removal
+
+
+def test_the_user_is_removed_after_an_unexpected_error(world, capsys):
+    world.explode_at = "/links"
+    code, result, text = run(world, capsys)
+    assert code == 1
+    assert result["Run"] == "FAILED (RuntimeError)"
+    assert world.mine() == []
+    assert_private_stays_private(text, world)
+
+
+def test_the_user_is_removed_after_ctrl_c_and_the_execution_is_stopped_first(world, capsys):
+    deletions, interrupts = [], [KeyboardInterrupt]
+    original = world.run
+
+    def run_gcloud(argv, **options):
+        if argv[1:4] == ["workflows", "executions", "describe"] and interrupts:
+            raise interrupts.pop()
+        if argv[1:4] == ["workflows", "executions", "cancel"]:
+            deletions.append(len(world.mine()))
+        return original(argv, **options)
+
+    world.run = run_gcloud
+    world.hang = True
+    code, result, text = run(world, capsys)
+    assert code == 1
+    for name in ("Run", "Feed and MP3", "Duration", "Transcript", "Access"):
+        assert result[name] == "not checked (interrupted)", name
+    assert result["User"] == "ok"
+    assert world.cancelled == [EXECUTION] and deletions[0] > 0
+    assert world.mine() == []
+
+
+def test_an_execution_that_does_not_stop_keeps_everything(world, capsys):
+    world.hang = True
+    world.cancel_ends = False
+    code, result, _ = run(world, capsys)
+    assert code == 1
+    failed(result, "Removal")
+    assert UID in world.db.data["users"] and RUN_LINK in world.db.data["links"]
+
+
+def test_the_next_run_removes_what_an_interrupted_one_left(world, capsys):
+    add_user(world.db, ADDRESS, feed_token="old-f", sending_token="old-s", test_user=True)
+    old = "20261223-100000-bbbbbb"
+    world.db.data["links"][old] = {
+        "environment": "dev", "user": ADDRESS, "status": "running", "execution": "exec-old",
+    }
+    world.executions["exec-old"] = "ACTIVE"
+    world.put("feed-b", f"dev/{old}.mp3", mp3(5))
+    world.put("pipe-b", f"dev/audio/{old}.mp3", b"x")
+    world.db.data["daily_limits"][f"{UID}-2026-12-23"] = {"count": 1}
+    code, result, text = run(world, capsys)
+    assert code == 0, text
+    assert world.cancelled == ["exec-old"]
+    assert not [n for b in world.storage.buckets.values() for n in b.blobs if old in n]
+    assert world.mine() == []
+
+
+def test_the_files_and_links_of_another_user_are_never_deleted(world, capsys):
+    world.put("pipe-b", f"dev/audio/{OTHER_LINK}.mp3", b"x")
+    run(world, capsys)
+    assert OTHER_LINK in world.db.data["links"]
+    assert f"dev/{OTHER_LINK}.mp3" in world.feed_bucket.blobs
+    assert f"dev/audio/{OTHER_LINK}.mp3" in world.pipeline_bucket.blobs
+    assert users.user_id("dev", OTHER) in world.db.data["users"]
+
+
+def test_a_removal_that_leaves_something_is_failed(world, capsys, monkeypatch):
+    monkeypatch.setattr(verify.removal, "delete_counters", lambda *a: None)
+    code, result, _ = run(world, capsys)
+    assert code == 1
+    failed(result, "Removal")
+
+
+# ------------------------------------------------------------------ logs
+
+
+def log(service, severity="ERROR", text="", status=None):
+    entry = {"severity": severity, "resource": {"labels": {"service_name": service}}, "textPayload": text}
+    if status:
+        entry["httpRequest"] = {"status": status}
+    return entry
+
+
+@pytest.mark.parametrize(
+    "entry,counted",
+    [
+        (log("linkcast-feed-dev", "WARNING", "", 404), False),
+        (log("linkcast-entry-dev", "WARNING", "", 401), False),
+        (log("linkcast-step-audio-dev", "ERROR", "", 503), False),
+        (log("linkcast-step-audio-dev", "ERROR", "", 500), True),
+        (log("linkcast-feed-dev", "ERROR", "", 503), True),
+        (log("linkcast-feed-dev", "DEFAULT", "ERROR error route=feed exception=X"), True),
+        (log("linkcast-entry-dev", "DEFAULT", "Traceback (most recent call last):"), True),
+        (log("linkcast-step-mp3-dev", "DEFAULT", "2026 [ERROR] worker"), True),
+    ],
+)
+def test_which_log_entries_are_errors(world, capsys, entry, counted):
+    world.logs = [entry]
+    code, result, _ = run(world, capsys)
+    if counted:
+        assert code == 1 and result["Logs"] == f"FAILED ({entry['resource']['labels']['service_name']}: 1)"
+    else:
+        assert code == 0 and result["Logs"] == "ok"
+
+
+def test_the_log_read_covers_the_seven_services_of_the_run(world, capsys):
+    run(world, capsys)
+    argv = next(a for a in world.gcloud if a[1:3] == ["logging", "read"])
+    query = argv[3]
+    names = ["linkcast-entry-dev", "linkcast-feed-dev"] + [
+        f"linkcast-step-{step}-dev" for step in ("extraction", "rewrite", "audio", "mp3", "feed")
+    ]
+    for name in names:
+        assert name in query
+    assert "linkcast-ui" not in query and "severity>=ERROR" in query and "2026-12-24T12:00:00" in query
+
+
+def test_logs_that_cannot_be_read_are_not_checked(world, capsys):
+    world.logs_fail = True
+    code, result, text = run(world, capsys)
+    assert code == 0
+    assert result["Logs"].startswith("not checked")
+    assert_private_stays_private(text, world)

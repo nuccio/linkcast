@@ -40,6 +40,7 @@ GCP_VARIABLES = [
     "BUCKET_NAME",
     "PIPELINE_BUCKET",
     "AGENT_GOOGLE_ACCOUNT",
+    "TEST_USER",
 ]
 VALID_GCP_ENV = (
     'PROJECT_ID=my-project-1\nREGION=europe-west1\nBUCKET_NAME=my-feed-bucket\n'
@@ -95,11 +96,11 @@ def test_names_have_no_environment_suffix_and_no_project_id():
             assert re.fullmatch(r"[a-z][a-z0-9-]+[a-z0-9]", config(env)[name])
 
 
-def test_gcp_example_has_exactly_the_five_variables_with_placeholders():
+def test_gcp_example_has_exactly_the_six_variables_with_placeholders():
     body = read(EXAMPLE)
     assert list(env_values(EXAMPLE)) == GCP_VARIABLES
     values = env_values(EXAMPLE)
-    for name in ("PROJECT_ID", "BUCKET_NAME", "PIPELINE_BUCKET", "AGENT_GOOGLE_ACCOUNT"):
+    for name in ("PROJECT_ID", "BUCKET_NAME", "PIPELINE_BUCKET", "AGENT_GOOGLE_ACCOUNT", "TEST_USER"):
         assert values[name] == f"<{name}>"
     assert values["REGION"] == "europe-west1"
     assert not re.search(r"^\s*export\b", body, flags=re.MULTILINE)
@@ -243,7 +244,8 @@ def test_the_migration_note_says_the_order_and_what_goes():
         assert needle in note, needle
     # The migration note lists the variables of the old setup.sh.
     for name in GCP_VARIABLES:
-        if name != "AGENT_GOOGLE_ACCOUNT":
+        # Neither was in the old setup.sh.
+        if name not in ("AGENT_GOOGLE_ACCOUNT", "TEST_USER"):
             assert f"`{name}`" in note
 
 
@@ -545,6 +547,14 @@ def test_an_old_gcp_env_with_the_digest_reader_values_is_accepted(setup, tmp_pat
     result = read_it(tmp_path, VALID_GCP_ENV + OLD_GCP_LINES)
     assert result.returncode == 0, result.stderr
     assert output_values(result)["PROJECT_ID"] == "my-project-1"
+
+
+@pytest.mark.parametrize("setup", ["pipeline", "gcp"])
+def test_the_test_user_is_accepted_and_never_printed(setup, tmp_path):
+    read_it = {"pipeline": pipeline_setup, "gcp": lambda path, text: gcp_setup(path, text)}[setup]
+    result = read_it(tmp_path, VALID_GCP_ENV + 'TEST_USER="a+b%c@example.com"\n')
+    assert result.returncode == 0, result.stderr
+    assert "example.com" not in result.stdout + result.stderr
 
 
 # --------------------------------------- gcp-deploy.sh reads the files

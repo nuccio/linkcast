@@ -31,6 +31,11 @@ class Reference:
     def taken(self):
         return self.id in self.store.data.get(self.name, {})
 
+    def delete(self, option=None):
+        if option is not None and option != self.store.versions.get((self.name, self.id), 0):
+            raise FailedPrecondition("changed")
+        self.store.data.setdefault(self.name, {}).pop(self.id, None)
+
     def create(self, data):
         documents = self.store.data.setdefault(self.name, {})
         if self.id in documents:
@@ -91,6 +96,9 @@ class Query:
 class Collection(Query):
     def document(self, id):
         return Reference(self.store, self.name, id)
+
+    def list_documents(self):
+        return [Reference(self.store, self.name, i) for i in sorted(self.store.data.get(self.name, {}))]
 
 
 class FakeFirestore:
