@@ -15,13 +15,13 @@ locals {
   member = { for key, account in google_service_account.account : key => "serviceAccount:${account.email}" }
 
   project_roles = {
-    feed_datastore      = { account = "feed", role = "roles/datastore.viewer" }
-    entry_workflows     = { account = "entry", role = "roles/workflows.invoker" }
-    entry_datastore     = { account = "entry", role = "roles/datastore.user" }
-    workflow_datastore  = { account = "workflow", role = "roles/datastore.user" }
-    step_aiplatform     = { account = "step", role = "roles/aiplatform.user" }
-    step_datastore      = { account = "step", role = "roles/datastore.viewer" }
-    ui_api_datastore    = { account = "ui_api", role = "roles/datastore.user" }
+    feed_datastore     = { account = "feed", role = "roles/datastore.viewer" }
+    entry_workflows    = { account = "entry", role = "roles/workflows.invoker" }
+    entry_datastore    = { account = "entry", role = "roles/datastore.user" }
+    workflow_datastore = { account = "workflow", role = "roles/datastore.user" }
+    step_aiplatform    = { account = "step", role = "roles/aiplatform.user" }
+    step_datastore     = { account = "step", role = "roles/datastore.viewer" }
+    ui_api_datastore   = { account = "ui_api", role = "roles/datastore.user" }
   }
 
   # Conditions of the storage grants, as in the runbooks.

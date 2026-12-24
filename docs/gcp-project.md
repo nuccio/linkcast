@@ -40,7 +40,7 @@ The APIs of #1 do not include Text-to-Speech or Vertex AI. Step 10 of [`infra/se
 
 ## The `prod` project
 
-[`infra/terraform/`](../infra/terraform/foundations) describes its foundations (#276): the APIs, the two buckets, Firestore, the BigQuery dataset and table, the Artifact Registry repository, the six service accounts of `config/prod.env` with the grants that do not depend on a service, the two secrets with no value, the two log exclusions and a budget of 5 per month, in the currency of the billing account. The buckets and Firestore are protected from deletion. It creates no service, and the account of the worker sessions gets no role there. The maintainer runs it by hand: [`infra/terraform.md`](../infra/terraform.md).
+[`infra/terraform/`](../infra/terraform/foundations) describes its foundations (#276): the APIs, the two buckets, Firestore, the BigQuery dataset and table, the Artifact Registry repository, the six service accounts of `config/prod.env` with the grants that do not depend on a service, the two secrets with no value, the two log exclusions and a budget of 10 per month, in the currency of the billing account. The buckets and Firestore are protected from deletion. It creates no service, and the account of the worker sessions gets no role there. The maintainer runs it by hand: [`infra/terraform.md`](../infra/terraform.md).
 
 ## Status
 

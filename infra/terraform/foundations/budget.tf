@@ -16,7 +16,7 @@ resource "google_billing_budget" "monthly" {
   # In the currency of the billing account.
   amount {
     specified_amount {
-      units = "5"
+      units = "10"
     }
   }
 
