@@ -473,7 +473,7 @@ To subscribe in a podcast app, or to check the feed, the URL is `<service addres
 scripts/feed-url.sh --env dev
 ```
 
-It reads the address of `linkcast-feed-<env>` from Cloud Run and the secret `FEED_TOKEN_SECRET` of `config/<env>/app.env` from Secret Manager (it takes `PROJECT_ID` and `REGION` from `config/<env>/gcp.env`, whatever the shell holds), so `gcloud` must be logged in. The URL contains the feed token, so the script prints only a confirmation; `--print` shows the URL too. Paste it in the app, and do not keep it in a file or a message. The token stays in the clipboard (and in a clipboard manager, if you use one) until you copy something else.
+The address is on the [custom domain](ui.md#custom-domains-the-maintainer) `FEED_DOMAIN`, when it is set, or the one of `linkcast-feed-<env>` on Cloud Run. The script reads the secret `FEED_TOKEN_SECRET` of `config/<env>/app.env` from Secret Manager (it takes `PROJECT_ID` and `REGION` from `config/<env>/gcp.env`, whatever the shell holds), so `gcloud` must be logged in. The URL contains the feed token, so the script prints only a confirmation; `--print` shows the URL too. Paste it in the app, and do not keep it in a file or a message. The token stays in the clipboard (and in a clipboard manager, if you use one) until you copy something else.
 
 ## Regenerating the token
 

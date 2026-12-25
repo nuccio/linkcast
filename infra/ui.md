@@ -115,11 +115,11 @@ gcloud secrets remove-iam-policy-binding "$API_SECRET_NAME" --project "$PROJECT_
 
 ## Custom domains: the maintainer
 
-The page, the feed and the entry can each have a custom domain (#298). `linkcast-ctl user add`, the link of the welcome episode and "Connections" then show it. The addresses of Cloud Run keep working, and the services still use them between themselves.
+The page, the feed and the entry can each have a custom domain (#298). `linkcast-ctl user add`, `scripts/feed-url.sh`, the link of the welcome episode and "Connections" then use it. The addresses of Cloud Run keep working, and the services still use them between themselves.
 
 1. Check that each domain answers over HTTPS, and that the page asks for the sign-in there too.
 2. In `config/<env>/gcp.env`, set `UI_DOMAIN`, `FEED_DOMAIN` and `ENTRY_DOMAIN` to the host names, for example `UI_DOMAIN="page.example.com"`: no `https://`, no path. A missing or empty line keeps the address of Cloud Run.
-3. `linkcast-ctl` uses them at once. For the page, deploy its two parts. For `dev`:
+3. `linkcast-ctl` and `scripts/feed-url.sh` use them at once. For the page, deploy its two parts. For `dev`:
 
    ```bash
    ./pipeline-deploy.sh --env dev ui-api ui
