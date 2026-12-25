@@ -45,6 +45,9 @@ def test_it_covers_the_first_set_up_the_deploy_and_the_way_back():
         "firebase login",
         "./website-deploy.sh --dry-run\n",
         "./website-deploy.sh\n",
+        "./website-ctl.sh status\n",
+        "./website-ctl.sh stop\n",
+        "./website-ctl.sh start\n",
         f'firebase hosting:clone "{SITE}@${{VERSION}}" {SITE}:live',
     ):
         assert command in text, command
