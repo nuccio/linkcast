@@ -1332,6 +1332,7 @@ def run_wrapper(tmp_path, files, *args, extra_env=None):
         'printf "%s %s %s %s %s [%s]\\n" "${PROJECT_ID:-unset}" "${REGION:-unset}" "${PIPELINE_BUCKET:-unset}" '
         '"${BUCKET_NAME:-unset}" "${TEST_USER:-unset}" "${EVIL:-}"\n'
         f'echo "${{GRPC_ENABLE_FORK_SUPPORT:-unset}}" > "{tmp_path}/grpc"\n'
+        f'echo "${{UI_DOMAIN:-unset}} ${{FEED_DOMAIN:-unset}}" > "{tmp_path}/domains"\n'
     )
     (shim / "uv").chmod(0o755)
     env = {"PATH": f"{shim}:{os.environ['PATH']}", "HOME": str(tmp_path), **(extra_env or {})}
@@ -1360,6 +1361,15 @@ def test_the_wrapper_reads_the_file_of_env_and_ignores_the_shell(tmp_path, env, 
         result = run_wrapper(tmp_path, BOTH, *args, extra_env=shell)
         assert result.returncode == 0, result.stderr
         assert result.stdout == f"proj-{env} europe-west1 pipe-{env} feed-{env} {env}+a%b@example.com []\n"
+
+
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_the_wrapper_passes_the_domains_of_the_file_and_never_those_of_the_shell(tmp_path, env):
+    shell = {"UI_DOMAIN": "shell.example.com", "FEED_DOMAIN": "shell.example.com"}
+    lines = 'UI_DOMAIN="page.example.com"\nFEED_DOMAIN="feed.example.com"\n'
+    for text, want in ((gcp_env(env) + lines, "page.example.com feed.example.com\n"), (gcp_env(env), "unset unset\n")):
+        assert run_wrapper(tmp_path, {env: text}, "status", "--env", env, extra_env=shell).returncode == 0
+        assert (tmp_path / "domains").read_text() == want
 
 
 @pytest.mark.parametrize("args", [("status",), ("status", "--env", "staging"), ("status", "dev"), ("reset", "--help", "--env", "dev")])
@@ -2125,6 +2135,42 @@ def test_user_add_prints_and_copies_the_invitation_email(cloud, capsys):
         assert lines.count(value) == 1
     assert out.count(sending) == 1 and out.count(feed) == 1
     assert "{" not in email and "feed address:" not in out and "sending token: " not in out
+
+
+PAGE_DOMAIN, FEED_DOMAIN = "app.example.com", "feed.example.com"
+
+
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_user_add_shows_the_domains_in_the_email_and_in_the_welcome_episode(cloud, capsys, env):
+    environ = {**ENVIRON, "UI_DOMAIN": PAGE_DOMAIN, "FEED_DOMAIN": FEED_DOMAIN}
+    assert cloud.main("user", "add", PERSON, "--env", env, environ=environ) == 0
+    out = capsys.readouterr().out
+    (email,) = cloud.clipboard
+    lines = email.splitlines()
+    assert lines.count(f"https://{PAGE_DOMAIN}") == 1
+    assert len([line for line in lines if re.fullmatch(rf"https://{FEED_DOMAIN}/feed/[\w-]+/feed\.xml", line)]) == 1
+    assert FEED_URL not in out and PAGE not in out
+    (link,) = cloud.database.links.values()
+    assert link["url"] == f"https://{PAGE_DOMAIN}"
+
+
+@pytest.mark.parametrize("domain, page, feed", [
+    ({"UI_DOMAIN": PAGE_DOMAIN}, f"https://{PAGE_DOMAIN}", FEED_URL),
+    ({"FEED_DOMAIN": FEED_DOMAIN}, PAGE, f"https://{FEED_DOMAIN}"),
+])
+def test_user_add_with_one_domain_keeps_the_other_address(cloud, capsys, domain, page, feed):
+    assert cloud.main("user", "add", PERSON, "--env", "dev", environ={**ENVIRON, **domain}) == 0
+    lines = cloud.clipboard[0].splitlines()
+    assert page in lines and any(line.startswith(f"{feed}/feed/") for line in lines)
+
+
+def test_a_domain_does_not_stand_for_a_page_that_does_not_exist(cloud, capsys):
+    cloud.page_error = NOT_FOUND
+    environ = {**ENVIRON, "UI_DOMAIN": PAGE_DOMAIN}
+    assert cloud.main("user", "add", PERSON, "--env", "dev", environ=environ) == 0
+    assert PAGE_DOMAIN not in capsys.readouterr().out
+    (link,) = cloud.database.links.values()
+    assert link["url"] == "" and cloud.accesses == []
 
 
 def test_the_values_of_the_email_are_in_no_argument_and_no_file(cloud, capsys, monkeypatch):

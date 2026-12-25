@@ -37,6 +37,8 @@ NAMES = {
 }
 # The account of the worker sessions (#233): only in config/dev/app.env.
 AGENT_NAME = "AGENT_SA"
+# The custom domains of the services (#298), optional: empty in the templates.
+DOMAIN_VARIABLES = ["UI_DOMAIN", "FEED_DOMAIN", "ENTRY_DOMAIN"]
 GCP_VARIABLES = [
     "PROJECT_ID",
     "REGION",
@@ -44,8 +46,11 @@ GCP_VARIABLES = [
     "PIPELINE_BUCKET",
     "AGENT_GOOGLE_ACCOUNT",
     "TEST_USER",
+    *DOMAIN_VARIABLES,
 ]
-PROD_GCP_VARIABLES = ["PROJECT_ID", "REGION", "BUCKET_NAME", "PIPELINE_BUCKET", "BILLING_ACCOUNT"]
+PROD_GCP_VARIABLES = [
+    "PROJECT_ID", "REGION", "BUCKET_NAME", "PIPELINE_BUCKET", "BILLING_ACCOUNT", *DOMAIN_VARIABLES
+]
 VALID_GCP_ENV = (
     'PROJECT_ID=my-project-1\nREGION=europe-west1\nBUCKET_NAME=my-feed-bucket\n'
     'PIPELINE_BUCKET=my-pipeline-bucket\n'
@@ -100,7 +105,7 @@ def test_names_have_no_environment_suffix_and_no_project_id():
             assert re.fullmatch(r"[a-z][a-z0-9-]+[a-z0-9]", config(env)[name])
 
 
-def test_gcp_example_has_exactly_the_six_variables_with_placeholders():
+def test_gcp_example_has_exactly_its_variables_with_placeholders():
     body = read(EXAMPLE)
     assert list(env_values(EXAMPLE)) == GCP_VARIABLES
     values = env_values(EXAMPLE)
@@ -113,7 +118,7 @@ def test_gcp_example_has_exactly_the_six_variables_with_placeholders():
     assert "FEED_TOKEN" not in code and "SERVICE_URL" not in code
 
 
-def test_the_template_of_prod_has_exactly_its_five_variables_in_double_quotes():
+def test_the_template_of_prod_has_exactly_its_variables_in_double_quotes():
     # Terraform reads the file too (-var-file), so every value is a quoted string.
     lines = [line for line in read(PROD_EXAMPLE).splitlines() if line and not line.startswith("#")]
     assert [line.split("=", 1)[0] for line in lines] == PROD_GCP_VARIABLES
@@ -262,8 +267,8 @@ def test_the_migration_note_says_the_order_and_what_goes():
         assert needle in note, needle
     # The migration note lists the variables of the old setup.sh.
     for name in GCP_VARIABLES:
-        # Neither was in the old setup.sh.
-        if name not in ("AGENT_GOOGLE_ACCOUNT", "TEST_USER"):
+        # None of these was in the old setup.sh.
+        if name not in ("AGENT_GOOGLE_ACCOUNT", "TEST_USER", *DOMAIN_VARIABLES):
             assert f"`{name}`" in note
 
 
@@ -596,6 +601,41 @@ def test_the_test_user_is_accepted_and_never_printed(setup, tmp_path):
     result = read_it(tmp_path, VALID_GCP_ENV + 'TEST_USER="a+b%c@example.com"\n')
     assert result.returncode == 0, result.stderr
     assert "example.com" not in result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("path", [EXAMPLE, PROD_EXAMPLE], ids=ENVIRONMENTS)
+def test_the_domains_are_empty_in_the_templates(path):
+    values = env_values(path)
+    assert [values[name] for name in DOMAIN_VARIABLES] == ["", "", ""]
+
+
+def read_domains(tmp_path: Path, env: str, lines: str):
+    write_gcp_env(tmp_path, VALID_GCP_ENV + lines, env)
+    call = f'read_gcp_env "$PWD" {env} || die "$ENV_ERROR"'
+    return run_bash(PIPELINE_DEPLOY, [], call, tmp_path, DOMAIN_VARIABLES)
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+@pytest.mark.parametrize("name", DOMAIN_VARIABLES)
+def test_the_reader_accepts_a_domain_an_empty_one_and_none(name, env, tmp_path):
+    for lines, want in ((f'{name}="page.dev.example.com"\n', "page.dev.example.com"), (f'{name}=""\n', ""), ("", "")):
+        result = read_domains(tmp_path, env, lines)
+        assert result.returncode == 0, result.stderr
+        assert output_values(result)[name] == want
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+@pytest.mark.parametrize("name", DOMAIN_VARIABLES)
+@pytest.mark.parametrize(
+    "bad",
+    ["https://page.example.com", "page.example.com/", "page.example.com:443", "page", "Page.example.com",
+     "-page.example.com", "page..example.com", "page.example.com.", "a@example.com", "page example.com"],
+)
+def test_the_reader_refuses_what_is_not_a_host_name(name, env, bad, tmp_path):
+    result = read_domains(tmp_path, env, f'{name}="{bad}"\n')
+    assert result.returncode == 1
+    assert name in result.stderr and f"config/{env}/gcp.env" in result.stderr
+    assert bad not in result.stderr
 
 
 # --------------------------------------- gcp-deploy.sh reads the files

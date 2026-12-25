@@ -235,7 +235,7 @@ Expected: the checks `ok`. A run with no part **skips the web page**: do step 3 
 ./pipeline-deploy.sh --env prod ui-api ui
 ```
 
-Expected: `IAP is on for the frontend` and every check `ok`. If it says `IAP is off`, do not open the page: redo step 5 of "Only the first time".
+Expected: `IAP is on for the frontend` and every check `ok`. If it says `IAP is off`, do not open the page: redo step 5 of "Only the first time". The page shows the [custom domains](ui.md#custom-domains-the-maintainer) of `config/prod/gcp.env`, where they are set.
 
 ### 4. Check
 

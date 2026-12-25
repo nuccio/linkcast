@@ -806,8 +806,10 @@ def test_the_frontend_gets_the_two_addresses_and_stops_when_one_is_missing():
     frontend = deploy[deploy.index("if (( DEPLOY_UI )); then") :]
     assert "@FEED_URL=${feed_url}@ENTRY_URL=${entry_url}" in frontend
     # Both are read before the deploy, and ``service_url`` stops on an empty one.
-    for variable, service in (("feed_url", "linkcast-feed-"), ("entry_url", "linkcast-entry-")):
-        read = frontend.index(f'{variable}=$(service_url "{service}${{ENVIRONMENT}}")')
+    for variable, service, domain in (
+        ("feed_url", "linkcast-feed-", "FEED_DOMAIN"), ("entry_url", "linkcast-entry-", "ENTRY_DOMAIN")
+    ):
+        read = frontend.index(f'{variable}=$(public_url "{service}${{ENVIRONMENT}}" "${domain}")')
         assert read < frontend.index("deploy_ui_service ui ")
     assert '[[ -n $url ]] || die' in function("service_url")
 

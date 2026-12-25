@@ -68,12 +68,12 @@ The pipeline reads the variables of `config/dev/app.env` or `config/prod/app.env
 |---|---|
 | `API_URL` | Frontend: the address of the backend. Required. |
 | `UI_LANGUAGE` | Frontend: the language file of the page, default `en`; a text missing there is shown in English. |
-| `ENTRY_URL` | Backend and frontend: the address of the entry function; the frontend shows it in "Connections". Required. |
-| `FEED_URL` | Frontend: the address of the feed service, to build the feed address. Required. |
+| `ENTRY_URL` | Backend and frontend: the address of the entry function; the frontend shows it in "Connections", on `ENTRY_DOMAIN` of `config/<env>/gcp.env` when it is set (#298). Required. |
+| `FEED_URL` | Frontend: the address of the feed service, to build the feed address, on `FEED_DOMAIN` when it is set. Required. |
 | `IAP_AUDIENCE` | Backend: the audience of the identity that IAP signs for the frontend. Required. |
 | `BACKEND_ACCOUNT` | Entry function: the account of the backend, the only one that may name the user of a request. Required. |
 | `FEED_BUCKET` | Backend: the feed bucket. Required. |
-| `PAGE_URL` | Backend: the address of the web page, the link of the welcome episode. Optional; without it that episode has no link. |
+| `PAGE_URL` | Backend: the address of the web page, the link of the welcome episode, on `UI_DOMAIN` when it is set. Optional; without it that episode has no link. |
 | `ENVIRONMENT`, `PIPELINE_BUCKET`, `DAILY_EPISODE_LIMIT` | As in the pipeline; the frontend needs only `ENVIRONMENT`. |
 
 ## Tests

@@ -87,6 +87,17 @@ def test_every_account_and_secret_of_the_config_file_is_used():
     assert set(config_names()) <= used_names()
 
 
+def test_every_line_of_the_file_of_prod_is_declared():
+    # Terraform reads config/prod/gcp.env (-var-file) and warns about a name it does not know.
+    template = (REPO_ROOT / "config" / "prod" / "gcp.example.env").read_text(encoding="utf-8")
+    names = set(re.findall(r"^([A-Z_]+)=", template, flags=re.MULTILINE))
+    declared = dict(re.findall(r'^variable "([A-Z_]+)" \{\n(.*?)^\}', code(), flags=re.MULTILINE | re.DOTALL))
+    assert set(declared) == names
+    # A file written before #298 has no domain: the plan must not ask for one.
+    for name in ("UI_DOMAIN", "FEED_DOMAIN", "ENTRY_DOMAIN"):
+        assert re.search(r'^\s*default\s*=\s*""$', declared[name], flags=re.MULTILINE), name
+
+
 # ---------------------------------------------------------------- what is never there
 
 

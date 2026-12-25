@@ -24,7 +24,8 @@
 # REGION and BUCKET_NAME; welcome publish needs PROJECT_ID and BUCKET_NAME. The login is the gcloud login of
 # the owner (a worker session: its impersonated Application Default Credentials).
 # user add also admits the address to the web page in IAP, where there is one, and there
-# prints an invitation email and copies it with pbcopy (not with --service-tokens).
+# prints an invitation email and copies it with pbcopy (not with --service-tokens). The
+# addresses it shows are on UI_DOMAIN and FEED_DOMAIN of that file, when they are set.
 # user remove needs PROJECT_ID, REGION and BUCKET_NAME, user reopen PROJECT_ID and
 # REGION; remove --all stops while a link is in progress: run it again later.
 # verify proves that dev works, with the test user TEST_USER, and removes it; it needs
@@ -44,11 +45,11 @@ for arg in "$@"; do
   esac
   previous=$arg
 done
-unset PROJECT_ID REGION PIPELINE_BUCKET BUCKET_NAME TEST_USER
+unset PROJECT_ID REGION PIPELINE_BUCKET BUCKET_NAME TEST_USER UI_DOMAIN FEED_DOMAIN
 if [[ ($environment == dev || $environment == prod) && $help -eq 0 ]]; then
   source scripts/read-env.sh
   read_gcp_env "$PWD" "$environment" || { printf 'linkcast-ctl: %s\n' "$ENV_ERROR" >&2; exit 2; }
-  for name in PROJECT_ID REGION PIPELINE_BUCKET BUCKET_NAME TEST_USER; do
+  for name in PROJECT_ID REGION PIPELINE_BUCKET BUCKET_NAME TEST_USER UI_DOMAIN FEED_DOMAIN; do
     if [[ -n ${!name} ]]; then export "$name"; fi
   done
 fi

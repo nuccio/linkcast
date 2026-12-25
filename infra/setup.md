@@ -28,6 +28,7 @@ The variables of `config/dev/gcp.env`:
 | `BUCKET_NAME` | A globally unique bucket name you choose (used in step 5) |
 | `PIPELINE_BUCKET` | The bucket of the pipeline, see [pipeline.md](pipeline.md) |
 | `TEST_USER` | The address of the test user of [`linkcast-ctl verify`](ctl.md#verifying-dev): it belongs to nobody, for example one at `example.com`. Add it only once that command is on `main` |
+| `UI_DOMAIN`, `FEED_DOMAIN`, `ENTRY_DOMAIN` | Optional, in both environments: the [custom domains](ui.md#custom-domains-the-maintainer) of the page, the feed and the entry |
 
 Two more values are read from GCP into the shell and are never written in a file: `FEED_TOKEN` and `SERVICE_URL` (both in step 10). The image of step 9 has no variable: its address is `${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1`.
 
