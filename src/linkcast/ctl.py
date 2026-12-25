@@ -203,6 +203,9 @@ class Config:
     region: str
     pipeline_bucket: str = ""
     feed_bucket: str = ""
+    # The custom domains of the page and of the feed (#298); empty: the address of Cloud Run.
+    ui_domain: str = ""
+    feed_domain: str = ""
 
 
 @dataclass
@@ -238,6 +241,8 @@ def load_config(environ, env: str, names=VARIABLES) -> Config:
         region=environ.get("REGION", ""),
         pipeline_bucket=environ.get("PIPELINE_BUCKET", ""),
         feed_bucket=environ.get("BUCKET_NAME", ""),
+        ui_domain=environ.get("UI_DOMAIN", ""),
+        feed_domain=environ.get("FEED_DOMAIN", ""),
     )
 
 
@@ -886,6 +891,11 @@ def add_secret_version(name: str, value: str, config: Config, run) -> str:
     return last_line(result.stderr) if result.returncode != 0 else ""
 
 
+def shown_address(url: str, domain: str) -> str:
+    """The address a user sees: the custom domain when there is one (#298)."""
+    return f"https://{domain}" if domain else url
+
+
 def page_address(env: str, config: Config, run) -> tuple[str | None, str]:
     """The address of the web page: empty when its service does not exist, None with the reason when unknown."""
     service = f"linkcast-ui-{env}"
@@ -893,7 +903,7 @@ def page_address(env: str, config: Config, run) -> tuple[str | None, str]:
     if description is None:
         return ("", "") if f"Cannot find service [{service}]" in reason else (None, reason)
     url = (description.get("status") or {}).get("url")
-    return (url, "") if url else (None, "no address")
+    return (shown_address(url, config.ui_domain), "") if url else (None, "no address")
 
 
 def admit(address: str, service: str, config: Config, run) -> str:
@@ -1179,7 +1189,7 @@ def user_add(args, config: Config, build_clients, run) -> int:
                 file=sys.stderr,
             )
         return 1
-    feed_address = f"{url}/feed/{tokens['feed_token']}/feed.xml"
+    feed_address = f"{shown_address(url, config.feed_domain)}/feed/{tokens['feed_token']}/feed.xml"
     if invitation:
         print(f"Created a user of {env}: {address}. Send them this email: its values are shown once and cannot be read again.")
         send_email(

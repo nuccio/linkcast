@@ -7,12 +7,12 @@
 #   the token, so by default it is only copied, never printed; --print
 #   also shows it.
 #
-# The value of --env alone decides which files are read: PROJECT_ID and REGION
-# from config/<env>/gcp.env, FEED_TOKEN_SECRET from config/<env>/app.env, both
+# The value of --env alone decides which files are read: PROJECT_ID, REGION and
+# the optional FEED_DOMAIN from config/<env>/gcp.env, FEED_TOKEN_SECRET from config/<env>/app.env, both
 # as data (scripts/read-env.sh). Values of the shell are never used.
 #
-# The script only reads: the address of linkcast-feed-<env> from Cloud Run and
-# the feed token secret of the environment from Secret Manager. The maintainer runs it by
+# The script only reads: the address of linkcast-feed-<env> from Cloud Run (not
+# with FEED_DOMAIN) and the feed token secret of the environment from Secret Manager. The maintainer runs it by
 # hand on the Mac, logged in with gcloud; sessions never run it against the real
 # project. Runbook: "The feed URL" in infra/setup.md.
 
@@ -61,11 +61,16 @@ read_gcp_env "$root" "$environment" || fail "$ENV_ERROR"
 require_vars "config/$environment/gcp.env" PROJECT_ID REGION || fail "$ENV_ERROR"
 feed_token_secret=$FEED_TOKEN_SECRET
 
-service_url=$(gcloud run services describe "linkcast-feed-$environment" \
-  --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)' 2>/dev/null) ||
-  fail "could not read the service address of linkcast-feed-$environment: check that gcloud is logged in and PROJECT_ID and REGION are right" 1
-[ -n "$service_url" ] || fail "the service address is empty" 1
-service_url=${service_url%/}
+# The custom domain (#298), or the address of Cloud Run.
+if [ -n "$FEED_DOMAIN" ]; then
+  service_url="https://$FEED_DOMAIN"
+else
+  service_url=$(gcloud run services describe "linkcast-feed-$environment" \
+    --region "$REGION" --project "$PROJECT_ID" --format='value(status.url)' 2>/dev/null) ||
+    fail "could not read the service address of linkcast-feed-$environment: check that gcloud is logged in and PROJECT_ID and REGION are right" 1
+  [ -n "$service_url" ] || fail "the service address is empty" 1
+  service_url=${service_url%/}
+fi
 
 token=$(gcloud secrets versions access latest --secret="$feed_token_secret" \
   --project "$PROJECT_ID" 2>/dev/null) ||

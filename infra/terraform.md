@@ -66,6 +66,8 @@ PIPELINE_BUCKET="<PIPELINE_BUCKET>"
 BILLING_ACCOUNT="<BILLING_ACCOUNT>"
 ```
 
+The template also has the three optional [custom domains](ui.md#custom-domains-the-maintainer). Terraform accepts them and does not use them.
+
 ### 3. Create the project
 
 Free. **The id can never be used again, not even after a deletion.**

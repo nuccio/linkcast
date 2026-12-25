@@ -28,6 +28,7 @@ case "$*" in
     [[ -e $target ]] || cp "$4" "$target" ;;
   *"maxScale"*) echo "${LIVE_MAX:-1}" ;;
   *"containerConcurrency"*) echo 5 ;;
+  "run services list"*) [[ ${NO_PAGE:-} ]] || echo "https://example.invalid" ;;
   *"status.url"*) echo "https://example.invalid" ;;
   *"metadata.namespace"*) echo 123456789012 ;;
   "run services describe linkcast-ui-prod"*) echo "Iap Enabled: ${IAP:-false}" ;;
@@ -153,12 +154,14 @@ def pipeline(env: str, agents: int = 0) -> str:
         "STEP_CONCURRENCY=5; DAILY_EPISODE_LIMIT=10; DIGEST_MAX_ITEMS=5; PROJECT_NUMBER=123456789012; "
         "STEP_SA=step; WORKFLOW_SA=wf; ENTRY_SA=entry; UI_SA=ui; UI_API_SA=api; AGENT_SA=agent; "
         "STEP=; INVOKER_ARGS=(); SEL_STEPS='extraction feed'; DEPLOY_WORKFLOW=0; DEPLOY_ENTRY=0; "
-        "DEPLOY_UI_API=1; DEPLOY_UI=1; STEPS='extraction rewrite audio mp3 feed'"
+        "DEPLOY_UI_API=1; DEPLOY_UI=1; STEPS='extraction rewrite audio mp3 feed'; "
+        "UI_DOMAIN=${T_UI:-}; FEED_DOMAIN=${T_FEED:-}; ENTRY_DOMAIN=${T_ENTRY:-}"
     )
 
 
 DEPLOY = [
-    "step_deploy", "grant_invoker", "check_live_maxima", "service_url", "iap_audience", "deploy_ui_service",
+    "step_deploy", "grant_invoker", "check_live_maxima", "service_url", "public_url", "iap_audience",
+    "deploy_ui_service",
 ]
 
 
@@ -208,6 +211,46 @@ def test_the_backend_gets_the_address_of_the_page_after_the_page_exists(tmp_path
     update = next(i for i, line in enumerate(log) if line.startswith("run services update linkcast-ui-api-prod"))
     assert "--update-env-vars=PAGE_URL=https://example.invalid" in log[update]
     assert update > next(i for i, line in enumerate(log) if line.startswith("run deploy linkcast-ui-prod"))
+
+
+def variables_of(tmp_path: Path, service: str) -> dict[str, str]:
+    """The variables that the deploy of ``service`` sets."""
+    line = next(line for line in calls(tmp_path) if line.startswith(f"run deploy {service} "))
+    pairs = re.search(r"--set-env-vars=\^@\^(\S+)", line).group(1).split("@")
+    return dict(pair.split("=", 1) for pair in pairs)
+
+
+CLOUD_RUN = "https://example.invalid"
+DOMAINS = {"T_UI": "page.example.com", "T_FEED": "feed.example.com", "T_ENTRY": "entry.example.com"}
+
+
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_users_see_the_domains_and_internal_calls_keep_the_cloud_run_address(env, tmp_path):
+    result = deploy(tmp_path, env, **DOMAINS)
+    assert result.returncode == 0, result.stderr
+    page, backend = variables_of(tmp_path, f"linkcast-ui-{env}"), variables_of(tmp_path, f"linkcast-ui-api-{env}")
+    assert (page["FEED_URL"], page["ENTRY_URL"]) == ("https://feed.example.com", "https://entry.example.com")
+    assert backend["PAGE_URL"] == "https://page.example.com"
+    assert page["API_URL"] == backend["ENTRY_URL"] == CLOUD_RUN
+    updates = [line for line in calls(tmp_path) if "--update-env-vars" in line]
+    assert all("--update-env-vars=PAGE_URL=https://page.example.com" in line for line in updates)
+    assert len(updates) == (env == "prod")
+
+
+@pytest.mark.parametrize("env", ["dev", "prod"])
+@pytest.mark.parametrize("missing", DOMAINS)
+def test_a_service_without_a_domain_keeps_its_cloud_run_address(missing, env, tmp_path):
+    result = deploy(tmp_path, env, **{name: value for name, value in DOMAINS.items() if name != missing})
+    assert result.returncode == 0, result.stderr
+    page, backend = variables_of(tmp_path, f"linkcast-ui-{env}"), variables_of(tmp_path, f"linkcast-ui-api-{env}")
+    shown = {"T_UI": backend["PAGE_URL"], "T_FEED": page["FEED_URL"], "T_ENTRY": page["ENTRY_URL"]}
+    assert shown == {name: CLOUD_RUN if name == missing else f"https://{DOMAINS[name]}" for name in DOMAINS}
+
+
+def test_the_backend_has_no_address_of_a_page_that_does_not_exist_yet(tmp_path):
+    result = deploy(tmp_path, "dev", NO_PAGE="1", **DOMAINS)
+    assert result.returncode == 0, result.stderr
+    assert variables_of(tmp_path, "linkcast-ui-api-dev")["PAGE_URL"] == ""
 
 
 @pytest.mark.parametrize("env,agents", [("dev", 0), ("dev", 1)])

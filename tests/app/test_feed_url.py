@@ -127,6 +127,30 @@ def test_a_trailing_slash_of_the_service_address_is_dropped(shims):
     assert clipboard(shims) == f"{SERVICE_URL}/feed/{TOKEN}/feed.xml"
 
 
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_the_custom_domain_of_the_file_replaces_the_address_of_cloud_run(tmp_path, shims, env):
+    values = f"PROJECT_ID=test-{env}-project\nREGION=europe-west1\n"
+    script = tree_with_files(tmp_path, gcp={env: values + 'FEED_DOMAIN="feed.example.com"\n'})
+
+    result = run(shims, "--env", env, script=script, extra_env={"FEED_DOMAIN": "shell.example.com"})
+
+    assert result.returncode == 0, result.stderr
+    assert clipboard(shims) == f"https://feed.example.com/feed/{TOKEN}/feed.xml"
+    assert TOKEN not in result.stdout + result.stderr
+    # The address of Cloud Run is not needed.
+    assert "run services describe" not in (shims / "gcloud.log").read_text()
+
+
+@pytest.mark.parametrize("line", ["", 'FEED_DOMAIN=""\n'])
+def test_without_a_domain_the_shell_cannot_give_one(tmp_path, shims, line):
+    script = tree_with_files(tmp_path, gcp={"dev": f"PROJECT_ID=test-dev-project\nREGION=europe-west1\n{line}"})
+
+    result = run(shims, "--env", "dev", script=script, extra_env={"FEED_DOMAIN": "shell.example.com"})
+
+    assert result.returncode == 0, result.stderr
+    assert clipboard(shims) == f"{SERVICE_URL}/feed/{TOKEN}/feed.xml"
+
+
 def test_print_shows_the_url_on_request(shims):
     result = run(shims, "--env", "dev", "--print")
 

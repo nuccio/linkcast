@@ -113,6 +113,28 @@ After block B. The page must still open and add a link.
 gcloud secrets remove-iam-policy-binding "$API_SECRET_NAME" --project "$PROJECT_ID" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/secretmanager.secretAccessor
 ```
 
+## Custom domains: the maintainer
+
+The page, the feed and the entry can each have a custom domain (#298). `linkcast-ctl user add`, `scripts/feed-url.sh`, the link of the welcome episode and "Connections" then use it. The addresses of Cloud Run keep working, and the services still use them between themselves.
+
+1. Check that each domain answers over HTTPS, and that the page asks for the sign-in there too.
+2. In `config/<env>/gcp.env`, set `UI_DOMAIN`, `FEED_DOMAIN` and `ENTRY_DOMAIN` to the host names, for example `UI_DOMAIN="page.example.com"`: no `https://`, no path. A missing or empty line keeps the address of Cloud Run.
+3. `linkcast-ctl` and `scripts/feed-url.sh` use them at once. For the page, deploy its two parts. For `dev`:
+
+   ```bash
+   ./pipeline-deploy.sh --env dev ui-api ui
+   ```
+
+   For `prod`:
+
+   ```bash
+   ./pipeline-deploy.sh --env prod ui-api ui
+   ```
+
+4. Open "Connections" on the new address of the page: the addresses for the connector and for the extension are on the domain. Create a user ([users.md](users.md), "A new user"): the email and the link of the welcome episode are on it too.
+
+Welcome episodes that exist keep their link. To go back, empty the lines and deploy the two parts again; keep the domains working as long as someone uses an address on them.
+
 ## The bookmark and the iPhone shortcut: the maintainer
 
 A bookmark in Safari on the Mac, or a shortcut on the iPhone, opens the page in a new tab with the address of the article being read already in the field (#253). Nothing is added until you press "Add link". Neither holds a token: IAP asks for the sign-in when it is needed.

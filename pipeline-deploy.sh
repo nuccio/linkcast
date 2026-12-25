@@ -460,6 +460,16 @@ service_url() {
   printf '%s' "$url"
 }
 
+public_url() {
+  # The address users see (#298): the custom domain, the second argument, or the
+  # address of Cloud Run when it is empty. Internal calls and checks use service_url.
+  if [[ -n $2 ]]; then
+    printf 'https://%s' "$2"
+  else
+    service_url "$1"
+  fi
+}
+
 check_closed() {
   # A request with no sign-in must not get in: the service and the path to call.
   local url code
@@ -644,6 +654,7 @@ step_deploy() {
     page_url=$(gcloud run services list --region "$REGION" --project "$PROJECT_ID" \
       --filter="metadata.name=linkcast-ui-${ENVIRONMENT}" --format='value(status.url)' 2>/dev/null) \
       || die "could not read the address of linkcast-ui-${ENVIRONMENT}"
+    [[ -z $page_url || -z $UI_DOMAIN ]] || page_url="https://${UI_DOMAIN}"
     # It receives no secret, and the one of an earlier revision is removed (#262).
     deploy_ui_service ui-api "$UI_API_SA" /links \
       --clear-secrets \
@@ -654,8 +665,8 @@ step_deploy() {
     local api_url feed_url entry_url description
     api_url=$(service_url "linkcast-ui-api-${ENVIRONMENT}")
     # The addresses that "Connections" shows.
-    feed_url=$(service_url "linkcast-feed-${ENVIRONMENT}")
-    entry_url=$(service_url "linkcast-entry-${ENVIRONMENT}")
+    feed_url=$(public_url "linkcast-feed-${ENVIRONMENT}" "$FEED_DOMAIN")
+    entry_url=$(public_url "linkcast-entry-${ENVIRONMENT}" "$ENTRY_DOMAIN")
     deploy_ui_service ui "$UI_SA" / \
       --set-env-vars="^@^ENVIRONMENT=${ENVIRONMENT}@API_URL=${api_url}@FEED_URL=${feed_url}@ENTRY_URL=${entry_url}"
     description=$(gcloud run services describe "linkcast-ui-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" 2>/dev/null) \
@@ -673,7 +684,7 @@ step_deploy() {
       # The backend reads the address of the page at its deploy, for the link of
       # the welcome episode; before the page existed it had none.
       local page_url
-      page_url=$(service_url "linkcast-ui-${ENVIRONMENT}")
+      page_url=$(public_url "linkcast-ui-${ENVIRONMENT}" "$UI_DOMAIN")
       gcloud run services update "linkcast-ui-api-${ENVIRONMENT}" --region "$REGION" --project "$PROJECT_ID" \
         --update-env-vars="PAGE_URL=${page_url}" </dev/null >"$LOGDIR/page-url.log" 2>&1 \
         || die "could not give the backend the address of the page"

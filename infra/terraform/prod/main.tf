@@ -59,6 +59,22 @@ variable "BILLING_ACCOUNT" {
   type = string
 }
 
+# The custom domains (#298): only the deploy scripts and linkcast-ctl use them.
+variable "UI_DOMAIN" {
+  type    = string
+  default = ""
+}
+
+variable "FEED_DOMAIN" {
+  type    = string
+  default = ""
+}
+
+variable "ENTRY_DOMAIN" {
+  type    = string
+  default = ""
+}
+
 module "foundations" {
   source = "../foundations"
 
