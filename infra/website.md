@@ -140,6 +140,34 @@ python3 -m http.server 8000 --bind 127.0.0.1 --directory website/dist
 
 Open `http://localhost:8000`. Stop it with Ctrl+C.
 
+## Take the site offline
+
+[`website-ctl.sh`](../website-ctl.sh) stops the site without deleting it, and starts it again. The domains are one Hosting site, so they stop and start together. The app, the feed and the entry are not touched. To see what each domain answers, with no login:
+
+```bash
+cd ~/Dev/LinkCast
+./website-ctl.sh status
+```
+
+Expected, when it is online: `linkcast.it: online`, and `redirects to linkcast.it` for the others. To stop it, type `stop` when asked:
+
+```bash
+cd ~/Dev/LinkCast
+./website-ctl.sh stop
+```
+
+Expected: `linkcast.it: offline`. The other domains say `offline` or still redirect there. If it still says `online`, wait a minute and run `status` again. A browser can show the old files for one hour. Leave the DNS as it is.
+
+To start it, from a clean `main`:
+
+```bash
+cd ~/Dev/LinkCast
+git switch main && git pull --ff-only
+./website-ctl.sh start
+```
+
+It runs `website-deploy.sh`, so it publishes the current `main`, which can be newer than what was online. Expected: the lines of a deploy, then the status with `online`.
+
 ## Return to an earlier version
 
 In the Firebase console, Hosting, "Release history": open the menu of the version, then "Roll back".
