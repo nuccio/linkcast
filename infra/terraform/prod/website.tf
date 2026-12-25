@@ -1,5 +1,5 @@
-# The website of linkcast.it (#291), on Firebase Hosting. Its files are deployed
-# by hand: infra/website.md. It is only in prod, so it is not in foundations.
+# The website of linkcast.it (#291), on Firebase Hosting. Its files are in the
+# repository linkcast-website. It is only in prod, so it is not in foundations.
 
 resource "google_project_service" "website" {
   for_each = toset([
@@ -21,7 +21,7 @@ resource "google_firebase_project" "website" {
 }
 
 # The id is public: it is not the default one, which is the project id. The same
-# id is in website/firebase.json.
+# id is in firebase.json of the repository linkcast-website.
 resource "google_firebase_hosting_site" "website" {
   provider = google-beta
   project  = google_firebase_project.website.project

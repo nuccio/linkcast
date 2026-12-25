@@ -185,6 +185,12 @@ def test_the_website_has_one_address_and_three_redirects():
     )
 
 
+def test_the_site_has_the_id_that_the_page_is_deployed_to():
+    # The same id is in firebase.json of the repository linkcast-website.
+    site = resource("google_firebase_hosting_site", "website")
+    assert re.findall(r'site_id\s*=\s*"([^"]+)"', site) == ["linkcast-it"]
+
+
 def test_an_apply_does_not_wait_for_the_dns():
     for name in ("main", "redirect"):
         body = resource("google_firebase_hosting_custom_domain", name)
