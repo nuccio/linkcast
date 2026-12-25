@@ -1,0 +1,80 @@
+/* The variables of LinkCast: the only source of colours, text sizes, spaces, radii and focus.
+   Dark is for listening, ivory is for reading, orange is what is active or on air. */
+
+@font-face {
+  font-family: "Archivo";
+  src: url("fonts/archivo-latin.woff2") format("woff2");
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+:root {
+  /* Base colours. Use them only here and for covers; everywhere else, use the names below. */
+  --black: #0D0F13;
+  --ink: #14171C;
+  --ink-light: #1D222B;
+  --ink-lighter: #262B35;
+  --gray-dark: #4A515E;
+  --gray: #8A909B;
+  --gray-light: #A9AEB8;
+  --sand-dark: #B9B4A8;
+  --sand: #C9C6BF;
+  --ivory: #F3EFE6;
+  --orange: #FF6B35;
+  --pink: #F0A3B4;
+
+  /* Colours by use, on dark */
+  --background: var(--ink);
+  --surface: var(--ink-light);
+  --surface-raised: var(--ink-lighter);
+  --text: var(--ivory);
+  --text-soft: var(--sand);
+  --text-quiet: var(--gray-light);
+  --line: var(--gray-dark);
+  --line-strong: var(--gray);
+  --accent: var(--orange);
+  --on-accent: var(--ink);
+  --danger: var(--pink);
+  --on-danger: var(--ink);
+  --link-hover: var(--orange);
+  --focus: var(--ivory);
+
+  /* Text */
+  --font: "Archivo", system-ui, sans-serif;
+  --size-small: .875rem;
+  --size-control: 1rem;
+  --size-body: 1.125rem;
+  --size-lead: 1.25rem;
+  --size-item: 1.375rem;
+  --size-heading: 1.625rem;
+
+  /* Spaces */
+  --space-1: .5rem;
+  --space-2: .75rem;
+  --space-3: 1rem;
+  --space-4: 1.25rem;
+  --space-5: 1.5rem;
+  --space-6: 1.75rem;
+  --space-7: 2.5rem;
+  --space-8: 4rem;
+  --gutter: clamp(1.25rem, 4vw, 2.5rem);
+
+  /* Radii */
+  --radius-cover: 6px;
+  --radius-control: .5rem;
+  --radius-panel: 1.25rem;
+  --radius-pill: 1.625rem;
+
+  /* Focus */
+  --focus-width: 3px;
+  --focus-offset: 3px;
+}
+
+/* Colours by use, on ivory. Orange and pink are too light for text here. */
+.read {
+  --background: var(--ivory);
+  --text: var(--ink);
+  --line: var(--sand-dark);
+  --link-hover: var(--ink);
+  --focus: var(--ink);
+}

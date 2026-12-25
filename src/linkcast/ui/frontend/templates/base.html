@@ -6,6 +6,7 @@
   <meta name="referrer" content="no-referrer">
   <title>{{ t.title }} {{ environment }}</title>
   <link rel="icon" href="{{ url_for('static', filename='icon.svg') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='tokens.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   {% block script %}<script src="{{ url_for('static', filename='page.js') }}" defer></script>{% endblock %}
 </head>
