@@ -254,6 +254,3 @@ setup.sh
 
 # Voice comparison (#166): generated audio, page and usage listings, never committed
 scouting/voice-compare/results/
-
-# The cache of the Firebase CLI (infra/website.md)
-.firebase/
