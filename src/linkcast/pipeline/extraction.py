@@ -242,6 +242,7 @@ def extract_with_report(
     tree = trafilatura.utils.load_html(body)
     if tree is None:
         raise StepError(422, "no article text")
+    clean.drop_hidden(tree)
     figures = _figures(tree)
     clean.prepare(tree)
     # Tables are off as before: with them on Trafilatura loses the text of pages laid out in tables.

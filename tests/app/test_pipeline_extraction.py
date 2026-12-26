@@ -551,3 +551,73 @@ def test_json_ld_too_deep_to_parse_is_ignored():
 def test_code_counts_as_extracted_and_captions_and_tables_do_not():
     kinds = (clean.PARAGRAPH, clean.CODE, clean.CAPTION, clean.TABLE)
     assert extraction.extracted_words([clean.Block(kind, "one two") for kind in kinds]) == 4
+
+
+# ---- text the page hides (#310) -------------------------------------------------------------
+
+HIDDEN_SENTENCE = "ZEBRA words for the model only, in one full sentence."
+AFTER_HIDDEN = "<p>A visible sentence after it stays in the article.</p>"
+
+
+def blocks_text(body: str) -> str:
+    return "\n".join(b.text for b in extraction.extract_with_report(article_with(body), URL)[4])
+
+
+@pytest.mark.parametrize("attr", ["hidden", 'hidden="hidden"', 'style="color: red; DISPLAY : NONE"'])
+def test_text_a_reader_cannot_see_is_dropped(attr):
+    text = blocks_text(f"<p {attr}>{HIDDEN_SENTENCE}</p>{AFTER_HIDDEN}")
+    assert "ZEBRA" not in text and "visible sentence after" in text
+
+
+def test_hidden_captions_image_texts_and_tables_are_dropped():
+    body = (
+        '<figure hidden><img alt="ZEBRA alt"><figcaption>ZEBRA caption</figcaption></figure>'
+        '<img style="display:none" alt="ZEBRA image">'
+        '<img hidden alt="ZEBRA lone">'
+        "<table hidden><tr><th>ZEBRA</th><th>b</th></tr><tr><td>1</td><td>2</td></tr></table>"
+    )
+    assert "ZEBRA" not in blocks_text(body + AFTER_HIDDEN)
+
+
+def test_text_after_a_hidden_element_stays():
+    text = blocks_text(f"<p>Before the mark <span hidden>ZEBRA</span> and after the mark.</p>{AFTER_HIDDEN}")
+    assert "ZEBRA" not in text and "and after the mark." in text
+
+
+def test_the_text_between_hidden_elements_is_all_kept():
+    tree = trafilatura.utils.load_html(
+        "<html><body><p><span hidden>a</span>one <span hidden>b</span>two <em>x </em>"
+        "<span hidden>c</span><span hidden>d</span>three</p></body></html>"
+    )
+    clean.drop_hidden(tree)
+    assert tree.text_content() == "one two x three"
+
+
+@pytest.mark.parametrize(
+    "markup",
+    ['<div hidden="until-found"><p>{}</p></div>', '<div hidden id="S:0"><p>{}</p></div>', '<div hidden id="app-S:1a"><p>{}</p></div>'],
+)
+def test_text_the_reader_gets_is_kept(markup):
+    assert "ZEBRA" in blocks_text(markup.format(HIDDEN_SENTENCE) + AFTER_HIDDEN)
+
+
+def test_a_react_table_segment_is_kept_and_hidden_text_inside_a_segment_is_not():
+    table = '<table hidden><tbody id="S:2"><tr><th>Kept</th><th>b</th></tr><tr><td>1</td><td>2</td></tr></tbody></table>'
+    segment = f'<div hidden id="S:0"><p hidden>{HIDDEN_SENTENCE}</p>{AFTER_HIDDEN}</div>'
+    text = blocks_text(table + segment)
+    assert "Kept | b" in text and "ZEBRA" not in text
+
+
+@pytest.mark.parametrize("attr", ["hidden", 'style="display:none"'])
+def test_a_hidden_body_is_not_emptied(attr):
+    tree = trafilatura.utils.load_html(f"<html {attr}><body {attr}><p>Seen later.</p></body></html>")
+    clean.drop_hidden(tree)
+    assert "Seen later." in tree.text_content()
+
+
+def test_many_hidden_elements_are_dropped_in_linear_time():
+    tree = trafilatura.utils.load_html("<html><body>" + "<span hidden>x</span>tail " * 50_000 + "</body></html>")
+    start = time.perf_counter()
+    clean.drop_hidden(tree)
+    assert time.perf_counter() - start < 2
+    assert "x" not in tree.text_content()
