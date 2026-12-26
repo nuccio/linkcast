@@ -104,8 +104,11 @@ class FakeRef:
 
 
 class FakeSnapshot:
-    def __init__(self, ref):
-        self.id, self.reference = ref.id, ref
+    def __init__(self, ref, data=None):
+        self.id, self.reference, self._data = ref.id, ref, data
+
+    def to_dict(self):
+        return dict(self._data)
 
 
 class FakeDocument:
@@ -154,6 +157,13 @@ class FakeDocumentSnapshot:
         return dict(self._data) if self._data is not None else None
 
 
+def dotted(data, field):
+    """The value at a Firestore field path such as ``metadata.title``."""
+    for part in field.split("."):
+        data = data.get(part) if isinstance(data, dict) else None
+    return data
+
+
 class FakeQuery:
     def __init__(self, db, collection, filters=(), fields=None):
         self.db, self.collection, self.filters, self.fields = db, collection, filters, fields
@@ -175,8 +185,8 @@ class FakeQuery:
     def stream(self):
         self.db.selects.append(self.fields)
         for doc_id, data in sorted(self.db.docs[self.collection].items()):
-            if all(op == "==" and data.get(f) == v for f, op, v in self.filters):
-                yield FakeSnapshot(FakeRef(self.db, self.collection, doc_id))
+            if all(op == "==" and dotted(data, f) == v for f, op, v in self.filters):
+                yield FakeSnapshot(FakeRef(self.db, self.collection, doc_id), data)
 
     def list_documents(self):
         return [FakeRef(self.db, self.collection, d) for d in sorted(self.db.docs[self.collection])]
@@ -2333,3 +2343,60 @@ def test_user_add_names_the_address_of_the_user_it_created(cloud, capsys, option
     assert f"Created a user of dev: {ADDRESS}." in out
     for email in cloud.clipboard:
         assert ADDRESS not in email
+
+
+# --- truncated (#6) -------------------------------------------------------------------
+
+
+def marked(env="dev", url="https://example.org/a"):
+    return {
+        "environment": env,
+        "url": url,
+        "brief": "secret brief",
+        "user": "someone@example.org",
+        "metadata": {"extracted_words": "400", "declared_words": "1200", "possibly_truncated": "true"},
+    }
+
+
+def truncated(world, env="dev", environ=DATA_ENVIRON):
+    return ctl.main(
+        ["truncated", "--env", env], environ=environ, build_clients=world.clients, run=world.run, ask=world.ask
+    )
+
+
+def test_truncated_lists_the_marked_links_of_the_environment_oldest_first(world, capsys):
+    world.firestore.docs["links"] = {
+        "20261202-000000-bbbbbb": marked(url="https://example.org/b"),
+        "20261201-000000-aaaaaa": marked(),
+        "20261203-000000-cccccc": marked(env="prod"),
+        "20261204-000000-dddddd": {"environment": "dev", "url": "https://example.org/d"},
+    }
+    assert truncated(world) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "links possibly truncated in dev: 2",
+        "20261201-000000-aaaaaa 400/1200 words https://example.org/a",
+        "20261202-000000-bbbbbb 400/1200 words https://example.org/b",
+    ]
+
+
+def test_truncated_says_when_there_is_none(world, capsys):
+    world.firestore.docs["links"] = {}
+    assert truncated(world) == 0
+    assert capsys.readouterr().out == "links possibly truncated in dev: 0\n"
+
+
+def test_truncated_needs_only_project_id(world, capsys):
+    assert truncated(world, environ={}) == 2
+    assert "PROJECT_ID" in capsys.readouterr().err
+
+
+def test_truncated_help_names_the_threshold(capsys):
+    with pytest.raises(SystemExit):
+        ctl.parse_args(["truncated", "--help"])
+    assert "under 80% of" in " ".join(capsys.readouterr().out.split())
+
+
+def test_truncated_is_in_the_runbook_the_readme_and_the_layout():
+    for path in (RUNBOOK, REPO_ROOT / "README.md", REPO_ROOT / "CLAUDE.md"):
+        assert "truncated" in path.read_text(encoding="utf-8"), path
+    assert "linkcast-ctl.sh truncated --env dev" in RUNBOOK.read_text(encoding="utf-8")

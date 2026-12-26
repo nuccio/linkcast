@@ -5,8 +5,9 @@
 ``python -m linkcast.ctl settings show|set ... --env dev|prod``,
 ``python -m linkcast.ctl user add|limit|remove|reopen ... --env dev|prod``,
 ``python -m linkcast.ctl welcome publish <file> --env dev|prod [--dry-run]``,
-``python -m linkcast.ctl verify --env dev`` (#278, ``linkcast.verify``) and
-``python -m linkcast.ctl watch --env dev|prod [link_id]`` (follows the links step by step).
+``python -m linkcast.ctl verify --env dev`` (#278, ``linkcast.verify``),
+``python -m linkcast.ctl watch --env dev|prod [link_id]`` (follows the links step by step) and
+``python -m linkcast.ctl truncated --env dev|prod`` (#6, lists the links possibly truncated).
 
 ``reset`` brings one environment back to a clean state, by parts:
 
@@ -670,6 +671,15 @@ def parse_args(argv):
     )
     watch_command.add_argument("link_id", nargs="?", help="follow only this link (default: every new link)")
     watch_command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
+    truncated_command = commands.add_parser(
+        "truncated",
+        help="list the links whose text is possibly truncated",
+        description=(
+            "List the links of one environment whose extracted words are under 80% of the words the "
+            "page declares: link id, extracted/declared words and URL. Read only. Runbook: infra/ctl.md."
+        ),
+    )
+    truncated_command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
     settings = commands.add_parser("settings", help="the run-time settings, stored in Firestore")
     settings_commands = settings.add_subparsers(dest="settings_command", required=True)
     settings_show_command = settings_commands.add_parser("show", help="show the settings and where each value comes from")
@@ -825,6 +835,26 @@ def watch(args, config: Config, build_clients, wait, now, login: GcloudToken | N
     if login and login.failure:
         print(login.failure, file=sys.stderr)
         return 1
+    return 0
+
+
+def truncated(args, config: Config, build_clients) -> int:
+    clients = build_clients(config)
+    marked = clients.field_filter("metadata.possibly_truncated", "==", "true")
+    query = clients.firestore.collection("links").where(filter=marked)
+    # A link id starts with its creation time: the oldest comes first.
+    links = sorted(
+        (snapshot.id, snapshot.to_dict())
+        for snapshot in query.select(["environment", "url", "metadata"]).stream()
+    )
+    lines = []
+    for link_id, data in links:
+        if data.get("environment") != args.env:
+            continue
+        metadata = data.get("metadata") or {}
+        words = f"{metadata.get('extracted_words', '?')}/{metadata.get('declared_words', '?')}"
+        lines.append(f"{link_id} {words} words {data.get('url', '-')}")
+    print(f"links possibly truncated in {args.env}: {len(lines)}", *lines, sep="\n")
     return 0
 
 
@@ -1534,7 +1564,7 @@ def main(
         names = WELCOME_VARIABLES
     elif args.command == "verify":
         names = VERIFY_VARIABLES
-    elif args.command in ("settings", "watch"):
+    elif args.command in ("settings", "watch", "truncated"):
         names = DATA_VARIABLES
     else:
         names = SERVICE_VARIABLES if args.command in SERVICE_COMMANDS else VARIABLES
@@ -1560,6 +1590,8 @@ def main(
             return verify_command(args, config, build_clients, run, variables, now)
         if args.command == "watch":
             return watch(args, config, build_clients, wait, now, login)
+        if args.command == "truncated":
+            return truncated(args, config, build_clients)
         if args.command == "settings":
             runner = settings_show if args.settings_command == "show" else settings_set
             return runner(args, config, build_clients)

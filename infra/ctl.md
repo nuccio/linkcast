@@ -1,12 +1,12 @@
 # Runbook: the control tool (linkcast-ctl)
 
-`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl settings show|set` reads and writes the run-time settings in Firestore; `linkcast-ctl user add|limit` creates a user and sets their daily limit; `linkcast-ctl user remove|reopen` [removes a user, or closes and reopens their access](#removing-and-reopening-a-user); `linkcast-ctl welcome publish` writes the template of the welcome episode; `linkcast-ctl watch` follows the links of one environment step by step; `linkcast-ctl verify` [proves that `dev` works](#verifying-dev). **The maintainer runs it by hand**, from the checkout on the Mac. Worker sessions run it for `dev` only, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; `reset` asks first, and `--env prod`, every `user` command and `welcome` are refused when `AGENT_ROLE` is set.
+`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl settings show|set` reads and writes the run-time settings in Firestore; `linkcast-ctl user add|limit` creates a user and sets their daily limit; `linkcast-ctl user remove|reopen` [removes a user, or closes and reopens their access](#removing-and-reopening-a-user); `linkcast-ctl welcome publish` writes the template of the welcome episode; `linkcast-ctl watch` follows the links of one environment step by step; `linkcast-ctl truncated` [lists the links whose text is possibly truncated](#possibly-truncated-links); `linkcast-ctl verify` [proves that `dev` works](#verifying-dev). **The maintainer runs it by hand**, from the checkout on the Mac. Worker sessions run it for `dev` only, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; `reset` asks first, and `--env prod`, every `user` command and `welcome` are refused when `AGENT_ROLE` is set.
 
 **Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards. The help needs no variables and touches nothing.
 
 **Where it runs.** In the owner's own terminal (one where `AGENT_ROLE` is empty), in the checkout, with `uv`, and the Google Cloud SDK (`gcloud`). Load no variable: the tool reads `config/<env>/gcp.env` of the `--env` given, and needs `PROJECT_ID`, `REGION`, `PIPELINE_BUCKET` and `BUCKET_NAME`, for `verify` also `TEST_USER`. `user add` shows the addresses on `UI_DOMAIN` and `FEED_DOMAIN`, where they are set ([ui.md](ui.md#custom-domains-the-maintainer)).
 
-**One login.** Your `gcloud` login is enough (`gcloud auth login`): you need no Application Default Credentials. `start`, `stop` and `status` call `gcloud` and need only `PROJECT_ID` and `REGION`. `reset`, `settings show|set`, `user`, `welcome publish`, `watch` and `verify` ask `gcloud` for a short-lived access token, keep it in memory, renew it when it expires and ignore any application default credentials file; `settings` and `watch` need only `PROJECT_ID`. Without a login they print one line that names `gcloud auth login` and change nothing. Your login lives in your own configuration: `CLOUDSDK_CONFIG` is set in that terminal (item 6 of the owner's set-up in [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)). A worker session uses the impersonated credentials of [agents-access.md](agents-access.md) instead.
+**One login.** Your `gcloud` login is enough (`gcloud auth login`): you need no Application Default Credentials. `start`, `stop` and `status` call `gcloud` and need only `PROJECT_ID` and `REGION`. `reset`, `settings show|set`, `user`, `welcome publish`, `watch`, `truncated` and `verify` ask `gcloud` for a short-lived access token, keep it in memory, renew it when it expires and ignore any application default credentials file; `settings`, `watch` and `truncated` need only `PROJECT_ID`. Without a login they print one line that names `gcloud auth login` and change nothing. Your login lives in your own configuration: `CLOUDSDK_CONFIG` is set in that terminal (item 6 of the owner's set-up in [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)). A worker session uses the impersonated credentials of [agents-access.md](agents-access.md) instead.
 
 **The old credentials file.** Earlier versions of the tool needed `application-default` credentials. To remove the file they left, run once in your own terminal, where `CLOUDSDK_CONFIG` is set:
 
@@ -182,6 +182,18 @@ It follows every link created in `dev` after it started, until Ctrl-C. To follow
 ```
 
 It does not show the retries and attempts of a step (they are in the BigQuery table `step_runs`).
+
+## Possibly truncated links
+
+Some pages put only a preview in their HTML and load the rest with JavaScript, which LinkCast does not run (#6). When a page declares the length of its article (the JSON-LD `wordCount` or `articleBody`) and the extraction took under 80% of it, the link is marked; the episode is made all the same. To list the marked links:
+
+```bash
+./linkcast-ctl.sh truncated --env dev
+```
+
+For `prod`, use `--env prod`. It prints the count, then one line per link, oldest first: link id, `<extracted>/<declared> words` and the URL. Open the URL to see whether text is missing: a page may also declare more words than its article has. It only reads, and needs only `PROJECT_ID` and your `gcloud` login.
+
+A link with no mark is not proof that it is whole: a page that declares no length is never marked, and only links extracted since this measure was deployed have it.
 
 ## Verifying dev
 
