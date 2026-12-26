@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+
+{% block script %}<script src="{{ url_for('static', filename='customize.js') }}" type="module"></script>{% endblock %}
+
+{% block main_attributes %} class="customize"{% for key in ("default", "customized", "saved", "restored", "empty", "too_long", "failed", "failed_restore") %} data-{{ key|replace("_", "-") }}="{{ t['customize.' ~ key] }}"{% endfor %}{% endblock %}
+
+{% block link %}<a class="connections-link" href="{{ url_for('index') }}">{{ t['connections.back'] }}</a>{% endblock %}
+
+{% block main %}
+  <h2>{{ t['customize.title'] }}</h2>
+  {% if parts is none %}
+  <p class="message failure" role="alert">{{ t['customize.unavailable'] }}</p>
+  {% else %}
+  <p class="about">{{ t['customize.about'] }}</p>
+  <p class="about">{{ t['customize.applies'] }}</p>
+
+  <ol class="order">
+    {% for part in parts %}
+    {% if part.name == "who" %}<li class="group"><h3>{{ t['customize.opening'] }}</h3></li>{% endif %}
+    {% if part.name == "context_goals" %}<li class="group"><h3>{{ t['customize.body'] }}</h3></li>{% endif %}
+    <li class="part{% if part.customized %} customized{% endif %}" data-name="{{ part.name }}">
+      <div class="head">
+        <h4><label for="text-{{ part.name }}">{{ t['customize.name.' ~ part.name] }}</label></h4>
+        <span class="state">{{ t['customize.customized' if part.customized else 'customize.default'] }}</span>
+      </div>
+      <p class="about" id="about-{{ part.name }}">{{ t['customize.about.' ~ part.name] }}</p>
+      <textarea id="text-{{ part.name }}" rows="{{ [3, part.text|length // 60 + part.text.count('\n') + 1]|max }}" autocomplete="off" aria-describedby="about-{{ part.name }} limit-{{ part.name }}">
+{{ part.text }}</textarea>
+      <div class="foot">
+        <p class="note" id="limit-{{ part.name }}">{{ t['customize.limit'].format(max=part.maximum) }}</p>
+        <button type="button" class="restore"{% if not part.customized %} hidden{% endif %}>{{ t['customize.restore'] }}</button>
+        <button type="button" class="save primary" disabled>{{ t['customize.save'] }}</button>
+      </div>
+      <div class="confirm" hidden>
+        <p>{{ t['customize.confirm'] }}</p>
+        <button type="button" class="keep">{{ t.keep }}</button>
+        <button type="button" class="danger">{{ t['customize.restore'] }}</button>
+      </div>
+      <p class="message result" role="status" hidden></p>
+    </li>
+    {% endfor %}
+  </ol>
+  {% endif %}
+{% endblock %}

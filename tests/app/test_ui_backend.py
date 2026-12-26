@@ -11,6 +11,7 @@ from proto.datetime_helpers import DatetimeWithNanoseconds
 
 from conftest import FakeBlob, FakeBucket
 from linkcast.pipeline.entry.main import UPDATE_TIME
+from linkcast.pipeline import sections
 from linkcast.pipeline.entry import users
 from linkcast import welcome
 from identity_fakes import IAP_AUDIENCE, keys, keys_of_the_session  # noqa: F401
@@ -107,7 +108,7 @@ class Query:
 
 
 class Store:
-    """The Firestore client: the collection ``links``, and ``users`` in ``people``."""
+    """The Firestore client: the collection ``links``, and ``users`` and ``section_texts`` in ``people``."""
 
     def __init__(self, documents):
         self.documents, self.changed, self.log = documents, False, []
@@ -117,7 +118,7 @@ class Store:
         add_user(self.people, BOB, feed_token="bob-feed", sending_token="bob-own")
 
     def collection(self, name):
-        if name == "users":
+        if name in ("users", sections.COLLECTION):
             return self.people.collection(name)
         assert name == "links"
         return self
@@ -872,3 +873,93 @@ def test_no_address_and_no_token_in_a_log_of_any_route(caplog, signed):
     assert "request method=POST route=/user status=201" in caplog.text
     for secret in (*tokens.values(), new, CAROL, "carol", "eyJ"):
         assert secret not in caplog.text
+
+
+# ----------------------------------------------------------- customize (#305)
+
+
+def stored(world):
+    return world.store.people.data.get(sections.COLLECTION, {})
+
+
+def test_the_sections_are_the_defaults_with_their_maxima_and_no_technical_part():
+    body = World().client.get("/sections").get_json()["sections"]
+    assert [s["name"] for s in body] == list(sections.FIELDS)
+    for item in body:
+        name = item["name"]
+        assert item == {
+            "name": name, "text": sections.FUNCTIONAL[name], "customized": False, "maximum": sections.MAXIMA[name],
+        }
+    sent = json.dumps(body)
+    for technical in sections.TECHNICAL.values():
+        assert technical not in sent
+
+
+def test_saving_and_restoring_change_only_the_section_of_the_signed_in_user():
+    world = World()
+    response = world.client.post("/sections/approach", json={"text": "**mine**"})
+    assert (response.status_code, response.get_json()) == (200, {"text": "**mine**", "customized": True})
+    assert world.of(BOB).post("/sections/approach", json={"text": "bob's"}).status_code == 200
+    assert stored(world) == {f"{UID}-default": {"approach": "**mine**"}, f"{BOB_UID}-default": {"approach": "bob's"}}
+    texts = {s["name"]: s for s in world.client.get("/sections").get_json()["sections"]}
+    assert (texts["approach"]["text"], texts["approach"]["customized"]) == ("**mine**", True)
+    assert not texts["limits"]["customized"]
+    assert world.of(BOB).post("/sections/approach/restore").status_code == 200
+    assert stored(world) == {f"{UID}-default": {"approach": "**mine**"}, f"{BOB_UID}-default": {}}
+    response = world.client.post("/sections/approach/restore")
+    assert response.get_json() == {"text": sections.FUNCTIONAL["approach"], "customized": False}
+
+
+@pytest.mark.parametrize(
+    "body, code",
+    [
+        ({"text": ""}, "empty"),
+        ({"text": "  \n"}, "empty"),
+        ({"text": "#\n- \n> "}, "empty"),
+        ({"text": "x" * 2001}, "too_long"),
+        ({"text": 5}, "invalid"),
+        ({}, "invalid"),
+        (["text"], "invalid"),
+    ],
+)
+def test_a_text_that_is_refused_is_not_stored(body, code):
+    world = World()
+    response = world.client.post("/sections/approach", json=body)
+    assert (response.status_code, response.get_json()) == (400, {"error": code})
+    assert stored(world) == {}
+
+
+@pytest.mark.parametrize("path", ["/sections/nope", "/sections/nope/restore", "/sections/__name__"])
+def test_an_unknown_section_is_refused(path):
+    world = World()
+    assert world.client.post(path, json={"text": "x"}).status_code == 404
+    assert stored(world) == {}
+
+
+@pytest.mark.parametrize("method, path", [("get", "/sections"), ("post", "/sections/who"), ("post", "/sections/who/restore")])
+@pytest.mark.parametrize(
+    "address, status, code", [(None, 401, "unauthorized"), (CAROL, 403, "no_user"), (BOB, 403, "revoked")]
+)
+def test_the_texts_are_of_a_signed_in_active_user_only(method, path, address, status, code):
+    world = World()
+    world.user(BOB)["state"] = "revoked"
+    client = world.of(address)
+    response = client.open(method, path, json={"text": "x"}) if method == "post" else client.get(path)
+    assert (response.status_code, response.get_json()) == (status, {"error": code})
+    assert stored(world) == {}
+
+
+def test_firestore_unreadable_is_503_and_no_text_of_a_user_is_logged(caplog):
+    caplog.set_level(logging.DEBUG)
+    world = World()
+    assert world.client.post("/sections/who", json={"text": "secret-words"}).status_code == 200
+
+    def failing(name):
+        if name == sections.COLLECTION:
+            raise google_exceptions.ServiceUnavailable("secret-words")
+        return world.store.people.collection(name)
+
+    world.store.collection = failing
+    for response in (world.client.get("/sections"), world.client.post("/sections/who", json={"text": "secret-words"})):
+        assert (response.status_code, response.get_json()) == (503, {"error": "unavailable"})
+    assert "secret-words" not in caplog.text and ALICE not in caplog.text

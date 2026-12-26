@@ -20,6 +20,7 @@ from xml.etree import ElementTree
 from linkcast import removal, welcome
 from linkcast.pipeline import episode
 from linkcast.pipeline.captions import mp3_seconds
+from linkcast.pipeline import sections
 from linkcast.pipeline.entry import users
 from linkcast.pipeline.step import LINK_ID
 from linkcast.ui.backend.links import FOLDERS, Links
@@ -390,7 +391,9 @@ class Verification:
             if snapshot is not None:
                 self.links.delete(snapshot)
         environment = self.settings.environment
-        removal.delete_counters(self.clients, environment, users.user_id(environment, self.settings.address))
+        user_id = users.user_id(environment, self.settings.address)
+        removal.delete_counters(self.clients, environment, user_id)
+        removal.delete_texts(self.clients, environment, user_id)
         entry = self.marked_entry()
         if entry is not None:
             entry.reference.delete(option=self.database.write_option(last_update_time=entry.update_time))
@@ -407,6 +410,8 @@ class Verification:
         for name in removal.COUNTERS:
             left = [r for r in self.database.collection(name).list_documents() if r.id.startswith(prefix)]
             expect(not left, "a counter is left")
+        texts = sections.reference(self.database, users.user_id(environment, self.settings.address))
+        expect(not texts.get().exists, "the texts of the sections are left")
         for link_id in self.seen:
             feed = self.clients.storage.bucket(self.settings.feed_bucket)
             for extension in ("mp3", "vtt"):

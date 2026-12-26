@@ -297,7 +297,8 @@ class World:
         files = [n for b in self.storage.buckets.values() for n in b.blobs if RUN_LINK in n]
         counters = [i for i in self.db.data.get("daily_limits", {}) if i.startswith(UID)]
         entry = [UID] if UID in self.db.data["users"] else []
-        return links + files + counters + entry
+        texts = [i for i in self.db.data.get("section_texts", {}) if i.startswith(UID)]
+        return links + files + counters + entry + texts
 
 
 def dumps(value):
@@ -950,3 +951,11 @@ def test_logs_that_cannot_be_read_are_not_checked(world, capsys):
     assert code == 0
     assert result["Logs"].startswith("not checked")
     assert_private_stays_private(text, world)
+
+
+def test_texts_the_test_user_saved_are_removed_too(world, capsys):
+    other = f"{users.user_id('dev', OTHER)}-default"
+    world.db.data["section_texts"] = {f"{UID}-default": {"approach": "x"}, other: {"approach": "y"}}
+    code, _, _ = run(world, capsys)
+    assert code == 0 and world.mine() == []
+    assert list(world.db.data["section_texts"]) == [other]

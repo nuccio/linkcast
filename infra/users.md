@@ -48,6 +48,10 @@ Nothing else is needed (#262): the first sign-in creates the user, with the welc
 
 The sign-in screen of the project can stay in "Testing", either way: an app that asks only for name and address [needs no list of test users](https://support.google.com/cloud/answer/15549945).
 
+## The texts of the sections
+
+Each user can change what the parts of their episodes tell, in "Customize" of the page (#305). The texts apply to all their links, from the next episode written. A user who changes nothing gets the defaults. You set up nothing. `user remove --all` deletes the texts.
+
 ## Removing a user
 
 `user remove <address> --env <env>` with `--access-only` closes the access; `--all` also deletes what the user produced. `user reopen` undoes the first. Both options, what they delete and when `--all` stops (the same command run again finishes it) are in [ctl.md](ctl.md#removing-and-reopening-a-user).

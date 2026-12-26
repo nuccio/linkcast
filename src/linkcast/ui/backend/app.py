@@ -1,4 +1,4 @@
-"""``linkcast-ui-api-<env>``: who is signed in, and their links and tokens.
+"""``linkcast-ui-api-<env>``: who is signed in, and their links, tokens and texts.
 
 Run with gunicorn `linkcast.ui.backend.app:create_app()`. It is private: Cloud
 Run lets only the frontend call it. It answers data and codes, never texts of
@@ -26,6 +26,7 @@ from google.api_core import exceptions as google_exceptions
 from google.auth import exceptions as auth_exceptions
 
 from linkcast import welcome
+from linkcast.pipeline import sections
 from linkcast.pipeline.entry import users
 from linkcast.storage import AudioStorage
 from linkcast.ui.backend import identity
@@ -180,6 +181,37 @@ def create_app(
         except users.EntryChanged:
             return _error("changed", 409)
         return secret_answer({"token": value})
+
+    # The texts of the sections (#305): the functional parts only, of the signed-in user only.
+    @app.get("/sections")
+    @of_a_user
+    def read_sections():
+        texts = sections.texts_for(database, g.user.id)
+        return jsonify(
+            sections=[{"name": name, **item, "maximum": sections.MAXIMA[name]} for name, item in texts.items()]
+        )
+
+    @app.post("/sections/<name>")
+    @of_a_user
+    def save_section(name: str):
+        if name not in sections.FIELDS:
+            return _error("not_found", 404)
+        body = request.get_json(silent=True)
+        text = body.get("text") if isinstance(body, dict) else None
+        if not isinstance(text, str):
+            return _error("invalid", 400)
+        if code := sections.refusal(text):
+            return _error(code, 400)
+        sections.save(database, g.user.id, name, text)
+        return jsonify(text=text, customized=True)
+
+    @app.post("/sections/<name>/restore")
+    @of_a_user
+    def restore_section(name: str):
+        if name not in sections.FIELDS:
+            return _error("not_found", 404)
+        sections.restore(database, g.user.id, name)
+        return jsonify(text=sections.FUNCTIONAL[name], customized=False)
 
     @app.get("/links")
     @of_a_user

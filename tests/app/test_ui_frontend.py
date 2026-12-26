@@ -12,6 +12,7 @@ from urllib.parse import quote
 import httpx
 import pytest
 
+from linkcast.pipeline import sections
 from linkcast.ui.frontend import app as frontend
 
 ID = "20261222-190512-k3f9qa"
@@ -40,6 +41,10 @@ class Backend:
         # None: the answer of a backend not yet updated, without the field.
         self.in_progress = None if in_progress is None else list(in_progress)
         self.requests, self.responses = [], []
+        self.sections = [
+            {"name": name, "text": f"text of {name}", "customized": name == "approach", "maximum": sections.MAXIMA[name]}
+            for name in sections.FIELDS
+        ]
 
     def __call__(self, request):
         self.requests.append(request)
@@ -47,6 +52,14 @@ class Backend:
             raise httpx.ConnectError("https://secret.example")
         if self.refuses:
             status, code = self.refuses
+            return httpx.Response(status, json={"error": code})
+        if request.url.path == "/sections":
+            return httpx.Response(200, json={"sections": self.sections})
+        if request.url.path.startswith("/sections/"):
+            status, code = self.answer
+            if status == 200:
+                sent = json.loads(request.content or b"{}").get("text", "default text")
+                return httpx.Response(200, json={"text": sent, "customized": not request.url.path.endswith("/restore")})
             return httpx.Response(status, json={"error": code})
         if request.url.path == "/user":
             if request.method == "GET":
@@ -514,3 +527,101 @@ def test_no_log_line_of_connections_holds_a_token_or_an_address(caplog):
     assert "route=/connections/start status=201" in caplog.text
     for word in ("new-feed-token", "new-sending-token", "regenerated-token", "secret"):
         assert word not in caplog.text
+
+
+# ----------------------------------------------------------- customize (#305)
+
+
+def customize(backend=None) -> str:
+    return client(backend or Backend()).get("/customize").get_data(as_text=True)
+
+
+def test_the_list_links_to_customize():
+    assert 'href="/customize">Customize</a>' in page(link())
+
+
+def test_customize_shows_eleven_boxes_in_the_order_heard_with_name_state_and_maximum():
+    html = customize()
+    assert html.count("<textarea") == 11
+    positions = [html.index(f'data-name="{name}"') for name in sections.FIELDS]
+    assert positions == sorted(positions)
+    texts = frontend.load_texts("en")
+    for name in sections.FIELDS:
+        assert texts[f"customize.name.{name}"] in html and texts[f"customize.about.{name}"] in html
+        assert f">\ntext of {name}</textarea>" in html
+        assert f"Up to {sections.MAXIMA[name]} words" in html
+    assert html.count(">Customized</span>") == 1 and html.count(">Default</span>") == 10
+    assert html.count('class="restore">') == 1 and html.count('class="restore" hidden>') == 10
+    assert texts["customize.applies"] in html
+
+
+def test_customize_says_nothing_technical():
+    texts = frontend.load_texts("en")
+    words = " ".join(v for k, v in texts.items() if k.startswith("customize.")).lower()
+    for term in ("prompt", "model", "field", "markdown", "token", "gemini"):
+        assert not re.search(rf"\b{term}\b", words)
+
+
+def test_a_text_of_the_user_is_plain_text_on_the_page():
+    backend = Backend()
+    backend.sections[1]["text"] = "</textarea><script>alert(1)</script>"
+    html = customize(backend)
+    assert "<script>alert" not in html and "&lt;/textarea&gt;&lt;script&gt;" in html
+
+
+def test_customize_of_an_account_with_no_user_goes_to_connections():
+    response = client(Backend(refuses=(403, "no_user"))).get("/customize")
+    assert (response.status_code, response.headers["Location"]) == (302, "/connections")
+
+
+@pytest.mark.parametrize("status, code, text", [(403, "revoked", "closed"), (401, "unauthorized", "sign_in_failed")])
+def test_customize_refuses_as_the_list_does(status, code, text):
+    response = client(Backend(refuses=(status, code))).get("/customize")
+    assert response.status_code == status
+    assert frontend.load_texts("en")[text] in response.get_data(as_text=True)
+
+
+def test_without_the_backend_customize_shows_no_box_and_says_to_reload():
+    html = customize(Backend(down=True))
+    assert "This page is not available" in html and "<textarea" not in html
+
+
+@pytest.mark.parametrize("path", ["/customize/approach", "/customize/approach/restore"])
+@pytest.mark.parametrize("headers", [{}, {"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "same-site"}])
+def test_a_change_that_is_not_from_the_page_is_refused(path, headers):
+    backend = Backend()
+    assert client(backend).post(path, json={"text": "x"}, headers=headers).status_code == 403
+    assert backend.requests == []
+
+
+def test_save_and_restore_go_to_the_backend_and_answer_the_text():
+    backend = Backend(answer=(200, None))
+    app = client(backend)
+    saved = app.post("/customize/approach", json={"text": "mine"}, headers=SAME_ORIGIN)
+    assert (saved.status_code, saved.get_json()) == (200, {"text": "mine", "customized": True})
+    assert saved.headers["Cache-Control"] == "no-store"
+    restored = app.post("/customize/approach/restore", headers=SAME_ORIGIN)
+    assert restored.get_json() == {"text": "default text", "customized": False}
+    assert [r.url.path for r in backend.requests] == ["/sections/approach", "/sections/approach/restore"]
+
+
+@pytest.mark.parametrize(
+    "answer, expected",
+    [
+        ((400, "empty"), (400, "empty")),
+        ((400, "too_long"), (400, "too_long")),
+        ((400, "invalid"), (400, "failed")),
+        ((503, "unavailable"), (503, "failed")),
+        ((403, "revoked"), (403, "failed")),
+    ],
+)
+def test_a_refused_or_failed_save_says_why(answer, expected):
+    response = client(Backend(answer=answer)).post("/customize/who", json={"text": "x"}, headers=SAME_ORIGIN)
+    assert (response.status_code, response.get_json()["error"]) == expected
+
+
+@pytest.mark.parametrize("path", ["/customize/nope", "/customize/a%3Fb/restore"])
+def test_an_unknown_part_is_not_sent_to_the_backend(path):
+    backend = Backend()
+    assert client(backend).post(path, json={"text": "x"}, headers=SAME_ORIGIN).status_code == 404
+    assert backend.requests == []

@@ -116,7 +116,7 @@
 <rect class="card" x="232" y="656" width="176" height="58" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.3"/>
 <use href="#firestore" x="242" y="670.0" width="30" height="30"/>
 <text x="280" y="682.0" font-size="14" fill="#202124" text-anchor="start" font-weight="bold">Firestore</text>
-<text x="280" y="698.0" font-size="12.5" fill="#5f6368" text-anchor="start">users, links, limits</text>
+<text x="280" y="698.0" font-size="12.5" fill="#5f6368" text-anchor="start">users, links, texts</text>
 <rect class="card" x="416" y="656" width="206" height="58" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.3"/>
 <use href="#storage" x="426" y="670.0" width="30" height="30"/>
 <text x="464" y="682.0" font-size="14" fill="#202124" text-anchor="start" font-weight="bold">Pipeline bucket</text>
@@ -143,7 +143,7 @@
 <rect class="card" x="884" y="656" width="268" height="58" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.3"/>
 <use href="#run" x="894" y="670.0" width="30" height="30"/>
 <text x="932" y="682.0" font-size="14" fill="#202124" text-anchor="start" font-weight="bold">linkcast-ui-api-&lt;env&gt;</text>
-<text x="932" y="698.0" font-size="12.5" fill="#5f6368" text-anchor="start">checks who; list, add, tokens</text>
+<text x="932" y="698.0" font-size="12.5" fill="#5f6368" text-anchor="start">checks who; links, tokens, texts</text>
 <rect class="card" x="884" y="770" width="268" height="58" rx="6" fill="#fff" stroke="#dadce0" stroke-width="1.3"/>
 <use href="#run" x="894" y="784.0" width="30" height="30"/>
 <text x="932" y="796.0" font-size="14" fill="#202124" text-anchor="start" font-weight="bold">linkcast-ui-&lt;env&gt;</text>

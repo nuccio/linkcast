@@ -76,9 +76,9 @@ printf 'Address: '; read -r OLD_USER; ./linkcast-ctl.sh user remove "$OLD_USER" 
 printf 'Address: '; read -r OLD_USER; ./linkcast-ctl.sh user reopen "$OLD_USER" --env dev
 ```
 
-- **Both options** first show the access in IAP, the state of the user and the counts of links, episodes, transcripts and history rows. `--dry-run` stops there.
-- **`--access-only`** asks you to type the environment. It revokes the user, deletes their token hashes and takes the address out of the page's role. Page, feed and sending token stop at once. Links and episodes stay. IAP itself takes a few minutes.
-- **`--all`** asks you to type the address, and cannot be undone. It also works after `--access-only`. Once the access is closed it reads the user's links from Firestore and deletes their episodes and transcripts, history rows, link documents, daily counters and duplicate records and, last, the entry of the user. It never waits.
+- **Both options** first show the access in IAP, the state of the user and the counts of links, episodes, transcripts, history rows and customized sections. `--dry-run` stops there.
+- **`--access-only`** asks you to type the environment. It revokes the user, deletes their token hashes and takes the address out of the page's role. Page, feed and sending token stop at once. Links, episodes and the texts of the sections stay. IAP itself takes a few minutes.
+- **`--all`** asks you to type the address, and cannot be undone. It also works after `--access-only`. Once the access is closed it reads the user's links from Firestore and deletes their episodes and transcripts, history rows, link documents, daily counters and duplicate records, the texts of the sections and, last, the entry of the user. It never waits.
 - **A link in progress** (unfinished, updated within the last hour) stops `--all` before anything is deleted. History rows written in the last ~30 minutes, which BigQuery cannot delete yet, stop it after the files are deleted. In both cases, run the same command again later.
 - **If it stops** (the two cases above, a failure, an interruption), the access stays closed, and it says what is done and what is left: the same command finishes the job.
 - **`user reopen`** gives a revoked user the access back and makes them active, with what is still stored, also after a `--all` that stopped. The old tokens do not work: the user regenerates both in "Connections". Giving the access by hand is not enough.
@@ -86,7 +86,7 @@ printf 'Address: '; read -r OLD_USER; ./linkcast-ctl.sh user reopen "$OLD_USER" 
 - **A group or a domain.** If the address may still get in through one, the command cannot remove that access: it revokes the user, deletes nothing and stops. First remove the group or the domain in IAP, then run the same command again. An access given on the whole project is not seen.
 - **An account that never signed in** has no entry: with either option the command removes the access and nothing else, with no email.
 - **The email.** A complete removal of a user prints an email in Italian, copied to the clipboard: `src/linkcast/removal_access_it.txt` or `removal_all_it.txt`. You decide whether to send it. There is none where no text is true: an account that never signed in, an environment with no page.
-- **The end.** `--access-only` says that the access is closed and nothing was deleted, and lists what stays. `--all` says what was deleted, with the counts taken before the confirmation, and lists the copies and logs that stay. The longest are the audit log of IAP, with the address (400 days), and the history of links deleted from the page, which holds no address and no article and stays with no end. The work files of the pipeline bucket are never touched.
+- **The end.** `--access-only` says that the access is closed and nothing was deleted, and lists what stays. `--all` says what was deleted, with the counts taken before the confirmation, and lists the copies and logs that stay. The longest are the audit log of IAP, with the address (400 days), and the history of links deleted from the page, which holds no address and no article and stays with no end. The work files of the pipeline bucket, which hold copies of the texts of the sections, are never touched.
 
 ## The welcome episode
 
@@ -163,7 +163,7 @@ The Firestore document `settings/<env>` holds the run-time settings, which chang
 
    The rewrite step reads it on every call, so the next link uses it. A wrong `rewrite_model` fails the episode: the rewrite step has no fallback, so the episode fails (`failed rewrite: rewrite failed: HTTP 404`, or `403`) until you set the right model or delete the field `rewrite_model`.
 
-`reset all` does not delete `settings/<env>`: settings are not data of the episodes. `reset work` deletes the pipeline objects under `<env>/`, so the files `extraction/<link id>.site.txt`, `extraction/<link id>.blocks.json`, `rewrite/<link id>.txt` and `rewrite/<link id>.sections.json` go with them.
+`reset all` does not delete `settings/<env>`: settings are not data of the episodes. No part of `reset` touches `section_texts`, the texts a user changed in the page. `reset work` deletes the pipeline objects under `<env>/`, so the files `extraction/<link id>.site.txt`, `extraction/<link id>.blocks.json`, `rewrite/<link id>.txt` and `rewrite/<link id>.sections.json` go with them.
 
 ## Following an execution
 

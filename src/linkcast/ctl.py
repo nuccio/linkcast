@@ -63,10 +63,11 @@ closes the access: it revokes the user, deletes their token hashes and takes the
 address out of the role that ``user add`` gives. It shows what it will do and asks
 to type the environment (``--access-only``) or the address (``--all``). With
 ``--all`` it then reads the user's links from Firestore and deletes files, run
-history, link documents, counters and, last, the entry (``linkcast.removal``). It
-never waits: a link in progress, or rows that BigQuery cannot delete yet, stop it,
-and the same command run again finishes. ``user reopen <address>`` makes a revoked
-user active and gives the access back. It never removes the maintainer.
+history, link documents, counters, texts of the sections and, last, the entry
+(``linkcast.removal``). It never waits: a link in progress, or rows that BigQuery
+cannot delete yet, stop it, and the same command run again finishes. ``user
+reopen <address>`` makes a revoked user active and gives the access back. It
+never removes the maintainer.
 
 ``welcome publish <file> --env dev|prod [--dry-run]`` writes that template, one per project,
 under ``gs://$BUCKET_NAME/welcome/``: the first line of the file is
@@ -1301,7 +1302,7 @@ def user_remove(args, config: Config, build_clients, run, ask, now, login) -> in
         totals = []
         if not never_signed_in:
             links = removal.find(clients, env, address)
-            totals = removal.counts(clients, config, env, links)
+            totals = removal.counts(clients, config, env, user_id, links)
     except removal.BadId as error:
         print(f"linkcast-ctl: {error} is not the form expected; nothing changed", file=sys.stderr)
         return 1
@@ -1389,8 +1390,10 @@ def user_remove(args, config: Config, build_clients, run, ask, now, login) -> in
             done.append(removal.STEPS[4])
             removal.delete_counters(clients, env, user_id)
             done.append(removal.STEPS[5])
-            reference.delete()
+            removal.delete_texts(clients, env, user_id)
             done.append(removal.STEPS[6])
+            reference.delete()
+            done.append(removal.STEPS[7])
     except removal.BadId as error:
         return stopped(f"{error} is not the form expected")
     except KeyboardInterrupt:
