@@ -323,7 +323,7 @@ class Verification:
                 times.append(int(hours) * 3600 + int(minutes) * 60 + int(seconds) + int(ms) / 1000)
         expect(times and times == sorted(times), "the times of the transcript are not in order")
         # No cue covers the final pause (#304).
-        expect(abs(times[-1] + episode.FINAL_PAUSE - self.seconds) <= 2, "the transcript does not end with the audio")
+        expect(abs(times[-1] + episode.FINAL_PAUSE - self.seconds) <= 0.5, "the transcript does not end with the audio")
 
     def another_episode(self) -> str | None:
         """The name of an episode of another user; only the field ``environment`` of its link is read."""

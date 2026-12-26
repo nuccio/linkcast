@@ -678,10 +678,11 @@ def vtt(*times):
     [
         vtt(("00:00:50.000", "00:01:40.000"), ("00:00:00.000", "00:00:50.000")),
         vtt(("00:00:00.000", "00:01:30.000")),
+        vtt(("00:00:00.000", "00:01:40.000")),
         b"WEBVTT\n\n",
         b"<html>",
     ],
-    ids=["out of order", "ends early", "no cue", "not WebVTT"],
+    ids=["out of order", "ends early", "covers the final pause", "no cue", "not WebVTT"],
 )
 def test_transcript_check_fails(world, capsys, content):
     world.vtt = content
