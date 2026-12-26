@@ -45,7 +45,8 @@ logger = logging.getLogger(__name__)
 JSON_LD = re.compile(
     r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", re.IGNORECASE | re.DOTALL
 )
-TAG = re.compile(r"</?[a-zA-Z][^>]*>")
+# No "<" inside a tag: with it the search is quadratic on a page of unclosed tags.
+TAG = re.compile(r"</?[a-zA-Z][^<>]*>")
 
 
 def fetch(http, url: str) -> tuple[int, bytes, str]:
@@ -120,7 +121,15 @@ def declared_words(html: str) -> int | None:
     """The length of the article as the JSON-LD of the page declares it, or None.
 
     The largest ``wordCount``; with none, the words of the longest ``articleBody``.
+    The measure is optional: a page it cannot read declares nothing.
     """
+    try:
+        return _declared_words(html)
+    except Exception:  # noqa: BLE001 - as the figures: the measure is optional, the article is not
+        return None
+
+
+def _declared_words(html: str) -> int | None:
     counts, bodies = [], []
     for block in JSON_LD.findall(html):
         try:
@@ -136,7 +145,7 @@ def declared_words(html: str) -> int | None:
                 count = node.get("wordCount")
                 if isinstance(count, str) and re.fullmatch(r"\d{1,9}", count.strip()):
                     count = int(count)
-                if type(count) is int and count > 0:
+                if type(count) is int and 0 < count < 10**9:
                     counts.append(count)
                 body = node.get("articleBody")
                 if isinstance(body, str) and (words := TAG.sub(" ", unescape(body)).split()):

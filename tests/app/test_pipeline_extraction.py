@@ -1,6 +1,7 @@
 """The extraction step: robots.txt, download, paywall, Trafilatura, limits."""
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -496,7 +497,7 @@ def test_a_much_longer_declared_length_marks_the_link_and_logs_no_text(caplog):
 
 @pytest.mark.parametrize(
     "scripts",
-    [(), ("{not json",), ('{"wordCount": "about 900"}',), ('{"wordCount": -1}',), ('{"wordCount": true}',), ('{"wordCount": "' + "9" * 5000 + '"}',)],
+    [(), ("{not json",), ('{"wordCount": "about 900"}',), ('{"wordCount": -1}',), ('{"wordCount": true}',), ('{"wordCount": "' + "9" * 5000 + '"}',), ('{"wordCount": ' + "9" * 30 + '}',)],
 )
 def test_an_absent_or_invalid_declared_length_is_left_out(scripts):
     metadata = measured(with_json_ld(*scripts))
@@ -521,6 +522,20 @@ def test_word_count_wins_over_article_body_and_the_largest_node_wins():
 def test_article_body_is_counted_without_markup():
     body = "<p>one <a href='x y'>two</a></p><p>three&nbsp;four</p>"
     assert extraction.declared_words(ld({"articleBody": body})) == 4
+
+
+def test_unterminated_tags_in_article_body_are_read_in_linear_time():
+    page_text = ld({"articleBody": "<a" * 100_000})
+    start = time.perf_counter()
+    assert extraction.declared_words(page_text) == 1
+    assert time.perf_counter() - start < 1
+
+
+def test_a_measure_that_fails_does_not_fail_the_extraction():
+    body = "&#" + "9" * 5000 + ";"
+    metadata = measured(with_json_ld(json.dumps({"articleBody": body})))
+    assert metadata["extracted_words"] >= extraction.MIN_WORDS
+    assert "declared_words" not in metadata
 
 
 def test_deep_json_ld_does_not_break_the_measure():
