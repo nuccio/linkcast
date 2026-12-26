@@ -43,6 +43,19 @@ class Reference:
         documents[self.id] = dict(data)
         self.store.changed(self.name, self.id)
 
+    def set(self, fields, merge=False, **options):
+        from google.cloud.firestore import DELETE_FIELD
+
+        assert merge
+        self.store.check(options)
+        document = self.store.data.setdefault(self.name, {}).setdefault(self.id, {})
+        for name, value in fields.items():
+            if value is DELETE_FIELD:
+                document.pop(name, None)
+            else:
+                document[name] = value
+        self.store.changed(self.name, self.id)
+
     def update(self, fields, option=None, **options):
         self.store.check(options)
         documents = self.store.data.setdefault(self.name, {})

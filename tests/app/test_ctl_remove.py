@@ -167,6 +167,10 @@ class World:
             "welcome/welcome.mp3", "welcome/welcome.vtt", "welcome/welcome.txt",
         }
         self.db.data["settings"] = {"dev": {"rewrite_model": "m"}}
+        self.db.data["section_texts"] = {
+            f"{uid}-default": {"approach": "private-words", "limits": "other-words"}
+            for uid in (UID, OTHER_UID, PROD_UID)
+        }
         self.db.data["daily_limits"] = {
             f"{uid}-2026-12-{day}": {"count": 1} for uid in (UID, OTHER_UID, PROD_UID) for day in ("23", "24")
         }
@@ -291,6 +295,7 @@ def without_the_dev_user(state):
     del data["users"][UID]
     for link in (L1, L2):
         del data["links"][link]
+    del data["section_texts"][f"{UID}-default"]
     for name in ("daily_limits", "digest_links"):
         for key in [k for k in data[name] if k.startswith(f"{UID}-")]:
             del data[name][key]
@@ -516,7 +521,7 @@ def test_access_only_ends_saying_that_nothing_was_deleted(world, capsys):
 def test_all_ends_with_what_was_deleted_and_then_what_stays(world, capsys):
     end = ending(capsys, world, "--all")
     assert end.startswith(
-        "Deleted: the user, 2 links, 2 episodes, 2 transcripts, 2 rows of the run history.\n"
+        "Deleted: the user, 2 links, 2 episodes, 2 transcripts, 2 rows of the run history, 2 customized sections.\n"
         "Copies and logs that stay:\n"
     )
     assert "\nSend this email, if you want to:\n" in end
@@ -607,13 +612,15 @@ def fail(world, step):
         world.db.failures = {"delete links"}
     elif step == "counters":
         world.db.failures = {"delete daily_limits"}
+    elif step == "texts":
+        world.db.failures = {"delete section_texts"}
     else:
         world.failures = {step}
 
 
-# The entry, IAP, 4 files, the history, 2 links, 3 counters and the entry.
-WRITES = 13
-STEPS = ["entry", "iap", "files", "history", "links", "counters", "entry-delete"]
+# The entry, IAP, 4 files, the history, 2 links, 3 counters, the texts and the entry.
+WRITES = 14
+STEPS = ["entry", "iap", "files", "history", "links", "counters", "texts", "entry-delete"]
 
 
 @pytest.mark.parametrize("step", STEPS)
@@ -884,6 +891,22 @@ def test_the_last_message_lists_what_stays_and_for_how_long(world, capsys):
     assert "pipeline bucket" in out
     (history,) = [line for line in out.splitlines() if "deleted from the page" in line]
     assert "with no end" in history and "90 days" not in history
+
+
+def test_all_names_the_texts_and_prints_none_of_them(world, capsys):
+    assert world.remove("--all", "--dry-run") == 0
+    dry = capsys.readouterr().out
+    assert "customized sections: 2" in dry
+    assert world.remove("--all") == 0
+    out = capsys.readouterr().out
+    assert "private-words" not in dry + out and "other-words" not in dry + out
+
+
+def test_access_only_keeps_the_texts_of_the_sections(world, capsys):
+    before = copy.deepcopy(world.db.data["section_texts"])
+    assert world.remove("--access-only") == 0
+    assert world.db.data["section_texts"] == before
+    assert "texts of the sections" in capsys.readouterr().out
 
 
 def test_the_tool_logs_no_address_and_no_token(world, capsys, caplog):

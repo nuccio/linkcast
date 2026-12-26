@@ -4,7 +4,8 @@ Run with gunicorn `linkcast.ui.frontend.app:create_app()`. It holds no data:
 everything goes through the private backend, called with an ID token. It forwards
 IAP's assertion in ``X-LinkCast-Identity`` and decides nothing from it: the
 backend does (#262). "Connections" (``/connections``) always arrives masked; only
-the answer to a ``POST`` holds a new token. ``/extension.zip`` is
+the answer to a ``POST`` holds a new token. "Customize" (``/customize``) shows
+the text of each part of an episode and saves or restores one at a time (#305). ``/extension.zip`` is
 ``chrome-extension/`` of the same commit. Every ``POST`` is accepted only from the
 page itself. Every text comes from ``languages/<UI_LANGUAGE>.json``; a text
 missing there is shown in English.
@@ -23,6 +24,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from flask import Response, redirect, render_template, request, url_for
 
+from linkcast.pipeline import sections
 from linkcast.ui.web import guarded, logger, metadata_token, new_app
 
 ROME = ZoneInfo("Europe/Rome")
@@ -244,6 +246,41 @@ def create_app(config: Config | None = None, http: httpx.Client | None = None, t
     def regenerate(kind: str):
         build = lambda body: {"value": feed_address(body["token"]) if kind == "feed" else body["token"]}  # noqa: E731
         return new_values(call("POST", f"/user/tokens/{kind}"), 200, build)
+
+    @app.get("/customize")
+    def customize():
+        response = call("GET", "/sections")
+        if page := refused(response):
+            return page
+        if response is not None and response.status_code == 403 and code_of(response, {"no_user": "new"}, ""):
+            return redirect(url_for("connections"))
+        parts = response.json()["sections"] if response is not None and response.status_code == 200 else None
+        return html("customize.html", parts=parts)
+
+    def changed(response) -> Response:
+        """The answer of a ``POST`` of "Customize": the text now in use, or why it was not changed."""
+        if response is not None and response.status_code == 200:
+            return answer(response.json(), 200)
+        status = response.status_code if response is not None else 503
+        if status == 400:
+            code = code_of(response, {"empty": "empty", "too_long": "too_long"}, "failed")
+            return answer({"error": code}, 400)
+        return answer({"error": "failed"}, status if status in (401, 403) else 503)
+
+    # The name goes into the address of the backend: only a known one does.
+    @app.post("/customize/<name>")
+    def save_section(name: str):
+        if name not in sections.FIELDS:
+            return answer({"error": "failed"}, 404)
+        body = request.get_json(silent=True)
+        text = body.get("text") if isinstance(body, dict) else None
+        return changed(call("POST", f"/sections/{name}", json={"text": text}))
+
+    @app.post("/customize/<name>/restore")
+    def restore_section(name: str):
+        if name not in sections.FIELDS:
+            return answer({"error": "failed"}, 404)
+        return changed(call("POST", f"/sections/{name}/restore"))
 
     @app.get("/extension.zip")
     def extension():

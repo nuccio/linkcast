@@ -3,6 +3,12 @@
 export class Element {
   constructor(classes = "", { hidden = false, text = "", data = {}, children = [] } = {}) {
     this.classes = classes.split(" ").filter(Boolean);
+    this.classList = {
+      toggle: (name, on) => {
+        this.classes = this.classes.filter((c) => c !== name);
+        if (on) this.classes.push(name);
+      },
+    };
     this.hidden = hidden;
     this.disabled = false;
     this.textContent = text;
@@ -21,7 +27,7 @@ export class Element {
     return this.children.flatMap((child) => [child, ...child.all()]);
   }
   querySelectorAll(selector) {
-    // One class, or several classes of one element.
+    // One class (a textarea has the class of its tag), or several classes of one element.
     const wanted = selector.split(".").filter(Boolean);
     return this.all().filter((e) => wanted.every((c) => e.classes.includes(c)));
   }

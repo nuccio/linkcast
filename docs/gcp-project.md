@@ -10,7 +10,7 @@
 
 - Every deployed resource of an environment ends in `-dev` or `-prod`.
 - Every object path in the pipeline bucket and in the feed bucket starts with `dev/` or `prod/`, except the template of the welcome episode, under `welcome/` of the feed bucket (#267): one per environment.
-- Each environment gets its own project, so its own Firestore (`users`, `links`, `daily_limits`, `digest_links`, `settings`), BigQuery table `linkcast.step_runs`, two buckets and Artifact Registry images. Documents keep the `environment` field and the user id keeps the `<env>-` prefix.
+- Each environment gets its own project, so its own Firestore (`users`, `links`, `daily_limits`, `digest_links`, `settings`, `section_texts`), BigQuery table `linkcast.step_runs`, two buckets and Artifact Registry images. Documents keep the `environment` field and the user id keeps the `<env>-` prefix.
 
 Storage permissions are limited to the folder of the environment by IAM conditions. Firestore and BigQuery permissions are not limited within a project.
 
@@ -66,7 +66,7 @@ The web page of #15 adds, in each environment (`dev` shown here): the services `
 | BigQuery job history of the deletion | link ids | 180 days |
 | Runs of the workflow | user id, article address, brief | 90 days from their end |
 | Cloud Logging | run arguments, link ids, IP address and browser of requests | 30 days |
-| Pipeline bucket, then its soft delete | work files | 30 days, then 7 |
+| Pipeline bucket, then its soft delete | work files, with the texts of the sections used (#305) | 30 days, then 7 |
 | Soft delete of the feed bucket | deleted episodes and transcripts | 7 days |
 | BigQuery time travel, then Google's support | deleted history rows | 7 days, then 7 |
 | Firestore recovery | old versions of documents | 1 hour |

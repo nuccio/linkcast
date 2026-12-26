@@ -4,8 +4,10 @@ Run with gunicorn `linkcast.pipeline.rewrite:create_app()`. It reads the blocks
 of the article (``<environment>/extraction/<link id>.blocks.json``), the title
 and the source name, and makes one request to Gemini on Vertex AI (location
 ``global``) per step of ``CHAIN``, then one for the opening. The chain, the fields and the limits are
-described in docs/core-workflow.md; the prompts are constants of this module, and
-a change to one is the maintainer's.
+described in docs/core-workflow.md. The prompts are constants of this module and
+of ``linkcast.pipeline.sections``, and a change to one is the maintainer's. The
+user of the link may replace the functional part of the text of each field
+(#305): the step reads those texts once, before the first request.
 
 Every request has the same system instruction, schema and thinking level, and
 one user message that only grows: the message of the request before, its
@@ -17,13 +19,16 @@ code never cuts the text.
 
 ``<environment>/rewrite/<link id>.sections.json`` is saved after every request.
 It is there to read a failed run and to compare prompts; a retry never reads it
-and runs the whole chain again.
+and runs the whole chain again. The file also holds the functional text used for
+each of the eleven fields, marked as default or customized.
 
 The model is the field ``rewrite_model`` of the Firestore document
 ``settings/<environment>``, else ``REWRITE_MODEL``. Errors: ``429``, ``5xx``,
 timeouts, connection errors and an empty, truncated, unparsable or wrongly named
 answer are ``503`` (the workflow retries); a blocked answer (safety,
 recitation), any other refusal of the API and a body with no field are ``422``.
+Texts of the user that cannot be read are ``503``, never replaced by the
+defaults.
 The step records numbers only (``ctx.metadata``). No article text, prompt or answer
 is ever logged or put in an error.
 """
@@ -38,7 +43,9 @@ import re
 import httpx2
 from google.api_core import exceptions as google_exceptions
 
+from linkcast.pipeline import sections
 from linkcast.pipeline.clean import CODE, TABLE, Block, strip_addresses
+from linkcast.pipeline.entry import users
 from linkcast.pipeline.settings import MODEL_ID, read_model
 from linkcast.pipeline.step import StepError, api_error
 from linkcast.pipeline.step import create_app as _create_app
@@ -62,10 +69,6 @@ logger = logging.getLogger(__name__)
 # The fields, in the order they are written. The title comes with the first request.
 BODY = ["context_goals", "approach", "implementations", "results", "limits", "open_questions"]
 OPENING = ["who", "what", "maturity", "key_result"]
-MAXIMA = {
-    "title": 15, "context_goals": 120, "approach": 210, "implementations": 130, "results": 160,
-    "limits": 80, "open_questions": 60, "who": 20, "what": 33, "maturity": 12, "key_result": 25,
-}
 # The requests of the chain: the step and the fields it asks for.
 CHAIN = [("context_goals", ["title", "context_goals"])] + [(name, [name]) for name in BODY[1:]]
 NAMES = dict(CHAIN) | {"opening": OPENING}
@@ -118,49 +121,16 @@ In every step:
 - In a field of the body, start a new line every two or three sentences. Make the first sentence say what the field is about, so that the listener notices the change of subject without a heading.
 - Before you answer, check that every statement is in the article and that there is no punctuation other than full stops and commas."""
 
-# The text of each step. ``{max}`` is the maximum of the field (lowered for a short article).
-STEP_TEXTS = {
-    "context_goals": """\
-NEXT STEP: write "title" and "context_goals".
-
-"title": the title of the article in Italian, short and faithful. At most 15 words, no full stop at the end.
-
-"context_goals": the situation or the problem the work starts from, then what its authors wanted to achieve. Do not say how they did it, nor what they obtained. At most {max} words.""",
-    "approach": """\
-NEXT STEP: write "approach".
-
-"approach": how it works or how it was done. Start from the main idea, then give the steps or the components in the order that is easiest to follow by ear, with the reasons for the choices when the article gives them. When the article argues a position or reports an event, this is the argument or the event, step by step. Do not give measured results here, and do not present one by one the products or tools that belong in "implementations". At most {max} words.""",
-    "implementations": """\
-NEXT STEP: write "implementations".
-
-"implementations": the concrete things that the article presents and that exist today, such as a product, a tool, a library, a model, a dataset or an integration. For each one give the name and, in one or two sentences, what it does. Say how to get it when the article says so. Leave out the tools that are only mentioned, used as a means or compared against. When there are more than five, keep the main ones. At most {max} words.""",
-    "results": """\
-NEXT STEP: write "results".
-
-"results": the results in detail, figures first. For each figure say what it measures, on what, and compared with what, when the article says so. When there are many figures, choose the ones the article itself stresses. From a table take only the rows that matter. Results without figures come after, only when the article presents them as results. At most {max} words.""",
-    "limits": """\
-NEXT STEP: write "limits".
-
-"limits": the limits, the cases where it does not work, the costs and the risks that the article itself states. Do not add criticism of your own. At most {max} words.""",
-    "open_questions": """\
-NEXT STEP: write "open_questions".
-
-"open_questions": the questions the authors leave open and the next steps they announce, as they state them. Do not write a conclusion, a moral or a goodbye. At most {max} words.""",
-    "opening": """\
-NEXT STEP: write the opening, "who", "what", "maturity" and "key_result".
-
+# The first line of each step; the text of each field comes after it.
+STEP_HEADS = {
+    "context_goals": 'NEXT STEP: write "title" and "context_goals".',
+    **{name: f'NEXT STEP: write "{name}".' for name in BODY[1:]},
+    "opening": 'NEXT STEP: write the opening, "who", "what", "maturity" and "key_result".',
+}
+OPENING_INTRO = """\
 The body is ready. These four fields open the episode: the listener hears them first, right after the title and before everything you have written so far. They serve to decide in a few seconds whether to keep listening. So write them as an introduction, for someone who knows nothing yet. Do not conclude, do not sum up, do not write "in sintesi" or "in conclusione", do not greet and do not announce what the episode will say. Only here you may repeat in a few words what the body says, with the same figures.
 
-The four fields are read one after the other as a single paragraph. Each one follows naturally from the ones before it, without repeating their subject, and still makes sense when one of them is empty. When the article covers all four, together they have 70 to 90 words.
-
-"who": who made the thing the article is about, a company, a research group or a person, in one complete sentence that also says in a few words what kind of thing it is. When the article speaks in the first person and names no one, the author is the source given at the top, but only when that source is the organisation that did the work. When the source only publishes or reports the work of others, such as a newspaper, an archive of papers or a community blog, and the article names no author, leave this field empty. At most 20 words.
-
-"what": what is new, only when the article itself presents it as new, first, changed or just released. Otherwise one sentence that states the subject directly, taken from the text, without calling it new. At most 33 words.
-
-"maturity": whether it is an experiment, a prototype or something in production, in one short sentence. Only when the article says so, or says that it is in use by customers or users, which means in production. That it was published, released or measured says nothing about its maturity. At most 12 words.
-
-"key_result": the single most important result, in one sentence, with its figure when there is one. Take it from the latest version of "results" written above, with the same figure. When "results" is empty, leave this field empty. At most 25 words.""",
-}
+The four fields are read one after the other as a single paragraph. Each one follows naturally from the ones before it, without repeating their subject, and still makes sense when one of them is empty. When the article covers all four, together they have 70 to 90 words."""
 
 # A marker: "<", anything that is not a letter or a digit, the name, then anything up to ">".
 _DELIMITERS = re.compile(r"<[^\w<>]*(?:article|written)\b[^<>]*>", re.IGNORECASE)
@@ -195,11 +165,11 @@ def words(text: str) -> int:
 
 def maxima(article_words: int) -> dict[str, int]:
     """The maximum words of each field; the fields of the body are lowered in proportion for a short article."""
-    result = dict(MAXIMA)
+    result = dict(sections.MAXIMA)
     if article_words < FULL_ARTICLE_WORDS:
         for name in BODY:
-            # MAXIMA * words / 760, rounded up to the next ten, never below ten
-            result[name] = max(10, -(-MAXIMA[name] * article_words // (FULL_ARTICLE_WORDS * 10)) * 10)
+            # sections.MAXIMA * words / 760, rounded up to the next ten, never below ten
+            result[name] = max(10, -(-sections.MAXIMA[name] * article_words // (FULL_ARTICLE_WORDS * 10)) * 10)
     return result
 
 
@@ -240,11 +210,30 @@ def article_text(title: str, source: str, blocks: list[Block]) -> str:
     return "<article>\n" + "\n".join(head) + "\n\n" + "\n".join(block_line(b) for b in blocks) + "\n</article>"
 
 
-def step_text(step: str, **values) -> str:
-    text = STEP_TEXTS[step]
-    for key, value in values.items():
-        text = text.replace("{" + key + "}", str(value))
-    return text
+def step_text(step: str, texts: dict, limits: dict) -> str:
+    """The text of one step: its head, then each field with its functional text and its technical part.
+
+    ``{max}`` is replaced in the technical part alone, so one typed by a user stays.
+    """
+    parts = [STEP_HEADS[step]]
+    if step == "opening":
+        parts.append(OPENING_INTRO)
+    for name in NAMES[step]:
+        functional = _data(sections.plain(texts[name]["text"])).strip()
+        parts.append(f'"{name}": {functional} {sections.TECHNICAL[name].replace("{max}", str(limits[name]))}')
+    return "\n\n".join(parts)
+
+
+def user_texts(ctx, db) -> dict[str, dict]:
+    """The texts of the user of the link, read once; 503 when they cannot be read, never the defaults."""
+    try:
+        link = db.collection("links").document(ctx.link_id).get(field_paths=["user"], **users.call_options())
+        address = (link.to_dict() or {}).get("user") if link.exists else None
+        user_id = users.user_id(ctx.environment, address) if address else None
+        return sections.texts_for(db, user_id)
+    except Exception as exc:  # noqa: BLE001 - mapped, never with the message
+        logger.warning("section texts unreadable (%s)", type(exc).__name__)
+        raise StepError(503, "section texts unavailable") from None
 
 
 def written(fields: list[dict]) -> str:
@@ -350,8 +339,12 @@ def generate(client, model: str, content: str, step: str) -> dict:
     return parse(response, step)
 
 
-def save_sections(ctx, model: str, answers: list[dict]) -> None:
-    data = {"version": 1, "prompt_version": PROMPT_VERSION, "model": model, "answers": answers}
+def save_sections(ctx, model: str, texts: dict, answers: list[dict]) -> None:
+    used = {
+        name: {"text": _data(sections.plain(item["text"])).strip(), "customized": item["customized"]}
+        for name, item in texts.items()
+    }
+    data = {"version": 1, "prompt_version": PROMPT_VERSION, "model": model, "sections": used, "answers": answers}
     blob = ctx.bucket.blob(f"{ctx.environment}/rewrite/{ctx.link_id}.sections.json")
     try:
         blob.upload_from_string(json.dumps(data, ensure_ascii=False).encode("utf-8"), content_type="application/json")
@@ -362,8 +355,8 @@ def save_sections(ctx, model: str, answers: list[dict]) -> None:
 class Chain:
     """The requests of one article: the message that grows, the answers."""
 
-    def __init__(self, ctx, client, model, prefix):
-        self.ctx, self.client, self.model = ctx, client, model
+    def __init__(self, ctx, client, model, texts, prefix):
+        self.ctx, self.client, self.model, self.texts = ctx, client, model, texts
         self.answers: list[dict] = []
         self.message = prefix
         self.sent = prefix
@@ -373,7 +366,7 @@ class Chain:
         self.sent = f"{self.message}\n\n{text}"
         answer = generate(self.client, self.model, self.sent, step)
         self.answers.append(answer)
-        save_sections(self.ctx, self.model, self.answers)
+        save_sections(self.ctx, self.model, self.texts, self.answers)
         logger.info("rewrite %s %s done", self.ctx.link_id, step)
         return answer
 
@@ -393,23 +386,25 @@ def run(ctx, client, db, default_model: str) -> bytes:
     model = read_model(db, ctx.environment, default_model, SETTING)
     article_words = sum(words(b.text) for b in blocks)
     limits = maxima(article_words)
+    texts = user_texts(ctx, db)
     prefix = "\n\n".join([article_text(source_title, load_source(ctx), blocks), RULES, HOW_TO_WORK])
-    chain = Chain(ctx, client, model, prefix)
+    chain = Chain(ctx, client, model, texts, prefix)
 
     fields: dict[str, str] = {}
     for step, names in CHAIN:
-        answer = chain.ask(step, step_text(step, max=limits[names[-1]]))
+        answer = chain.ask(step, step_text(step, texts, limits))
         fields |= _texts(answer)
         chain.keep(answer)
     body = {name: fields[name] for name in BODY}
     if not any(body.values()):
         raise StepError(422, "rewrite has no body")
 
-    opening = _texts(chain.ask("opening", step_text("opening")))
+    opening = _texts(chain.ask("opening", step_text("opening", texts, limits)))
 
     title = fields["title"] or " ".join(_CONTROL.sub(" ", _data(source_title)).split())[:MAX_TITLE_CHARS]
     brief = " ".join(opening[name] for name in OPENING if opening[name])
     text = "\n".join(body[name] for name in BODY if body[name])
+    ctx.metadata["rewrite_sections_customized"] = sum(item["customized"] for item in texts.values())
     record(ctx, article_words, 6 + 1, chain.answers, {**body, **opening}, f"{brief}\n{text}")
     return f"{ctx.url} {ctx.brief}\n{title}\n{brief}\n{text}".encode("utf-8")
 

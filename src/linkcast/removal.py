@@ -7,7 +7,8 @@ This module holds the limits of every deletion:
   Its files are deleted by exact name in the folder of the environment, its
   history rows by environment and link id, as query parameters;
 - counters and duplicate records are theirs when their id starts with the whole
-  user id and ``-``.
+  user id and ``-``;
+- the texts of the sections are one document, ``section_texts/<user id>-default``.
 
 An empty or malformed id raises ``BadId`` before it can widen a deletion. The
 pipeline bucket, ``test-episode.mp3``, the cover, ``welcome/`` and
@@ -18,6 +19,7 @@ from datetime import datetime
 
 from google.api_core import exceptions as google_exceptions
 
+from linkcast.pipeline import sections
 from linkcast.pipeline.entry import users
 from linkcast.pipeline.step import LINK_ID
 from linkcast.ui.backend.links import state
@@ -32,6 +34,7 @@ STEPS = (
     "run history",
     "link documents",
     "counters and duplicate records",
+    "the texts of the sections",
     "the entry of the user",
 )
 
@@ -91,8 +94,9 @@ def in_progress(links: dict[str, dict], now: datetime) -> bool:
     return any(state(data, now)[0] == "in_progress" for data in links.values())
 
 
-def counts(clients, config, environment: str, links: dict[str, dict]) -> list[tuple[str, int]]:
-    """How many links, files and history rows of these links are stored."""
+def counts(clients, config, environment: str, user_id: str, links: dict[str, dict]) -> list[tuple[str, int]]:
+    """How many links, files, history rows of these links and customized sections are stored."""
+    _check_user(environment, user_id)
     link_ids = _check_links(links)
     bucket = clients.storage.bucket(config.feed_bucket)
     stored = {
@@ -112,6 +116,7 @@ def counts(clients, config, environment: str, links: dict[str, dict]) -> list[tu
         ("episodes", stored["mp3"]),
         ("transcripts", stored["vtt"]),
         ("rows of the run history", rows),
+        ("customized sections", sum(t["customized"] for t in sections.texts_for(clients.firestore, user_id).values())),
     ]
 
 
@@ -157,6 +162,12 @@ def delete_counters(clients, environment: str, user_id: str) -> None:
                 reference.delete()
 
 
+def delete_texts(clients, environment: str, user_id: str) -> None:
+    """The texts of the sections of this user; none saved is not an error."""
+    _check_user(environment, user_id)
+    sections.delete(clients.firestore, user_id)
+
+
 def what_stays(option: str, has_page: bool) -> str:
     """The end of a removal: what is still there, and for how long.
 
@@ -166,13 +177,15 @@ def what_stays(option: str, has_page: bool) -> str:
         lines = []
     elif option == "access-only":
         lines = [
-            "the links, episodes, transcripts, run history and counters of the user, until `user remove --all`",
+            "the links, episodes, transcripts, run history, counters and texts of the sections of the user, until "
+            "`user remove --all`",
             "the entry of the user, revoked, with the address and no token",
             "the work files in the pipeline bucket: 30 days from their creation, then 7 days of soft delete",
         ]
     else:
         lines = [
-            "work files in the pipeline bucket: 30 days from their creation, then 7 days of soft delete",
+            "work files in the pipeline bucket, with the texts of the sections used: 30 days from their creation, "
+            "then 7 days of soft delete",
             "deleted episodes and transcripts, recoverable in Cloud Storage: 7 days",
             "deleted rows of the run history, recoverable in BigQuery: 7 days, then 7 more by Google's support",
             "history of the links deleted from the page (link ids, times, results; no address, no article): "
