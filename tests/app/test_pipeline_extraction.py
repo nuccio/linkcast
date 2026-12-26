@@ -621,3 +621,22 @@ def test_many_hidden_elements_are_dropped_in_linear_time():
     clean.drop_hidden(tree)
     assert time.perf_counter() - start < 2
     assert "x" not in tree.text_content()
+
+
+def wrapped_page(attr: str, sentences: int = 30):
+    """An article inside a wrapper the page hides, as before a script shows it."""
+    filler = " ".join(f"The invented committee number {n} met on a rainy evening and talked about bridges." for n in range(sentences))
+    html = f"<html><head><title>Invented</title></head><body><div {attr}><article><p>{filler}</p></article></div></body></html>"
+    return FakeHttp({URL: (200, html.encode(), HTML)})
+
+
+@pytest.mark.parametrize("attr", ["hidden", 'style="display:none"'])
+def test_an_article_the_page_shows_by_script_is_still_read(attr):
+    text = extract(wrapped_page(attr), URL)[1]
+    assert "committee number 29 met" in text
+
+
+def test_a_short_hidden_article_is_still_too_short():
+    with pytest.raises(StepError) as error:
+        extraction.extract_with_report(wrapped_page("hidden", sentences=3), URL)
+    assert error.value.status == 422
