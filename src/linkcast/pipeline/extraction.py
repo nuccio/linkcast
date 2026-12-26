@@ -11,7 +11,8 @@ before the output so that a retry never leaves an output without it (#159).
 The blocks are stored the same way in ``<environment>/extraction/<link id>.blocks.json``
 (``{"version": 1, "blocks": [{"kind", "text"}]}``, in article order, with the data
 tables and the captions in place), for the rewrite step (#177).
-The answer of the step carries the title and the source as metadata (#15).
+The answer of the step carries the title and the source as metadata (#15), and
+how long the extracted and the declared article are, to find truncated pages (#6).
 """
 
 import json
@@ -19,6 +20,7 @@ import logging
 import os
 import re
 import urllib.robotparser
+from html import unescape
 from urllib.parse import urlsplit
 
 import httpx
@@ -37,10 +39,13 @@ MIN_WORDS = 150
 MAX_CHARS = 60000
 MAX_SITE_CHARS = 200
 MAX_TITLE_CHARS = 500
+# An extraction shorter than this share of the declared length is possibly truncated.
+TRUNCATED_PERCENT = 80
 logger = logging.getLogger(__name__)
 JSON_LD = re.compile(
     r"<script[^>]*application/ld\+json[^>]*>(.*?)</script>", re.IGNORECASE | re.DOTALL
 )
+TAG = re.compile(r"</?[a-zA-Z][^>]*>")
 
 
 def fetch(http, url: str) -> tuple[int, bytes, str]:
@@ -111,8 +116,42 @@ def is_paywalled(html: str) -> bool:
     return False
 
 
+def declared_words(html: str) -> int | None:
+    """The length of the article as the JSON-LD of the page declares it, or None.
+
+    The largest ``wordCount``; with none, the words of the longest ``articleBody``.
+    """
+    counts, bodies = [], []
+    for block in JSON_LD.findall(html):
+        try:
+            nodes = [json.loads(block)]
+        except (ValueError, RecursionError):
+            continue
+        # A stack, not recursion: the page decides how deep the data goes.
+        while nodes:
+            node = nodes.pop()
+            if isinstance(node, list):
+                nodes.extend(node)
+            elif isinstance(node, dict):
+                count = node.get("wordCount")
+                if isinstance(count, str) and re.fullmatch(r"\d{1,9}", count.strip()):
+                    count = int(count)
+                if type(count) is int and count > 0:
+                    counts.append(count)
+                body = node.get("articleBody")
+                if isinstance(body, str) and (words := TAG.sub(" ", unescape(body)).split()):
+                    bodies.append(len(words))
+                nodes.extend(node.values())
+    return max(counts or bodies, default=None)
+
+
+def extracted_words(blocks: list[clean.Block]) -> int:
+    """The words of the article: captions and tables are not prose, code is."""
+    return sum(len(b.text.split()) for b in blocks if b.kind not in (clean.CAPTION, clean.TABLE))
+
+
 def _decode(body: bytes, content_type: str) -> str:
-    """Decode the page for the paywall check with the charset of the header."""
+    """Decode the page for the JSON-LD checks with the charset of the header."""
     match = re.search(r"charset=([\w.-]+)", content_type, re.IGNORECASE)
     try:
         return body.decode(match.group(1) if match else "utf-8", errors="replace")
@@ -173,8 +212,11 @@ def _figures(tree) -> list[tuple[str, clean.Block]]:
         return []
 
 
-def extract_with_report(http, url: str) -> tuple[str, str, str, list[tuple[str, str]], list[clean.Block]]:
-    """Return the title, the site name, the plain text, the removed parts (rule, text) and the blocks."""
+def extract_with_report(
+    http, url: str
+) -> tuple[str, str, str, list[tuple[str, str]], list[clean.Block], int | None]:
+    """Return the title, the site name, the plain text, the removed parts (rule, text), the blocks
+    and the declared length in words."""
     if not robots_allows(http, url):
         raise StepError(422, "robots.txt disallows")
     status, body, content_type = fetch(http, url)
@@ -184,7 +226,8 @@ def extract_with_report(http, url: str) -> tuple[str, str, str, list[tuple[str, 
         raise StepError(422, f"download failed: {status}")
     if "html" not in content_type.lower():
         raise StepError(422, "no article text")
-    if is_paywalled(_decode(body, content_type)):
+    html = _decode(body, content_type)
+    if is_paywalled(html):
         raise StepError(422, "paywalled")
     # Trafilatura detects the encoding itself; the tree is read with its own helper.
     tree = trafilatura.utils.load_html(body)
@@ -217,7 +260,7 @@ def extract_with_report(http, url: str) -> tuple[str, str, str, list[tuple[str, 
         raise StepError(422, f"too short: {words} words")
     if len(text) > MAX_CHARS:
         raise StepError(422, f"too long: {len(text)} characters")
-    return title, site_name(body, url), text, removed, blocks
+    return title, site_name(body, url), text, removed, blocks, declared_words(html)
 
 
 def _put(ctx, name: str, data: str, content_type: str) -> None:
@@ -229,14 +272,28 @@ def _put(ctx, name: str, data: str, content_type: str) -> None:
         raise api_error(exc, "extraction output") from None
 
 
+def _measure(ctx, blocks: list[clean.Block], declared: int | None) -> None:
+    """Record the two lengths, and mark the link when the extracted one is too short (#6)."""
+    words = extracted_words(blocks)
+    ctx.metadata["extracted_words"] = words
+    if declared is None:
+        return
+    ctx.metadata["declared_words"] = declared
+    if words * 100 < declared * TRUNCATED_PERCENT:
+        # A string, so that the query of linkcast-ctl does not depend on how Workflows writes a boolean.
+        ctx.metadata["possibly_truncated"] = "true"
+        logger.warning("%s %s possibly truncated: %d of %d words", STEP, ctx.link_id, words, declared)
+
+
 def run(ctx, http) -> bytes:
-    title, site, text, _, blocks = extract_with_report(http, ctx.url)
+    title, site, text, _, blocks, declared = extract_with_report(http, ctx.url)
     _put(ctx, "site.txt", site, "text/plain; charset=utf-8")
     structured = {"version": 1, "blocks": [{"kind": b.kind, "text": b.text} for b in blocks]}
     _put(ctx, "blocks.json", json.dumps(structured, ensure_ascii=False), "application/json; charset=utf-8")
     # For the list of the web page (#15): the title and the source of the feed.
     found = {"title": " ".join(title.split())[:MAX_TITLE_CHARS], "source": source_name(site, ctx.url)}
     ctx.metadata.update({key: value for key, value in found.items() if value})
+    _measure(ctx, blocks, declared)
     return f"{ctx.url} {ctx.brief}\n{title}\n{text}".encode("utf-8")
 
 

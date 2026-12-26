@@ -374,7 +374,7 @@ def test_local_command_prints_removed_parts_and_text(monkeypatch, capsys):
     from linkcast.pipeline.step import StepError
 
     monkeypatch.setattr(
-        extraction, "extract_with_report", lambda http, url: ("T", "S", "Plain text", [("url", "https://b.example")], [])
+        extraction, "extract_with_report", lambda http, url: ("T", "S", "Plain text", [("url", "https://b.example")], [], None)
     )
     assert clean.main(["https://example.com/a"]) == 0
     out = capsys.readouterr().out

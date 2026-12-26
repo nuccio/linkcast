@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 import trafilatura.utils
 
-from linkcast.pipeline import extraction
+from linkcast.pipeline import clean, extraction
 from linkcast.pipeline.step import StepContext, StepError
 from pipeline_fakes import LINK_ID, FakeBucket, FakeHttp
 
@@ -18,7 +18,7 @@ HTML = "text/html; charset=utf-8"
 
 def extract(http, url):
     """(title, text, site) from the function the step uses."""
-    title, site, text, _, _ = extraction.extract_with_report(http, url)
+    title, site, text, _, _, _ = extraction.extract_with_report(http, url)
     return title, text, site
 
 
@@ -445,13 +445,94 @@ def run_context(url=URL):
 def test_the_answer_carries_the_title_and_the_source():
     ctx = run_context()
     extraction.run(ctx, FakeHttp({URL: page("article_rich.html")}))
+    words = ctx.metadata.pop("extracted_words")
+    assert words >= extraction.MIN_WORDS
     assert ctx.metadata == {"title": "Ten Squared Ideas", "source": "Example Journal"}
 
 
 def test_the_title_is_one_line_cut_and_a_missing_one_is_left_out(monkeypatch):
     for title, expected in (("a\n b " + "x" * 600, ("a b " + "x" * 600)[:500]), ("", None)):
-        monkeypatch.setattr(extraction, "extract_with_report", lambda http, url, t=title: (t, "", "text", [], []))
+        monkeypatch.setattr(extraction, "extract_with_report", lambda http, url, t=title: (t, "", "text", [], [], None))
         ctx = run_context("https://www.example.org/a")
         extraction.run(ctx, None)
         assert ctx.metadata.get("title") == expected
         assert ctx.metadata["source"] == "example.org"
+
+
+# --- possibly truncated pages (#6) ------------------------------------------------------
+
+
+def with_json_ld(*scripts):
+    """The saved article with JSON-LD scripts in its head."""
+    tags = "".join(f'<script type="application/ld+json">{script}</script>' for script in scripts)
+    body = (FIXTURES / "article.html").read_bytes().replace(b"</head>", tags.encode() + b"</head>")
+    return FakeHttp({URL: (200, body, HTML)})
+
+
+def measured(http):
+    ctx = run_context()
+    extraction.run(ctx, http)
+    return ctx.metadata
+
+
+def ld(data):
+    return f'<script type="application/ld+json">{json.dumps(data)}</script>'
+
+
+def test_a_declared_length_close_to_the_text_is_not_marked():
+    n = measured(with_json_ld())["extracted_words"]
+    metadata = measured(with_json_ld(json.dumps({"@type": "Article", "wordCount": n})))
+    assert (metadata["extracted_words"], metadata["declared_words"]) == (n, n)
+    assert "possibly_truncated" not in metadata
+
+
+def test_a_much_longer_declared_length_marks_the_link_and_logs_no_text(caplog):
+    n = measured(with_json_ld())["extracted_words"]
+    metadata = measured(with_json_ld(json.dumps({"@type": "Article", "wordCount": str(3 * n)})))
+    assert metadata["declared_words"] == 3 * n and metadata["possibly_truncated"] == "true"
+    assert f"{LINK_ID} possibly truncated: {n} of {3 * n} words" in caplog.text
+    assert "Harrowgate" not in caplog.text
+
+
+@pytest.mark.parametrize(
+    "scripts",
+    [(), ("{not json",), ('{"wordCount": "about 900"}',), ('{"wordCount": -1}',), ('{"wordCount": true}',), ('{"wordCount": "' + "9" * 5000 + '"}',)],
+)
+def test_an_absent_or_invalid_declared_length_is_left_out(scripts):
+    metadata = measured(with_json_ld(*scripts))
+    assert metadata["extracted_words"] >= extraction.MIN_WORDS
+    assert "declared_words" not in metadata and "possibly_truncated" not in metadata
+
+
+@pytest.mark.parametrize("declared, marked", [(100, False), (125, False), (126, True)])
+def test_the_mark_starts_under_80_percent(monkeypatch, declared, marked):
+    blocks = [clean.Block(clean.PARAGRAPH, "w " * 100)]
+    monkeypatch.setattr(
+        extraction, "extract_with_report", lambda http, url: ("T", "S", "text", [], blocks, declared)
+    )
+    assert ("possibly_truncated" in measured(None)) is marked
+
+
+def test_word_count_wins_over_article_body_and_the_largest_node_wins():
+    graph = {"@graph": [{"wordCount": 10}, {"wordCount": 900}, {"articleBody": "w " * 5000}]}
+    assert extraction.declared_words(ld(graph)) == 900
+
+
+def test_article_body_is_counted_without_markup():
+    body = "<p>one <a href='x y'>two</a></p><p>three&nbsp;four</p>"
+    assert extraction.declared_words(ld({"articleBody": body})) == 4
+
+
+def test_deep_json_ld_does_not_break_the_measure():
+    data = "[" * 900 + '{"wordCount": 7}' + "]" * 900
+    assert extraction.declared_words(f'<script type="application/ld+json">{data}</script>') == 7
+
+
+def test_json_ld_too_deep_to_parse_is_ignored():
+    data = "[" * 100_000 + "]" * 100_000
+    assert extraction.declared_words(f'<script type="application/ld+json">{data}</script>') is None
+
+
+def test_code_counts_as_extracted_and_captions_and_tables_do_not():
+    kinds = (clean.PARAGRAPH, clean.CODE, clean.CAPTION, clean.TABLE)
+    assert extraction.extracted_words([clean.Block(kind, "one two") for kind in kinds]) == 4
