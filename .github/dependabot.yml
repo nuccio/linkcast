@@ -2,9 +2,10 @@
 # has to be 7 days old before it is proposed, which gives the community time to
 # spot a malicious one. Security updates are not held back by the cooldown.
 #
-# Only the GitHub Actions are covered for now: the repository has no Python
-# dependency file yet. The issue that adds pyproject.toml adds the pip (or uv)
-# entry here, with the same cooldown and grouping.
+# The uv entry covers pyproject.toml and uv.lock. It does not cover
+# src/linkcast/pipeline/entry/requirements.txt: that list is unpinned, so there
+# is no version to update or to match an alert, and the uv entry does not read
+# it.
 
 version: 2
 updates:
@@ -16,4 +17,14 @@ updates:
       default-days: 7
     groups:
       github-actions:
+        patterns: ["*"]
+
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      uv:
         patterns: ["*"]
