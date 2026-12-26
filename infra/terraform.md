@@ -236,7 +236,7 @@ What was created stays, and the state records it. Repeat blocks 3 and 4 of "Crea
 | `SERVICE_DISABLED`, or an API "has not been used in project" | The API was enabled a moment ago | Wait 5 minutes, then blocks 3 and 4 |
 | Service account "does not exist" | A new account takes a moment to be visible | The same |
 | `401`, invalid credentials | The token expired, or `gcloud` is not logged in | `gcloud auth login`, then blocks 3 and 4 |
-| `403` on the budget | Your account does not administer the billing account, or the billing project is wrong | Check the last line of the file. Then open an issue |
+| `403` on the budget | Your account does not administer the billing account, or the billing project is wrong | Check the `BILLING_ACCOUNT` line of the file. Then open an issue |
 | `409` on a bucket | The name is taken by someone else | Change that name in the file, then blocks 3 and 4 |
 | `Saved plan is stale` | Something changed after the plan | Blocks 3 and 4 |
 | `Error acquiring the state lock` | An earlier run was interrupted | Make sure no other run is open, then `terraform force-unlock` with the id in the message, preceded by the token as in the other blocks |
