@@ -48,8 +48,11 @@ GCP_VARIABLES = [
     "TEST_USER",
     *DOMAIN_VARIABLES,
 ]
+# The website (#291, #309): only in prod.
+WEBSITE_VARIABLES = ["WEBSITE_SITE_ID", "WEBSITE_DOMAIN", "WEBSITE_REDIRECT_DOMAINS"]
 PROD_GCP_VARIABLES = [
-    "PROJECT_ID", "REGION", "BUCKET_NAME", "PIPELINE_BUCKET", "BILLING_ACCOUNT", *DOMAIN_VARIABLES
+    "PROJECT_ID", "REGION", "BUCKET_NAME", "PIPELINE_BUCKET", "BILLING_ACCOUNT", *WEBSITE_VARIABLES,
+    *DOMAIN_VARIABLES,
 ]
 VALID_GCP_ENV = (
     'PROJECT_ID=my-project-1\nREGION=europe-west1\nBUCKET_NAME=my-feed-bucket\n'
@@ -125,7 +128,7 @@ def test_the_template_of_prod_has_exactly_its_variables_in_double_quotes():
     for line in lines:
         assert re.fullmatch(r'[A-Z_]+="[^"$`\\]*"', line), line
     values = env_values(PROD_EXAMPLE)
-    for name in ("PROJECT_ID", "BUCKET_NAME", "PIPELINE_BUCKET", "BILLING_ACCOUNT"):
+    for name in ("PROJECT_ID", "BUCKET_NAME", "PIPELINE_BUCKET", "BILLING_ACCOUNT", *WEBSITE_VARIABLES):
         assert values[name] == f"<{name}>"
     assert values["REGION"] == "europe-west1"
 
@@ -635,6 +638,47 @@ def test_the_reader_refuses_what_is_not_a_host_name(name, env, bad, tmp_path):
     result = read_domains(tmp_path, env, f'{name}="{bad}"\n')
     assert result.returncode == 1
     assert name in result.stderr and f"config/{env}/gcp.env" in result.stderr
+    assert bad not in result.stderr
+
+
+def read_website(tmp_path: Path, lines: str):
+    write_gcp_env(tmp_path, VALID_GCP_ENV + lines, "prod")
+    call = 'read_gcp_env "$PWD" prod || die "$ENV_ERROR"'
+    return run_bash(PIPELINE_DEPLOY, [], call, tmp_path, WEBSITE_VARIABLES)
+
+
+@pytest.mark.parametrize(
+    "name, value",
+    [
+        ("WEBSITE_SITE_ID", "my-site"),
+        ("WEBSITE_DOMAIN", "example.com"),
+        ("WEBSITE_REDIRECT_DOMAINS", "www.example.com"),
+        ("WEBSITE_REDIRECT_DOMAINS", "www.example.com,example.org"),
+    ],
+)
+def test_the_reader_accepts_the_website_variables(name, value, tmp_path):
+    result = read_website(tmp_path, f'{name}="{value}"\n')
+    assert result.returncode == 0, result.stderr
+    assert output_values(result)[name] == value
+
+
+@pytest.mark.parametrize(
+    "name, bad",
+    [
+        ("WEBSITE_SITE_ID", "My Site"),
+        ("WEBSITE_SITE_ID", "-my-site"),
+        ("WEBSITE_SITE_ID", "a" * 31),
+        ("WEBSITE_DOMAIN", "https://example.com"),
+        ("WEBSITE_DOMAIN", "example.com,example.org"),
+        ("WEBSITE_REDIRECT_DOMAINS", "a.example.com, b.example.com"),
+        ("WEBSITE_REDIRECT_DOMAINS", "example.com,"),
+        ("WEBSITE_REDIRECT_DOMAINS", "https://example.com"),
+    ],
+)
+def test_the_reader_refuses_a_bad_website_value(name, bad, tmp_path):
+    result = read_website(tmp_path, f'{name}="{bad}"\n')
+    assert result.returncode == 1
+    assert name in result.stderr and "config/prod/gcp.env" in result.stderr
     assert bad not in result.stderr
 
 

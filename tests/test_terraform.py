@@ -173,22 +173,37 @@ def test_the_lock_file_has_the_providers_for_the_two_platforms():
 # ---------------------------------------------------------------- the website (#291)
 
 
-def test_the_website_has_one_address_and_three_redirects():
+# The site id and the domains are written in no tracked file (#309).
+WEBSITE_VARIABLES = ("WEBSITE_SITE_ID", "WEBSITE_DOMAIN", "WEBSITE_REDIRECT_DOMAINS")
+
+
+def test_the_website_has_one_address_and_its_redirects_from_variables():
     main = resource("google_firebase_hosting_custom_domain", "main")
-    assert re.search(r'custom_domain\s*=\s*"linkcast\.it"', main)
+    assert re.search(r"^\s*custom_domain\s*=\s*var\.WEBSITE_DOMAIN$", main, flags=re.MULTILINE)
     assert "redirect_target" not in main
     redirect = resource("google_firebase_hosting_custom_domain", "redirect")
-    domains = re.search(r"for_each\s*=\s*toset\(\[(.*?)\]\)", redirect, flags=re.DOTALL).group(1)
-    assert re.findall(r'"([^"]+)"', domains) == ["www.linkcast.it", "linkcast.online", "linkcast.org"]
+    assert re.search(
+        r'^\s*for_each\s*=\s*toset\(split\(",", var\.WEBSITE_REDIRECT_DOMAINS\)\)$',
+        redirect,
+        flags=re.MULTILINE,
+    )
     assert re.search(
         r"redirect_target\s*=\s*google_firebase_hosting_custom_domain\.main\.custom_domain", redirect
     )
+    assert "(var.WEBSITE_DOMAIN) = google_firebase_hosting_custom_domain.main" in code()
 
 
-def test_the_site_has_the_id_that_the_page_is_deployed_to():
-    # The same id is in firebase.json of the repository linkcast-website.
+def test_the_site_id_is_a_variable():
     site = resource("google_firebase_hosting_site", "website")
-    assert re.findall(r'site_id\s*=\s*"([^"]+)"', site) == ["linkcast-it"]
+    assert re.search(r"^\s*site_id\s*=\s*var\.WEBSITE_SITE_ID$", site, flags=re.MULTILINE)
+
+
+def test_the_website_variables_have_no_default():
+    # A default would let a plan replace the site or a domain.
+    for name in WEBSITE_VARIABLES:
+        match = re.search(rf'^variable "{name}" \{{\n(.*?)^\}}', code(), flags=re.DOTALL | re.MULTILINE)
+        assert match, name
+        assert "default" not in match.group(1), name
 
 
 def test_an_apply_does_not_wait_for_the_dns():

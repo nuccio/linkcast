@@ -1,4 +1,4 @@
-# The website of linkcast.it (#291), on Firebase Hosting. Its files are in the
+# The website (#291), on Firebase Hosting. Its files are in the
 # repository linkcast-website. It is only in prod, so it is not in foundations.
 
 resource "google_project_service" "website" {
@@ -25,24 +25,20 @@ resource "google_firebase_project" "website" {
 resource "google_firebase_hosting_site" "website" {
   provider = google-beta
   project  = google_firebase_project.website.project
-  site_id  = "linkcast-it"
+  site_id  = var.WEBSITE_SITE_ID
 }
 
 resource "google_firebase_hosting_custom_domain" "main" {
   provider      = google-beta
   project       = var.PROJECT_ID
   site_id       = google_firebase_hosting_site.website.site_id
-  custom_domain = "linkcast.it"
+  custom_domain = var.WEBSITE_DOMAIN
 
   wait_dns_verification = false
 }
 
 resource "google_firebase_hosting_custom_domain" "redirect" {
-  for_each = toset([
-    "www.linkcast.it",
-    "linkcast.online",
-    "linkcast.org",
-  ])
+  for_each = toset(split(",", var.WEBSITE_REDIRECT_DOMAINS))
 
   provider        = google-beta
   project         = var.PROJECT_ID
@@ -57,7 +53,7 @@ resource "google_firebase_hosting_custom_domain" "redirect" {
 output "website_dns" {
   value = {
     for name, domain in merge(
-      { "linkcast.it" = google_firebase_hosting_custom_domain.main },
+      { (var.WEBSITE_DOMAIN) = google_firebase_hosting_custom_domain.main },
       google_firebase_hosting_custom_domain.redirect,
     ) : name => domain.required_dns_updates
   }
