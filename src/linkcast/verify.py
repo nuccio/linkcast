@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from xml.etree import ElementTree
 
 from linkcast import removal, welcome
+from linkcast.pipeline import episode
 from linkcast.pipeline.captions import mp3_seconds
 from linkcast.pipeline.entry import users
 from linkcast.pipeline.step import LINK_ID
@@ -321,7 +322,8 @@ class Verification:
             for hours, minutes, seconds, ms in (cue[:4], cue[4:]):
                 times.append(int(hours) * 3600 + int(minutes) * 60 + int(seconds) + int(ms) / 1000)
         expect(times and times == sorted(times), "the times of the transcript are not in order")
-        expect(abs(times[-1] - self.seconds) <= 2, "the transcript does not end with the audio")
+        # No cue covers the final pause (#304).
+        expect(abs(times[-1] + episode.FINAL_PAUSE - self.seconds) <= 2, "the transcript does not end with the audio")
 
     def another_episode(self) -> str | None:
         """The name of an episode of another user; only the field ``environment`` of its link is read."""
