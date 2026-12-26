@@ -84,7 +84,7 @@ The service tests use [uv](https://docs.astral.sh/uv/) and Python 3.13:
 uv sync --frozen                          # install the dependencies from uv.lock
 uv run pytest tests/app                   # service and pipeline tests, with a fake bucket
 python3 -m pip install pytest             # test dependencies of the repository checks
-python3 -m pytest tests                   # repository checks (English only, links, runbook)
+python3 -m pytest tests                   # repository checks (English only, no domains, links, runbook)
 ```
 
 The tests of the Chrome extension are in `tests/chrome_extension/`; `python3 -m pytest tests` runs them with `node --test` (Node 22.12 or newer; without Node they are skipped, except in CI).
