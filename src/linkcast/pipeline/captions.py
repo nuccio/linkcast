@@ -1,10 +1,11 @@
 """The transcript of an episode as WebVTT, with estimated times (#188).
 
 Cloud Text-to-Speech gives no times for the voice in use, so they are worked
-out from the audio. The duration of each part of the episode (the intro, the
-article) is measured by reading the headers of its MP3 frames; inside a part,
-each paragraph is one cue and takes a share of the time proportional to its
-characters. The times are exact at the ends of a part and estimates inside it.
+out from the audio. The duration of each part of the episode (the title, the
+brief, the body, the sound and the pauses, which have no text) is measured by
+reading the headers of its MP3 frames; inside a part, each paragraph is one cue
+and takes a share of the time proportional to its characters. The times are
+exact at the ends of a part and estimates inside it.
 """
 
 # Layer III bit rates in kbit/s by index; 0 (free) and 15 (invalid) are refused.

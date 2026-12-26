@@ -2,9 +2,9 @@
 
 The output of the rewrite step has the request line, the Italian title, the
 brief on one line (may be empty) and the body, one paragraph per line (#191).
-The MP3 is made of two parts: the opening (the title, then the brief), spoken
-by the ``mp3`` step, and the body, spoken by the ``audio`` step. The ``feed``
-step publishes the same two pieces as the transcript of the episode (#182), so
+The ``mp3`` step speaks the title and the brief, one request each, and the
+``audio`` step the body; ``episode.py`` says how they are joined. The ``feed``
+step publishes the same pieces as the transcript of the episode (#182), so
 they are defined here and nowhere else.
 """
 
@@ -23,12 +23,12 @@ def brief(rewrite: str) -> str:
     return parts(rewrite)[1]
 
 
-def opening_speech(rewrite: str) -> str:
-    """What the mp3 step speaks first: the title as a sentence of its own, then the brief."""
+def opening_speech(rewrite: str) -> tuple[str, str]:
+    """What the mp3 step speaks: the title as a sentence of its own, and the brief; each may be empty."""
     title, intro, _ = parts(rewrite)
     if title and title[-1] not in ".!?":
         title += "."
-    return "\n".join(piece for piece in (title, intro) if piece)
+    return title, intro
 
 
 def body_speech(rewrite: str) -> str:

@@ -17,6 +17,7 @@ from google.api_core import exceptions as google_exceptions
 from conftest import FakeBucket
 from linkcast import ctl, verify, welcome
 from linkcast.app import Config, create_app
+from linkcast.pipeline import episode
 from linkcast.pipeline.captions import mp3_seconds, webvtt
 from linkcast.pipeline.entry import users
 from linkcast.storage import AudioStorage
@@ -202,7 +203,8 @@ class World:
             return
         self.executions[EXECUTION] = "SUCCEEDED"
         link.update(status="processed", stage="feed", metadata=dict(self.metadata))
-        transcript = webvtt([("First.\nSecond.", mp3_seconds(self.audio))])
+        # No cue covers the final pause (#304).
+        transcript = webvtt([("First.\nSecond.", mp3_seconds(self.audio) - episode.FINAL_PAUSE)])
         self.put("feed-b", f"dev/{RUN_LINK}.mp3", self.audio, {"title": "Secret title", "duration": "100"})
         self.put("feed-b", f"dev/{RUN_LINK}.vtt", self.vtt or transcript.encode())
         self.executions[EXECUTION] = self.end_state or "SUCCEEDED"
@@ -676,15 +678,22 @@ def vtt(*times):
     [
         vtt(("00:00:50.000", "00:01:40.000"), ("00:00:00.000", "00:00:50.000")),
         vtt(("00:00:00.000", "00:01:30.000")),
+        vtt(("00:00:00.000", "00:01:40.000")),
         b"WEBVTT\n\n",
         b"<html>",
     ],
-    ids=["out of order", "ends early", "no cue", "not WebVTT"],
+    ids=["out of order", "ends early", "covers the final pause", "no cue", "not WebVTT"],
 )
 def test_transcript_check_fails(world, capsys, content):
     world.vtt = content
     _, result, _ = run(world, capsys)
     failed(result, "Transcript")
+
+
+def test_transcript_check_allows_for_the_final_pause(world, capsys, monkeypatch):
+    monkeypatch.setattr(episode, "FINAL_PAUSE", 5.0)
+    _, result, _ = run(world, capsys)
+    assert result["Transcript"] == "ok"
 
 
 @pytest.mark.parametrize(

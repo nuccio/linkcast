@@ -98,3 +98,13 @@ def client(bucket, database):
     config = Config(audio_bucket="fake-bucket", audio_prefix="dev/", feed_title="LinkCast (dev)")
     app = create_app(config, AudioStorage(bucket, config.audio_prefix), database)
     return app.test_client()
+
+
+@pytest.fixture
+def fixed_sound(monkeypatch, tmp_path):
+    """An opening sound of 2.4 s, so that the times of a test do not depend on the file in the package."""
+    from linkcast.pipeline import episode
+
+    path = tmp_path / "sound.mp3"
+    path.write_bytes((b"\xff\xf3\x44\xc4" + b"s" * 92) * 100)
+    monkeypatch.setattr(episode, "OPENING_SOUND", path)

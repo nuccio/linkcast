@@ -6,11 +6,14 @@ import pytest
 from google.api_core import exceptions as google_exceptions
 
 from linkcast.pipeline import audio, feed, mp3
+from linkcast.pipeline import episode as structure
 from linkcast.pipeline.step import StepContext, StepError
 from linkcast.storage import AudioStorage
 from pipeline_fakes import LINK_ID, FakeBucket, FakeTTS, FakeTTSResponse
 
 MP3 = b"ID3-the-episode"
+
+pytestmark = pytest.mark.usefixtures("fixed_sound")
 
 
 class PublishedBlob:
@@ -269,18 +272,19 @@ def test_real_step_publishes_through_the_app(monkeypatch):
 # The transcript of the episode (#182): the text the MP3 was made from, as WebVTT (#188).
 
 REWRITE = f"{URL} a brief\nTitle text\nUn brief scritto.\nPrimo paragrafo.\nSecondo paragrafo."
-FRAME = bytes([0xFF, 0xF3, 0x84, 0xC4]) + b"\0" * 188  # an MP3 frame of 24 ms
+FRAME = b"\xff\xf3\x44\xc4" + b"a" * 92  # 24 ms of speech in the format of the voice
 OPENING = ["Title text.", "Un brief scritto."]
 BODY = ["Primo paragrafo.", "Secondo paragrafo."]
 
 
-def episode(env="dev", intro=100, article=1000, brief="a brief", extra=None, audio_output=True):  # noqa: E501
-    """A link ready to publish; ``intro`` and ``article`` are numbers of frames."""
+def episode(env="dev", opening=(40, 60), article=1000, brief="a brief", extra=None, audio_output=True):  # noqa: E501
+    """A link ready to publish; ``opening`` (title, brief) and ``article`` are numbers of frames."""
     files = {f"{env}/rewrite/{LINK_ID}.txt": REWRITE, **(extra or {})}
     if audio_output:
         files[f"{env}/audio/{LINK_ID}.mp3"] = FRAME * article
     ctx = context(env, files)
-    ctx.bucket.objects[f"{env}/mp3/{LINK_ID}.mp3"] = FRAME * (intro + article)
+    title, intro = (FRAME * frames for frames in opening)
+    ctx.bucket.objects[f"{env}/mp3/{LINK_ID}.mp3"] = structure.assemble(title, intro, FRAME * article)
     ctx.brief = brief
     return ctx
 
@@ -309,24 +313,41 @@ def test_the_brief_sent_with_the_link_is_not_in_the_transcript():
 
 def test_transcript_has_only_the_title_when_the_brief_is_empty():
     rewrite = {f"dev/rewrite/{LINK_ID}.txt": f"{URL} a brief\nTitle text\n\nPrimo paragrafo.\nSecondo paragrafo."}
-    assert [text for _, text in cues(episode(extra=rewrite))] == ["Title text.", *BODY]
+    assert [text for _, text in cues(episode(opening=(40, 0), extra=rewrite))] == ["Title text.", *BODY]
 
 
 def test_transcript_without_a_title_and_a_brief_is_the_body_alone():
     rewrite = {f"dev/rewrite/{LINK_ID}.txt": f"{URL} a brief\n\n\nOnly text."}
-    assert cues(episode(intro=0, extra=rewrite)) == [("00:00:00.000 --> 00:00:24.000", "Only text.")]
+    assert cues(episode(opening=(0, 0), extra=rewrite)) == [("00:00:02.904 --> 00:00:26.904", "Only text.")]
 
 
-def test_the_opening_has_its_own_duration_and_the_body_that_of_the_audio_file():
-    found = cues(episode())  # 100 frames of 24 ms for the opening, 1,000 for the body
-    assert found[0][0].startswith("00:00:00.000 --> ")
-    assert found[1][0].endswith(" --> 00:00:02.400")
-    assert found[2][0].startswith("00:00:02.400 --> ")
-    assert found[-1][0].endswith(" --> 00:00:26.400")
+def test_the_title_the_brief_and_the_body_start_at_their_real_times():
+    """Sound 2.4 s and 0.504; title 0.96; 1.008; brief 1.44; 1.488; body 24; final 1.992."""
+    times = [time for time, _ in cues(episode())]
+    assert times[0] == "00:00:02.904 --> 00:00:03.864"
+    assert times[1] == "00:00:04.872 --> 00:00:06.312"
+    assert times[2].startswith("00:00:07.800 --> ")
+    assert times[-1].endswith(" --> 00:00:31.800")  # no cue covers the final pause
+
+
+def test_the_duration_includes_the_sound_and_the_pauses():
+    ctx = episode()
+    publish(ctx)
+    assert ctx.metadata["duration"] == 34  # 33.792 s
 
 
 def test_without_the_audio_output_the_text_is_spread_over_the_episode():
     found = cues(episode(audio_output=False))
+    assert [text for _, text in found] == [*OPENING, *BODY]
+    assert found[0][0].startswith("00:00:00.000 --> ")
+    assert found[-1][0].endswith(" --> 00:00:33.792")
+
+
+def test_an_episode_made_before_the_structure_has_its_text_spread_over_it():
+    """A retried link whose mp3 output predates the deploy (#304)."""
+    ctx = episode()
+    ctx.bucket.objects[f"dev/mp3/{LINK_ID}.mp3"] = FRAME * 1100
+    found = cues(ctx)
     assert [text for _, text in found] == [*OPENING, *BODY]
     assert found[0][0].startswith("00:00:00.000 --> ")
     assert found[-1][0].endswith(" --> 00:00:26.400")
@@ -392,9 +413,10 @@ def test_the_transcript_is_exactly_what_the_speech_steps_speak():
     objects[f"dev/mp3/{LINK_ID}.mp3"] = mp3.run(ctx, client, "voice")
     ctx.input_name = f"dev/mp3/{LINK_ID}.mp3"
     found = cues(ctx)
-    body, opening = (call["input"].text for call in client.calls)
-    assert "\n".join(text for _, text in found) == f"{opening}\n{body}"
-    assert found[1][0].startswith("00:00:00.273 --> ")  # the opening is 29 frames, the title 11 of its 28 characters
+    body, title, brief = (call["input"].text for call in client.calls)
+    assert "\n".join(text for _, text in found) == f"{title}\n{brief}\n{body}"
+    # One frame per character: title 0.264 s, brief 0.408 s.
+    assert [time.split()[0] for time, _ in found[:3]] == ["00:00:02.904", "00:00:04.176", "00:00:06.072"]
 
 
 # -------------------------------------------- the metadata of the list (#15)

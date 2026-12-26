@@ -201,7 +201,7 @@ It prints one progress line per phase, then one line per check, `ok`, `FAILED (r
 | `Run` | the entry accepts the article and the workflow processes it within 10 minutes |
 | `Feed and MP3` | the feed is RSS with both episodes, the sizes of the MP3 agree and a byte range is answered |
 | `Duration` | measured and recorded duration differ by at most 2 seconds, and the words per minute are from 100 to 190 |
-| `Transcript` | it is WebVTT, its times are in order and it ends with the audio |
+| `Transcript` | it is WebVTT, its times are in order and it ends where the final pause of the audio starts |
 | `Access` | a wrong token, a token of the other kind and an episode of another user are refused |
 | `Removal` | both tokens are refused and no user, link, counter or file is left |
 | `Logs` | the entry, feed and step services wrote no error during the run |
