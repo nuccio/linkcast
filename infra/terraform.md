@@ -56,7 +56,7 @@ cat config/prod/gcp.env
 
 Expected: four lines with real values. To choose another id, edit the file now: 6 to 30 characters, lowercase letters, digits and hyphens. **After step 3 the id cannot change.** Go back: `rm config/prod/gcp.env`.
 
-The complete file, as in its template `config/prod/gcp.example.env` (step 5 adds the last line):
+The complete file, as in its template `config/prod/gcp.example.env`. Step 5 adds `BILLING_ACCOUNT`. Add the three `WEBSITE_` lines by hand before the first `plan`: [the website](website.md#2-load-the-values) says what they hold.
 
 ```text
 PROJECT_ID="<PROJECT_ID>"
@@ -64,6 +64,9 @@ REGION="europe-west1"
 BUCKET_NAME="<BUCKET_NAME>"
 PIPELINE_BUCKET="<PIPELINE_BUCKET>"
 BILLING_ACCOUNT="<BILLING_ACCOUNT>"
+WEBSITE_SITE_ID="<WEBSITE_SITE_ID>"
+WEBSITE_DOMAIN="<WEBSITE_DOMAIN>"
+WEBSITE_REDIRECT_DOMAINS="<WEBSITE_REDIRECT_DOMAINS>"
 ```
 
 The template also has the three optional [custom domains](ui.md#custom-domains-the-maintainer). Terraform accepts them and does not use them.

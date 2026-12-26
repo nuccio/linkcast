@@ -44,7 +44,7 @@ The APIs of #1 do not include Text-to-Speech or Vertex AI. Step 10 of [`infra/se
 
 ### The website
 
-`infra/terraform/prod/website.tf` adds Firebase to the project of `prod` (#291): the APIs `firebase.googleapis.com` and `firebasehosting.googleapis.com`, the Hosting site `linkcast-it` and its domains. `linkcast.it` shows the page; `www.linkcast.it`, `linkcast.online` and `linkcast.org` redirect to it. The site is public and static: it reads no data of the project and has no account and no secret. It holds a copy of the welcome episode. Firebase cannot be removed from the project. Runbook: [`infra/website.md`](../infra/website.md).
+`infra/terraform/prod/website.tf` adds Firebase to the project of `prod` (#291): the APIs `firebase.googleapis.com` and `firebasehosting.googleapis.com`, the Hosting site and its domains. One domain shows the page; the others redirect to it. The site id and the domains are in `config/prod/gcp.env`, in no tracked file (#309). The site is public and static: it reads no data of the project and has no account and no secret. It holds a copy of the welcome episode. Firebase cannot be removed from the project. Runbook: [`infra/website.md`](../infra/website.md).
 
 ## Status
 
