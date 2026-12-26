@@ -11,6 +11,7 @@
 #        ./linkcast-ctl.sh user reopen <address> --env dev|prod
 #        ./linkcast-ctl.sh welcome publish <file> --env dev|prod [--dry-run]
 #        ./linkcast-ctl.sh verify --env dev
+#        ./linkcast-ctl.sh truncated --env dev|prod
 #
 # Worker sessions (AGENT_ROLE set) may use --env dev only; the tool refuses prod,
 # and refuses `user` for dev too, and `welcome`.
@@ -20,7 +21,7 @@
 #
 # Needs PROJECT_ID and REGION from that file; reset also needs
 # PIPELINE_BUCKET and BUCKET_NAME; start, stop and status call gcloud; settings
-# show|set, watch and user limit need only PROJECT_ID; user add needs PROJECT_ID,
+# show|set, watch, truncated and user limit need only PROJECT_ID; user add needs PROJECT_ID,
 # REGION and BUCKET_NAME; welcome publish needs PROJECT_ID and BUCKET_NAME. The login is the gcloud login of
 # the owner (a worker session: its impersonated Application Default Credentials).
 # user add also admits the address to the web page in IAP, where there is one, and there

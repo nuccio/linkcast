@@ -346,7 +346,7 @@ def main(argv=None) -> int:
 
     try:
         with httpx.Client(headers={"User-Agent": extraction.USER_AGENT}, timeout=20, follow_redirects=True) as http:
-            _, _, text, removed, _ = extraction.extract_with_report(http, args[0])
+            _, _, text, removed, _, _ = extraction.extract_with_report(http, args[0])
     except StepError as exc:
         print(f"no text: {exc.reason}", file=sys.stderr)
         return 1
