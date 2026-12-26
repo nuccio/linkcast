@@ -102,19 +102,22 @@ def publish(bucket, speech, voice: str, title: str, body: str) -> int:
     """
     from linkcast.pipeline.audio import synthesize
     from linkcast.pipeline.captions import mp3_seconds, webvtt
+    from linkcast.pipeline.episode import assemble, timeline
     from linkcast.pipeline.spoken import body_speech, opening_speech
 
     # The shape of a rewrite output: the request line, the title, the brief, the body.
     rewrite = f"\n{title}\n\n{body}\n"
-    opening, spoken = opening_speech(rewrite), body_speech(rewrite)
-    intro, article = synthesize(speech, voice, opening), synthesize(speech, voice, spoken)
-    transcript = webvtt([(opening, mp3_seconds(intro)), (spoken, mp3_seconds(article))])
-    seconds = round(mp3_seconds(intro + article))
+    (heading, _), spoken = opening_speech(rewrite), body_speech(rewrite)
+    intro, article = synthesize(speech, voice, heading), synthesize(speech, voice, spoken)
+    # The structure of every episode (#304), with no brief.
+    audio = assemble(intro, b"", article)
+    transcript = webvtt(timeline(audio, heading, "", spoken, article) or [])
+    seconds = round(mp3_seconds(audio))
     if transcript is None or not seconds:
         raise NoTemplate("the duration of the audio could not be read")
     bucket.blob(TEXT).upload_from_string(f"{title}\n{body.strip()}\n", content_type="text/plain; charset=utf-8")
     bucket.blob(VTT).upload_from_string(transcript.encode("utf-8"), content_type=VTT_TYPE)
     mp3 = bucket.blob(MP3)
     mp3.metadata = {"title": title, "duration": str(seconds)}
-    mp3.upload_from_string(intro + article, content_type="audio/mpeg")
+    mp3.upload_from_string(audio, content_type="audio/mpeg")
     return seconds

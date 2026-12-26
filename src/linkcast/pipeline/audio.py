@@ -2,7 +2,8 @@
 
 Run with gunicorn `linkcast.pipeline.audio:create_app()`. The output is one MP3
 file: the body of the rewrite output (``spoken.py``), one request per chunk, the
-pieces joined. The title and the brief are spoken by the mp3 step.
+pieces joined. The title and the brief are spoken by the mp3 step, which builds
+the episode around this file (``episode.py``).
 """
 
 import os

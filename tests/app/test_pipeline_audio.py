@@ -4,6 +4,7 @@ import pytest
 from google.api_core import exceptions as google_exceptions
 
 from linkcast.pipeline import audio, mp3
+from linkcast.pipeline import episode as structure
 from linkcast.pipeline.step import StepContext
 from linkcast.pipeline.text import TTS_CHUNK_BYTES
 from pipeline_fakes import LINK_ID, FakeBucket, FakeTTS
@@ -63,31 +64,34 @@ def episode(title="Un titolo", brief="Un brief.", **kwargs):
     return ctx
 
 
-def test_episode_starts_with_the_title_and_the_brief_then_the_body_audio():
+def test_the_title_and_the_brief_are_two_requests_around_the_body_audio():
     client = FakeTTS()
     out = mp3.run(episode(), client, VOICE)
-    assert spoken(client) == ["Un titolo.\nUn brief."]
-    assert out == b"MP3[Un titolo.\nUn brief.]AUDIO"
+    assert spoken(client) == ["Un titolo.", "Un brief."]
+    assert out == structure.assemble(b"MP3[Un titolo.]", b"MP3[Un brief.]", b"AUDIO")
 
 
 def test_the_brief_sent_with_the_link_is_not_spoken():
     client = FakeTTS()
     mp3.run(episode(brief="Un brief."), client, VOICE)  # the request brief of the context is "my brief"
-    assert "my brief" not in spoken(client)[0]
+    assert not any("my brief" in text for text in spoken(client))
 
 
-def test_episode_with_an_empty_brief_starts_with_the_title():
+def test_episode_with_an_empty_brief_speaks_the_title_alone():
     client = FakeTTS()
-    assert mp3.run(episode(brief=""), client, VOICE) == b"MP3[Un titolo.]AUDIO"
+    assert mp3.run(episode(brief=""), client, VOICE) == structure.assemble(b"MP3[Un titolo.]", b"", b"AUDIO")
+    assert spoken(client) == ["Un titolo."]
 
 
 def test_a_title_that_ends_with_a_stop_gets_no_second_one():
-    assert mp3.run(episode(title="Fatto!"), FakeTTS(), VOICE) == b"MP3[Fatto!\nUn brief.]AUDIO"
-
-
-def test_episode_with_no_title_and_no_brief_starts_with_the_body():
     client = FakeTTS()
-    assert mp3.run(episode(title="", brief=""), client, VOICE) == b"AUDIO"
+    mp3.run(episode(title="Fatto!"), client, VOICE)
+    assert spoken(client)[0] == "Fatto!"
+
+
+def test_episode_with_no_title_and_no_brief_has_no_speech_request():
+    client = FakeTTS()
+    assert mp3.run(episode(title="", brief=""), client, VOICE) == structure.assemble(b"", b"", b"AUDIO")
     assert client.calls == []
 
 

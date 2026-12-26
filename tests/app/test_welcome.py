@@ -8,6 +8,7 @@ from google.api_core import exceptions as google_exceptions
 
 from linkcast import welcome
 from linkcast.app import Config, create_app
+from linkcast.pipeline import episode as structure
 from linkcast.pipeline.entry import users
 from linkcast.pipeline.step import LINK_ID
 from linkcast.storage import AudioStorage
@@ -147,6 +148,7 @@ class Speech:
         return types.SimpleNamespace(audio_content=self.FRAME * 50)
 
 
+@pytest.mark.usefixtures("fixed_sound")
 def test_publish_writes_the_template_with_the_mp3_last():
     speech, bucket = Speech(), WelcomeBucket()
     welcome.publish(bucket, speech, "a-voice", "A title", "First paragraph.\nSecond paragraph.\n")
@@ -154,13 +156,17 @@ def test_publish_writes_the_template_with_the_mp3_last():
     assert speech.spoken == ["A title.", "First paragraph.\nSecond paragraph."]
     assert set(speech.voices) == {"a-voice"}
     mp3 = bucket.blobs[welcome.MP3]
-    assert mp3.data == speech.FRAME * 100 and mp3.content_type == "audio/mpeg"
-    assert mp3.metadata == {"title": "A title", "duration": "2"}
+    piece = speech.FRAME * 50
+    assert mp3.data == structure.assemble(piece, b"", piece) and mp3.content_type == "audio/mpeg"
+    # Sound 2.4 s and 0.504; title 1.2; 1.488; body 1.2; final 1.992.
+    assert mp3.metadata == {"title": "A title", "duration": "9"}
     vtt = bucket.blobs[welcome.VTT]
     assert vtt.content_type == "text/vtt; charset=utf-8"
     assert re.findall(r"^[A-Z].*\.$", vtt.data.decode(), flags=re.MULTILINE) == [
         "A title.", "First paragraph.", "Second paragraph.",
     ]
+    starts = re.findall(r"^(\S+) -->", vtt.data.decode(), flags=re.MULTILINE)
+    assert starts[:2] == ["00:00:02.904", "00:00:05.592"]
     assert bucket.blobs[welcome.TEXT].data.decode() == "A title\nFirst paragraph.\nSecond paragraph.\n"
 
 

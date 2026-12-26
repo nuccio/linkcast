@@ -21,6 +21,7 @@ import os
 from google.api_core import exceptions as google_exceptions
 
 from linkcast.pipeline.captions import mp3_seconds, webvtt
+from linkcast.pipeline.episode import timeline
 from linkcast.pipeline.spoken import body_speech, brief, opening_speech
 from linkcast.pipeline.step import StepError, api_error, source_name
 from linkcast.pipeline.step import create_app as _create_app
@@ -79,25 +80,22 @@ def episode_transcript(ctx, episode: bytes) -> str | None:
     """The text the MP3 was made from, as WebVTT (#182, #188).
 
     None when the rewrite output is missing or the duration cannot be read. The
-    text is what the speech steps speak (``spoken.py``): the opening (the title
-    and the brief), then the body. The episode is the spoken opening followed by
-    the output of the audio step, so the two are measured apart; if it is not,
-    the text is spread over the whole.
+    text is what the speech steps speak (``spoken.py``): the title, the brief
+    and the body. ``episode.timeline`` finds where each is, around the sound and
+    the pauses; when the episode does not have that shape, the text is spread
+    over the whole.
     """
     rewrite = ctx.read_text(f"{ctx.environment}/rewrite/{ctx.link_id}.txt", "pipeline output")
     if rewrite is None:
         return None
-    intro, article = opening_speech(rewrite), body_speech(rewrite)
+    (title, intro), article = opening_speech(rewrite), body_speech(rewrite)
     try:
         blob = ctx.bucket.blob(f"{ctx.environment}/audio/{ctx.link_id}.mp3")
         audio = blob.download_as_bytes() if blob.exists() else b""
     except google_exceptions.GoogleAPICallError as exc:
         raise api_error(exc, "audio output") from None
-    if not audio or not episode.endswith(audio):
-        return webvtt([(f"{intro}\n{article}", mp3_seconds(episode))])
-    return webvtt(
-        [(intro, mp3_seconds(episode[: -len(audio)])), (article, mp3_seconds(audio))]
-    )
+    spans = timeline(episode, title, intro, article, audio)
+    return webvtt(spans or [("\n".join((title, intro, article)), mp3_seconds(episode))])
 
 
 def run(ctx, feed_bucket) -> bytes:
