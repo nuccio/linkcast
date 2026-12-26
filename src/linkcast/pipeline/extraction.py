@@ -221,6 +221,39 @@ def _figures(tree) -> list[tuple[str, clean.Block]]:
         return []
 
 
+def _read(body: bytes, url: str, hidden: bool):
+    """The page as Trafilatura reads it: document, blocks, removed parts and plain text.
+
+    With ``hidden`` False the elements the page hides are removed first. No article
+    gives no document and an empty text.
+    """
+    # Trafilatura detects the encoding itself; the tree is read with its own helper.
+    tree = trafilatura.utils.load_html(body)
+    if tree is None:
+        return None, [], [], ""
+    if not hidden:
+        clean.drop_hidden(tree)
+    figures = _figures(tree)
+    clean.prepare(tree)
+    # Tables are off as before: with them on Trafilatura loses the text of pages laid out in tables.
+    # Links and formatting are off: a heading that is a link keeps its words, and the space
+    # after an inline element stays. Superscripts are marked in the tree before.
+    document = trafilatura.bare_extraction(
+        tree,
+        url=url,
+        with_metadata=True,
+        include_comments=False,
+        include_tables=False,
+        include_formatting=False,
+        include_links=False,
+        favor_precision=True,
+    )
+    if document is None or document.body is None:
+        return None, [], [], ""
+    blocks, removed = clean.clean(clean.blocks_from_tree(document.body, figures))
+    return document, blocks, removed, clean.plain_text(blocks)
+
+
 def extract_with_report(
     http, url: str
 ) -> tuple[str, str, str, list[tuple[str, str]], list[clean.Block], int | None]:
@@ -238,32 +271,13 @@ def extract_with_report(
     html = _decode(body, content_type)
     if is_paywalled(html):
         raise StepError(422, "paywalled")
-    # Trafilatura detects the encoding itself; the tree is read with its own helper.
-    tree = trafilatura.utils.load_html(body)
-    if tree is None:
-        raise StepError(422, "no article text")
-    figures = _figures(tree)
-    clean.prepare(tree)
-    # Tables are off as before: with them on Trafilatura loses the text of pages laid out in tables.
-    # Links and formatting are off: a heading that is a link keeps its words, and the space
-    # after an inline element stays. Superscripts are marked in the tree before.
-    document = trafilatura.bare_extraction(
-        tree,
-        url=url,
-        with_metadata=True,
-        include_comments=False,
-        include_tables=False,
-        include_formatting=False,
-        include_links=False,
-        favor_precision=True,
-    )
-    if document is None or document.body is None:
-        raise StepError(422, "no article text")
-    blocks, removed = clean.clean(clean.blocks_from_tree(document.body, figures))
-    title = document.title or ""
-    text = clean.plain_text(blocks)
+    document, blocks, removed, text = _read(body, url, hidden=False)
+    if len(text.split()) < MIN_WORDS:
+        # The page may hide the article itself until a script shows it (#310).
+        document, blocks, removed, text = _read(body, url, hidden=True)
     if not text.strip():
         raise StepError(422, "no article text")
+    title = document.title or ""
     words = len(text.split())
     if words < MIN_WORDS:
         raise StepError(422, f"too short: {words} words")

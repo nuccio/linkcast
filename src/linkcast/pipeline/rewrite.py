@@ -38,7 +38,7 @@ import re
 import httpx2
 from google.api_core import exceptions as google_exceptions
 
-from linkcast.pipeline.clean import CODE, TABLE, Block
+from linkcast.pipeline.clean import CODE, TABLE, Block, strip_addresses
 from linkcast.pipeline.settings import MODEL_ID, read_model
 from linkcast.pipeline.step import StepError, api_error
 from linkcast.pipeline.step import create_app as _create_app
@@ -270,6 +270,19 @@ def _clean(name: str, text: str) -> str:
     return _tidy(text)
 
 
+def _without_addresses(name: str, text: str) -> tuple[str, int]:
+    """The text of a field without addresses (#310): the article may carry them in for the model to repeat."""
+    text, removed = _data(text), 0
+    while True:
+        stripped, count = strip_addresses(text)
+        # After the removal: it can leave an empty line, or join what is left into a marker of the prompt,
+        # and taking that marker out, or closing a gap, can put another address together.
+        text = _clean(name, stripped)
+        if not count:
+            return text, removed
+        removed += count
+
+
 def _tokens(response) -> dict:
     usage = getattr(response, "usage_metadata", None)
 
@@ -305,10 +318,12 @@ def parse(response, step: str) -> dict:
         items = json.loads(text)["fields"]
         if not isinstance(items, list) or [i["name"] for i in items] != NAMES[step]:
             raise ValueError
-        fields = [{"name": i["name"], "text": _clean(i["name"], i["text"])} for i in items]
+        cleaned = [(i["name"], *_without_addresses(i["name"], i["text"])) for i in items]
     except (ValueError, KeyError, TypeError, AttributeError):
         raise StepError(503, "rewrite unusable") from None
-    return {"step": step, "fields": fields, "tokens": _tokens(response)}
+    fields = [{"name": name, "text": text} for name, text, _ in cleaned]
+    addresses = sum(count for _, _, count in cleaned)
+    return {"step": step, "fields": fields, "addresses": addresses, "tokens": _tokens(response)}
 
 
 def generate(client, model: str, content: str, step: str) -> dict:
@@ -411,6 +426,7 @@ def record(ctx, article_words: int, requests: int, answers: list[dict], used: di
     for name in BODY + OPENING:
         metadata[f"rewrite_words_{name}"] = words(used[name])
     metadata["rewrite_marks"] = len(MARKS.findall(spoken))
+    metadata["rewrite_addresses_removed"] = sum(a["addresses"] for a in answers)
     for key in ("in", "cached", "out"):
         metadata[f"rewrite_tokens_{key}"] = sum(a["tokens"][key] for a in answers)
 

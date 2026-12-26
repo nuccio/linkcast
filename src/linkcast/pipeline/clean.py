@@ -14,6 +14,10 @@ The name a rule reports is what the local command shows:
 
 prints the removed parts and the plain text of a real page, for the maintainer
 to judge the rules. It writes no file and needs no GCP access.
+
+Two guards of #310 are here too: ``drop_hidden``, which the extraction runs on
+the HTML tree before it reads it, and ``strip_addresses``, which ``rewrite``
+runs on each field the model returns.
 """
 
 import re
@@ -39,6 +43,61 @@ class Block:
 
     kind: str
     text: str
+
+
+# --- the page: hidden text (#310) -------------------------------------------------------
+
+DISPLAY_NONE = re.compile(r"(?:^|;)\s*display\s*:\s*none\b", re.IGNORECASE)
+# The id React gives a part it streams hidden, which a script then moves into place.
+REACT_SEGMENT = re.compile(r"S:[0-9a-f]+$")
+
+
+def _is_hidden(node) -> bool:
+    hidden = node.get("hidden")
+    by_attribute = hidden is not None and hidden.strip().lower() != "until-found"
+    if not by_attribute and not DISPLAY_NONE.search(node.get("style") or ""):
+        return False
+    # ``html`` and ``body`` are shown later by a script; so is a React segment (the
+    # element, or for a part of a table the one inside it).
+    return node.tag not in ("html", "body") and not any(
+        REACT_SEGMENT.search(part.get("id") or "") for part in (node, *node)
+    )
+
+
+def _append_text(parent, child, texts: list[str]) -> None:
+    """Add ``texts`` after ``child``, or at the start of ``parent`` when there is none."""
+    if not texts:
+        return
+    added = "".join(texts)
+    if child is None:
+        parent.text = (parent.text or "") + added
+    else:
+        child.tail = (child.tail or "") + added
+
+
+def drop_hidden(tree) -> None:
+    """Remove the elements the page hides: their text is not for the reader, so not for us.
+
+    Only the ``hidden`` attribute and an inline ``display:none``; style sheets are
+    not read. A page can pose as a React segment to keep its hidden text.
+
+    An element is removed, not emptied: Trafilatura loses the text that follows an
+    empty one. That text is joined once for each run of removals, so a long run is
+    linear.
+    """
+    parents = [tree]
+    while parents:
+        parent = parents.pop()
+        before, tails = None, []
+        for child in list(parent):
+            if _is_hidden(child):
+                tails.append(child.tail or "")
+                parent.remove(child)
+                continue
+            _append_text(parent, before, tails)
+            before, tails = child, []
+            parents.append(child)
+        _append_text(parent, before, tails)
 
 
 # --- the page: superscripts -------------------------------------------------------------
@@ -251,6 +310,22 @@ def _close_gaps(text: str) -> str:
     text = re.sub(rf"^{gap}", "", text)
     text = re.sub(rf"\s*{GAP}{gap}(?=[,.;:!?)\]]|$)", "", text)
     return re.sub(rf"\s*{GAP}{gap}", " ", text)
+
+
+def strip_addresses(text: str) -> tuple[str, int]:
+    """``text`` without its URLs and e-mail addresses, and how many there were (#310).
+
+    The two rules of the article, line by line; a line with no address only has
+    its spaces collapsed, which also keeps the tidying linear.
+    """
+    removed: list = []
+    lines = []
+    for line in text.split("\n"):
+        line = _squash(line)
+        before = len(removed)
+        cut = emails(urls(line, removed), removed)
+        lines.append(_close_gaps(cut) if len(removed) > before else line)
+    return "\n".join(lines), len(removed)
 
 
 def _apply(text: str, rules, removed: list) -> str:
