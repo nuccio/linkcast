@@ -45,12 +45,21 @@ def test_it_covers_the_set_up_and_names_the_repository_of_the_page():
     assert "https://github.com/nuccio/linkcast-website" in body()
 
 
-def test_it_enables_the_apis_of_the_code_and_names_every_domain():
+def test_it_enables_the_apis_of_the_code():
     code = (ROOT / "infra" / "terraform" / "prod" / "website.tf").read_text(encoding="utf-8")
     apis = set(re.findall(r'"([a-z]+\.googleapis\.com)"', code))
     assert apis == set(re.findall(r"[a-z]+\.googleapis\.com", commands()))
-    for domain in ("linkcast.it", "www.linkcast.it", "linkcast.online", "linkcast.org"):
-        assert f'"{domain}"' in code and domain in body()
+
+
+def test_it_takes_the_site_and_the_domains_from_the_local_file():
+    for name in ("WEBSITE_SITE_ID", "WEBSITE_DOMAIN", "WEBSITE_REDIRECT_DOMAINS"):
+        assert name in body(), name
+    assert "https://${WEBSITE_DOMAIN}/" in commands()
+    # zsh does not split an unquoted variable: the list is split with tr.
+    assert """echo "$WEBSITE_REDIRECT_DOMAINS" | tr ',' '\\n' | while read -r name""" in commands()
+    # No host of the website is written (#309).
+    hosts = set(re.findall(r"https?://([^/\s)`\"']+)", body()))
+    assert hosts <= {"console.firebase.google.com", "github.com", "${WEBSITE_DOMAIN}", "${name}"}
 
 
 def test_a_block_that_loads_the_values_starts_in_the_checkout():

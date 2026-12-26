@@ -56,7 +56,7 @@ cat config/prod/gcp.env
 
 Expected: four lines with real values. To choose another id, edit the file now: 6 to 30 characters, lowercase letters, digits and hyphens. **After step 3 the id cannot change.** Go back: `rm config/prod/gcp.env`.
 
-The complete file, as in its template `config/prod/gcp.example.env` (step 5 adds the last line):
+The complete file, as in its template `config/prod/gcp.example.env`. Step 5 adds `BILLING_ACCOUNT`. Add the three `WEBSITE_` lines by hand before the first `plan`: [the website](website.md#2-load-the-values) says what they hold.
 
 ```text
 PROJECT_ID="<PROJECT_ID>"
@@ -64,6 +64,9 @@ REGION="europe-west1"
 BUCKET_NAME="<BUCKET_NAME>"
 PIPELINE_BUCKET="<PIPELINE_BUCKET>"
 BILLING_ACCOUNT="<BILLING_ACCOUNT>"
+WEBSITE_SITE_ID="<WEBSITE_SITE_ID>"
+WEBSITE_DOMAIN="<WEBSITE_DOMAIN>"
+WEBSITE_REDIRECT_DOMAINS="<WEBSITE_REDIRECT_DOMAINS>"
 ```
 
 The template also has the three optional [custom domains](ui.md#custom-domains-the-maintainer). Terraform accepts them and does not use them.
@@ -233,7 +236,7 @@ What was created stays, and the state records it. Repeat blocks 3 and 4 of "Crea
 | `SERVICE_DISABLED`, or an API "has not been used in project" | The API was enabled a moment ago | Wait 5 minutes, then blocks 3 and 4 |
 | Service account "does not exist" | A new account takes a moment to be visible | The same |
 | `401`, invalid credentials | The token expired, or `gcloud` is not logged in | `gcloud auth login`, then blocks 3 and 4 |
-| `403` on the budget | Your account does not administer the billing account, or the billing project is wrong | Check the last line of the file. Then open an issue |
+| `403` on the budget | Your account does not administer the billing account, or the billing project is wrong | Check the `BILLING_ACCOUNT` line of the file. Then open an issue |
 | `409` on a bucket | The name is taken by someone else | Change that name in the file, then blocks 3 and 4 |
 | `Saved plan is stale` | Something changed after the plan | Blocks 3 and 4 |
 | `Error acquiring the state lock` | An earlier run was interrupted | Make sure no other run is open, then `terraform force-unlock` with the id in the message, preceded by the token as in the other blocks |

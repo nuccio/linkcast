@@ -11,7 +11,7 @@
 APP_ENV_NAMES="ENVIRONMENT MOCK_STEPS STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS
   STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE REWRITE_MODEL FEED_TITLE DIGEST_MAX_ITEMS
   FEED_TOKEN_SECRET API_SECRET_NAME FEED_SA STEP_SA WORKFLOW_SA ENTRY_SA UI_SA UI_API_SA AGENT_SA"
-GCP_ENV_NAMES="PROJECT_ID REGION BUCKET_NAME PIPELINE_BUCKET BILLING_ACCOUNT AGENT_GOOGLE_ACCOUNT TEST_USER UI_DOMAIN FEED_DOMAIN ENTRY_DOMAIN"
+GCP_ENV_NAMES="PROJECT_ID REGION BUCKET_NAME PIPELINE_BUCKET BILLING_ACCOUNT WEBSITE_SITE_ID WEBSITE_DOMAIN WEBSITE_REDIRECT_DOMAINS AGENT_GOOGLE_ACCOUNT TEST_USER UI_DOMAIN FEED_DOMAIN ENTRY_DOMAIN"
 ENV_ERROR=""
 
 parse_assignment() {
@@ -113,6 +113,7 @@ read_app_env() {
 read_gcp_env() {
   # read_gcp_env <root of the checkout> <environment>: the real values, ignored by git.
   local root=$1 env=$2 file="config/$2/gcp.env" path line number=0 pattern common
+  local host='([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}'
   # shellcheck disable=SC2086
   empty_names $GCP_ENV_NAMES
   path="$root/$file"
@@ -142,7 +143,11 @@ read_gcp_env() {
       # Terraform reads BILLING_ACCOUNT; verify reads TEST_USER; agents' mode reads AGENT_GOOGLE_ACCOUNT.
       BILLING_ACCOUNT | AGENT_GOOGLE_ACCOUNT | TEST_USER) pattern='' ;;
       # The custom domains (#298): a host name, or empty for the address of Cloud Run.
-      UI_DOMAIN | FEED_DOMAIN | ENTRY_DOMAIN) pattern='^(([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63})?$' ;;
+      UI_DOMAIN | FEED_DOMAIN | ENTRY_DOMAIN) pattern="^($host)?\$" ;;
+      # The website (#291): Terraform reads them.
+      WEBSITE_SITE_ID) pattern='^[a-z0-9]([a-z0-9-]{0,28}[a-z0-9])?$' ;;
+      WEBSITE_DOMAIN) pattern="^$host\$" ;;
+      WEBSITE_REDIRECT_DOMAINS) pattern="^$host(,$host)*\$" ;;
       # Values of the removed digest reader (#252): an old gcp.env may still hold them.
       DIGEST_PARENT_PAGE_ID | DIGEST_TITLE_PREFIX) continue ;;
       *)
