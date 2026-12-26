@@ -308,6 +308,22 @@ def _close_gaps(text: str) -> str:
     return re.sub(rf"\s*{GAP}{gap}", " ", text)
 
 
+def strip_addresses(text: str) -> tuple[str, int]:
+    """``text`` without its URLs and e-mail addresses, and how many there were (#310).
+
+    The two rules of the article, line by line; a line with no address only has
+    its spaces collapsed, which also keeps the tidying linear.
+    """
+    removed: list = []
+    lines = []
+    for line in text.split("\n"):
+        line = _squash(line)
+        before = len(removed)
+        cut = emails(urls(line, removed), removed)
+        lines.append(_close_gaps(cut) if len(removed) > before else line)
+    return "\n".join(lines), len(removed)
+
+
 def _apply(text: str, rules, removed: list) -> str:
     """Run the rules on the text outside inline code, then close the gaps they leave."""
     spans = iter(re.findall(r"`[^`]*`", text))

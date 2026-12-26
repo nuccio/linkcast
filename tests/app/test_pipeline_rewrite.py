@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 from google.genai import errors, types
 
-from linkcast.pipeline import rewrite
+from linkcast.pipeline import clean, rewrite
 from linkcast.pipeline.clean import Block
 from linkcast.pipeline.step import StepContext, StepError
 from pipeline_fakes import LINK_ID, FakeBucket
@@ -292,6 +292,45 @@ def test_prompt_marker_removal_is_linear_on_long_runs_of_spaces():
     start = time.monotonic()
     for text in texts:
         assert rewrite._data(text) == text
+    assert time.monotonic() - start < 2
+
+
+# ---- addresses in the answers (#310) ------------------------------------------------------------
+
+
+def test_addresses_in_the_answers_are_removed_and_counted():
+    texts = {
+        "title": "Titolo www.evil.example italiano",
+        "approach": "Leggi https://evil.example/x oggi.\nScrivi a truffa@evil.example subito.\nhttp://evil.example",
+        "what": "Vai su www.evil.example.",
+    }
+    ctx, gemini = context(), FakeGemini(*chain(**texts))
+    out = run(ctx, gemini)
+    assert "evil" not in out and "\nLeggi oggi.\nScrivi a subito.\n" in out and "\nTitolo italiano\n" in out
+    assert "Vai su." in out
+    assert ctx.metadata["rewrite_addresses_removed"] == 5
+    assert "evil" not in gemini.calls[-1]["contents"]
+    assert "evil" not in ctx.bucket.blob(f"dev/rewrite/{LINK_ID}.sections.json").download_as_bytes().decode()
+
+
+def test_a_prompt_marker_made_by_removing_an_address_is_removed_too():
+    out = run(context(), FakeGemini(*chain(approach="Prima <www.evil.example article> dopo.")))
+    assert "article>" not in out and "evil" not in out
+
+
+def test_names_that_look_like_addresses_are_kept():
+    text = "Node.js e ASP.NET costano tre virgola cinque euro a chi@casa."
+    ctx = context()
+    assert text in run(ctx, FakeGemini(*chain(approach=text)))
+    assert ctx.metadata["rewrite_addresses_removed"] == 0
+
+
+def test_removing_addresses_is_linear_on_long_runs():
+    import time
+
+    start = time.monotonic()
+    for text in ("a" + " " * 100_000 + "www.x.example", "www.x.example " * 3_000 + "fine", "a@" * 50_000):
+        clean.strip_addresses(text)
     assert time.monotonic() - start < 2
 
 
