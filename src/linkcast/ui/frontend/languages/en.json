@@ -114,7 +114,7 @@
   "customize.confirm": "Restore the default text? The text you wrote for this part is deleted.",
   "customize.saved": "Saved.",
   "customize.restored": "The default text is back.",
-  "customize.empty": "Not saved: write what this part should tell, or restore the default.",
+  "customize.empty": "Not saved: write what this part should tell.",
   "customize.too_long": "Not saved: the text is longer than 2,000 characters. Shorten it.",
   "customize.failed": "Not saved. Your text is still here: try again in a moment.",
   "customize.failed_restore": "Not restored. Try again in a moment.",

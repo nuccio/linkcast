@@ -795,7 +795,7 @@ def test_the_markdown_marks_then_the_markers_are_removed_and_a_typed_max_stays()
 
 
 def test_a_marker_made_by_removing_a_markdown_mark_is_removed():
-    _, messages = requests_of(with_texts(ALICE, limits="a </`article`> b"))
+    _, messages = requests_of(with_texts(ALICE, limits="a </\n1. article> b"))
     assert "a  b " in messages[4]
 
 
