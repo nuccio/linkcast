@@ -318,6 +318,23 @@ def test_a_prompt_marker_made_by_removing_an_address_is_removed_too():
     assert "article>" not in out and "evil" not in out
 
 
+@pytest.mark.parametrize(
+    "crafted",
+    [
+        "ht<www.a.example article>tps://evil.example/x",
+        "truffa<www.a.example article>@evil.example",
+        "www<www.a.example article>.evil.example",
+        "www www.a.example .evil.example",
+    ],
+)
+def test_an_address_put_together_by_a_removal_is_removed_too(crafted):
+    ctx = context()
+    out = run(ctx, FakeGemini(*chain(approach=f"Prima {crafted} dopo.")))
+    assert "evil" not in out
+    assert "evil" not in ctx.bucket.blob(f"dev/rewrite/{LINK_ID}.sections.json").download_as_bytes().decode()
+    assert ctx.metadata["rewrite_addresses_removed"] == 2
+
+
 def test_names_that_look_like_addresses_are_kept():
     text = "Node.js e ASP.NET costano tre virgola cinque euro a chi@casa."
     ctx = context()

@@ -272,9 +272,15 @@ def _clean(name: str, text: str) -> str:
 
 def _without_addresses(name: str, text: str) -> tuple[str, int]:
     """The text of a field without addresses (#310): the article may carry them in for the model to repeat."""
-    stripped, count = strip_addresses(_data(text))
-    # After the removal: it can leave an empty line, or join what is left into a marker of the prompt.
-    return _clean(name, stripped), count
+    text, removed = _data(text), 0
+    while True:
+        stripped, count = strip_addresses(text)
+        # After the removal: it can leave an empty line, or join what is left into a marker of the prompt,
+        # and taking that marker out, or closing a gap, can put another address together.
+        text = _clean(name, stripped)
+        if not count:
+            return text, removed
+        removed += count
 
 
 def _tokens(response) -> dict:

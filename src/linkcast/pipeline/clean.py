@@ -14,6 +14,10 @@ The name a rule reports is what the local command shows:
 
 prints the removed parts and the plain text of a real page, for the maintainer
 to judge the rules. It writes no file and needs no GCP access.
+
+Two guards of #310 are here too: ``drop_hidden``, which the extraction runs on
+the HTML tree before it reads it, and ``strip_addresses``, which ``rewrite``
+runs on each field the model returns.
 """
 
 import re
