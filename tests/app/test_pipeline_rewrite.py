@@ -207,11 +207,11 @@ DEFAULTS = sections.texts_for(None, None)
 
 # The SHA-256 of the whole text of every prompt. A change to a prompt changes the hash: update it here and
 # raise PROMPT_VERSION in the same PR.
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 PROMPT_HASHES = {
     "SYSTEM_INSTRUCTION": "2aa3221e78a9ecdbc70f298ee3e0074c4f49885114c5691e89c74192637b29d9",
-    "RULES": "1ea35d69e1f2a04d3a769d5ae2325c658b98321e4bc2dfbf5ca5681589282cdf",
-    "HOW_TO_WORK": "b4e272470aa0a4d664dbfa5c79cee3991b4c9bfa248ba4b81e1e153295a54027",
+    "RULES": "005ad581a4b53b0a867b0c1144b7b799912d462452145e93dd0f467237d51e72",
+    "HOW_TO_WORK": "55b830365b5298212baf7526ad783291cd31899afff2303e01793a15244fd899",
     "context_goals": "7474773d1eff94aec71ed0e0dbc830a6682fc6907920b4010dce3716cbb4bb42",
     "approach": "c36be82f2df4f71ed89eb3c42efbcd5c37002ce750d9bc377f5665ee98226a63",
     "implementations": "f54b8937123078ce07f5b617ae0bca668a590cdfb67f29c0abef49e013a96062",
@@ -235,25 +235,38 @@ def test_the_prompts_are_the_ones_of_the_design():
     assert rewrite.PROMPT_VERSION == PROMPT_VERSION
 
 
-# The SHA-256 of the seven requests of a chain with no customized section, as they were before #305.
+def test_apostrophes_and_accents_are_spelling_and_the_last_check_asks_for_them():
+    # The accented letters are escapes: the repository is written in English (#320).
+    assert (
+        "\n- Apostrophes and accents are not punctuation. They are part of the spelling of Italian words, so always "
+        "write them, as in \"l'unico\", \"dell'azienda\", \"un'idea\", \"\u00e8\", \"pi\u00f9\", \"capacit\u00e0\". "
+        "An apostrophe that joins two words has no space after it.\n"
+    ) in rewrite.RULES
+    assert rewrite.HOW_TO_WORK.endswith(
+        "\n- Before you answer, check that every statement is in the article, that there is no punctuation other than "
+        "full stops and commas, and that no apostrophe or accent of an Italian word is missing."
+    )
+
+
+# The SHA-256 of the seven requests of a chain with no customized section: as before #305, plus the two sentences of #320.
 REQUEST_HASHES = {
     800: [
-        "ee72e98fabfd50935206b2d2c2df365b0c5307b3e0be89eef3eddad3ed736ba5",
-        "68beac6dff325b6f542446b1cb20e5ac33db8347b13ffa7f51c8d563f6cf10df",
-        "baa256932f7b128a594a0aedfcac3edd658f0f6c0bfe43b58d862d246183a7d4",
-        "051947fbbcb4fc6ca430acb1b23f6b043d9effd3997fd059d3b70b94614b8282",
-        "720df345026d36d3fc1979a49bea36963128af244ddeb6f92a2e1c56af2f4f0e",
-        "9f6addbd402f9b7b90c84c4c4ef4408bd4d273ccdb2e1a40f7f2bbc799757e50",
-        "232001c734e180d52f4daef780a9cf270c4b13c5cf57a0a10354db9772986ee1",
+        "b868b4bc3eaccb56cc11d13e5950a203c641b745300311195feb6438bd709448",
+        "8f87478be05c1c116b82d31f1b7927444f70884582b6325d97271e70692378e6",
+        "f58ef2292716492f780ea561e6038042636018991ff31cc9babafe2cc5c3d5c1",
+        "4334a4c83394845e310e2975ff6e43518adf1cea392e9fc53edf6c3c4fdeb290",
+        "e291cf833c035de65f87e60a65c6e30ba537f0c45c63347ab4be1b536021230b",
+        "aebc4467d070ea4d86d69e95cd298b04e2e02adcf968d237ec15e06c15738192",
+        "bf4bc065ac23395b37701e0edf506056d67f59e64d9c2e383ce0d54ad68b2544",
     ],
     200: [
-        "dcb88d4238adc1a9fc9a02e6b7cbc4f4fe31f7cecacf32a997f4c839d28ca3d3",
-        "e47a1a2acbe238465301d461a399b8e487a42343e7480a77e900a8d7c4127a96",
-        "7a707fad1c48cdec8c7beb03ac00e0e47264eb24433e0dafc9b984b59ca564c0",
-        "343ce6b06703b5fab5884b2f6e3f51a13c29f5511ea4e196acd3e5d84a0b68fc",
-        "0fb0b0d8af378487e96f910e63bb2cdc725cc0414fab907ee9b44b822a1e293c",
-        "73bde277c5928f1bc088f3e8382fcdc525dfeb5e0654488f17a28d1eaa8d7f09",
-        "6657443f2b5a96a282b0c501e98a0eb7f27afeb4480694a5a031e1008d57938e",
+        "19ac574f70aa491bf7bcd155f0cd0b430fb3f2afddcd997eae2314e7915f34de",
+        "8df1fd55bb369c5c8f1e790c6215a965d185357fbc58d76e1fc1605a57aecf97",
+        "9967de07596505e49b0fca8129930cc5c3731508696410678c97f46500011050",
+        "d521c7cc41bb8039f6d351988fbec9b7917718292aae2407f211ebbc4d777484",
+        "6f222856b06f4ce763917bef8d71f195bb3cd4b9f0978a57bd7ced1617f8a484",
+        "4ddcbb796cd07e6789cf523d4263b72790ec311a74dbdeda06a15b08e2997a6f",
+        "6b38121e87764a309f7319e936a51552620b5f3c86f963c937ba67ff26d51a1d",
     ],
 }
 
