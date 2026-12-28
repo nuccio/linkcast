@@ -480,3 +480,22 @@ def test_both_files_state_the_verify_rules():
         "a worker runs `linkcast-ctl verify --env dev` once.",
     ):
         assert required in claude, f"CLAUDE.md does not state {required!r}"
+
+
+def test_the_rules_say_what_verify_sends_to_speech_to_text():
+    """``verify`` also sends two pieces of its episode to Speech-to-Text (#324)."""
+    workflow = WORKFLOW_DOC.read_text(encoding="utf-8")
+    for required in (
+        "sends one article within the daily limit, sends the first and the last 10 seconds of its episode to "
+        "Speech-to-Text, and deletes that user and what they produced. A session calls Speech-to-Text in no other way.",
+        "start workflow executions outside the daily episode limit; send any audio to Speech-to-Text, which costs money;",
+    ):
+        assert required in workflow, f"the document does not state {required!r}"
+    security = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    assert "start executions outside the daily limit; send any audio to Speech-to-Text, which costs money;" in security
+    claude = CLAUDE_MD.read_text(encoding="utf-8")
+    assert (
+        "`verify.py` (#278: `linkcast-ctl verify --env dev`, the check of `dev` with a marked test user that it "
+        "removes; #324: it also compares the start and the end of the audio with the transcript, through "
+        "Speech-to-Text)"
+    ) in claude

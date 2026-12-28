@@ -197,15 +197,15 @@ A link with no mark is not proof that it is whole: a page that declares no lengt
 
 ## Verifying dev
 
-`linkcast-ctl verify --env dev` (#278) creates a test user with the address `TEST_USER` and the mark `test_user`, sends one article (PEP 274), checks the episode as a podcast app would, and removes the user and what they produced. It runs only for `dev`, costs as much as one short episode and takes a few minutes, at most about 25 when runs hang: a worker session runs it in the background. **One run at a time**: two runs delete each other's user.
+`linkcast-ctl verify --env dev` (#278) creates a test user with the address `TEST_USER` and the mark `test_user`, sends one article (PEP 274), checks the episode as a podcast app would, listens to its start and its end, and removes the user and what they produced. It runs only for `dev`, costs as much as one short episode plus under one cent of Speech-to-Text, and takes a few minutes, at most about 25 when runs hang: a worker session runs it in the background. **One run at a time**: two runs delete each other's user.
 
-Before the first run: `TEST_USER` in `config/dev/gcp.env`, an address that belongs to nobody, and, for a worker session, [the grant on `welcome/`](agents-access.md#the-welcome-template-for-verify). Run it from the checkout at `origin/main`:
+Before the first run: `TEST_USER` in `config/dev/gcp.env`, an address that belongs to nobody, and [Speech-to-Text](agents-access.md#speech-to-text-for-verify): its API, and for a worker session its role. A worker session also needs [the grant on `welcome/`](agents-access.md#the-welcome-template-for-verify). Run it from the checkout at `origin/main`:
 
 ```bash
 ./linkcast-ctl.sh verify --env dev
 ```
 
-It prints one progress line per phase, then one line per check, `ok`, `FAILED (reason)` or `not checked (reason)`, and never an address, token, title, text, project id or service address. It exits with `0` with no `FAILED`, `1` with at least one or when it stops, `2` for a wrong argument or a missing variable.
+It prints one progress line per phase, then one line per check, `ok`, `FAILED (reason)` or `not checked (reason)`, and never an address, token, title, text, word heard, project id or service address. It exits with `0` with no `FAILED`, `1` with at least one or when it stops, `2` for a wrong argument or a missing variable.
 
 | Line | `ok` when |
 |---|---|
@@ -214,6 +214,7 @@ It prints one progress line per phase, then one line per check, `ok`, `FAILED (r
 | `Feed and MP3` | the feed is RSS with both episodes, the sizes of the MP3 agree and a byte range is answered |
 | `Duration` | measured and recorded duration differ by at most 2 seconds, and the words per minute are from 100 to 190 |
 | `Transcript` | it is WebVTT, its times are in order and it ends where the final pause of the audio starts |
+| `Voice` | Speech-to-Text hears in the first and in the last 10 seconds of the MP3 the words of the transcript: for each piece at least 8 words heard, and at least 50% of them at their place, give or take 3 words |
 | `Access` | a wrong token, a token of the other kind and an episode of another user are refused |
 | `Removal` | both tokens are refused and no user, link, counter or file is left |
 | `Logs` | the entry, feed and step services wrote no error during the run |
@@ -223,6 +224,8 @@ It prints one progress line per phase, then one line per check, `ok`, `FAILED (r
 On a `FAILED` line:
 
 - `Run` names the step and its reason: look at the logs of that step.
+- `Voice` with `Speech-to-Text answered 403`: [the API or the role](agents-access.md#speech-to-text-for-verify) is missing.
+- `Voice` with a percentage or a number of words: the audio and the transcript differ at that end. From 45% to 49% the threshold is the likely cause; below 45% it is a fault (#325, section 2).
 - `Removal`: the user is still there, marked. Run the command again: it removes what is left, then verifies.
 - `Logs` names the service and the number of errors: read them with `gcloud logging read`. An error of another user in the same minutes counts too.
 - It stops because the user `TEST_USER` has no mark: that address belongs to a real user. Nothing was changed; use another address.

@@ -2,24 +2,32 @@
 
 It creates a test user with the mark ``test_user``, sends one article, checks
 the episode as a podcast app would, and removes the user and what they produced.
+The check ``Voice`` (#324, design #325) sends the start and the end of that
+episode to Speech-to-Text and compares what it heard with the transcript.
 It deletes only a user with that mark. The creation is ``welcome.create_user``,
 the deletion of a link ``Links.delete`` of the page, the one of the counters
 ``removal.delete_counters``.
 
-It never prints an address, a token, a title, a text, a project id or a service
-address: of an unexpected error, only its type.
+It never prints an address, a token, a title, a text, a word heard, a project id
+or a service address: of an unexpected error, only its type.
 """
 
+import base64
+import difflib
+import html
 import json
 import re
 import subprocess
 import time
+import unicodedata
 from dataclasses import dataclass
 from xml.etree import ElementTree
 
+import requests
+
 from linkcast import removal, welcome
 from linkcast.pipeline import episode
-from linkcast.pipeline.captions import mp3_seconds
+from linkcast.pipeline.captions import _frame, mp3_seconds
 from linkcast.pipeline import sections
 from linkcast.pipeline.entry import users
 from linkcast.pipeline.step import LINK_ID
@@ -29,7 +37,7 @@ from linkcast.ui.backend.links import FOLDERS, Links
 ARTICLE_URL = "https://peps.python.org/pep-0274/"
 # The range of the words per minute of an episode (design #283, section 5).
 WORDS_PER_MINUTE = (100, 190)
-CHECKS = ("User", "Run", "Feed and MP3", "Duration", "Transcript", "Access", "Removal", "Logs")
+CHECKS = ("User", "Run", "Feed and MP3", "Duration", "Transcript", "Voice", "Access", "Removal", "Logs")
 STEPS = ("extraction", "rewrite", "audio", "mp3", "feed")
 # The states of an execution that has not ended, or may not have: ``UNKNOWN`` when it could not be read.
 RUNNING = ("ACTIVE", "QUEUED", "UNKNOWN")
@@ -42,6 +50,13 @@ PODCAST_TRANSCRIPT = "{https://podcastindex.org/namespace/1.0}transcript"
 CUE = re.compile(r"^(\d\d):(\d\d):(\d\d)\.(\d{3}) --> (\d\d):(\d\d):(\d\d)\.(\d{3})", re.MULTILINE)
 LOG_TEXT = re.compile(r"^(ERROR|Traceback)|\[ERROR\]")
 LOG_SEVERITIES = ("ERROR", "CRITICAL", "ALERT", "EMERGENCY")
+# The check of the voice (#324).
+PIECE_SECONDS = 10  # of the audio sent from the start, and from the end
+MIN_WORDS = 8  # heard in a piece
+MIN_MATCH = 50  # per cent of the words heard that are at their place
+TOLERANCE = 3  # words between a word heard and its place in the transcript
+RETRY_WAIT, SPEECH_TIMEOUT = 5, 60  # seconds
+SPEECH_URL = "https://eu-speech.googleapis.com/v2/projects/{project}/locations/eu/recognizers/_:recognize"
 
 WHAT_STAYS = """What stays:
   - the runs of the workflow (user id, article address): 90 days
@@ -90,6 +105,52 @@ def services(environment: str) -> list[str]:
     return [f"linkcast-entry-{environment}", f"linkcast-feed-{environment}"] + [
         f"linkcast-step-{step}-{environment}" for step in STEPS
     ]
+
+
+def pieces(data: bytes) -> tuple[bytes, bytes]:
+    """The first and the last ``PIECE_SECONDS`` of an MP3, in whole frames."""
+    at, frames = 0, []
+    while 0 <= at < len(data) - 3:
+        frame = _frame(data, at)
+        if frame is None:
+            at = data.find(b"\xff", at + 1)
+            continue
+        frames.append((data[at : at + frame[0]], frame[1]))
+        at += frame[0]
+
+    def take(ordered) -> list[bytes]:
+        taken, seconds = [], 0.0
+        for content, length in ordered:
+            seconds += length
+            if seconds > PIECE_SECONDS:
+                break
+            taken.append(content)
+        return taken
+
+    return b"".join(take(frames)), b"".join(reversed(take(reversed(frames))))
+
+
+def words(text: str) -> list[str]:
+    """Lower case, no accents, no punctuation; an apostrophe splits too."""
+    plain = unicodedata.normalize("NFKD", text.lower())
+    return re.findall(r"[^\W_]+", "".join(c for c in plain if not unicodedata.combining(c)))
+
+
+def transcript_words(transcript: str) -> list[str]:
+    """The words of the cues of a WebVTT file, without its times."""
+    lines = []
+    for block in re.split(r"\n\s*\n", transcript.replace("\r\n", "\n")):
+        _, timing, rest = block.partition("-->")
+        if timing:
+            lines += rest.split("\n")[1:]
+    return words(html.unescape("\n".join(lines)))
+
+
+def match(heard: list[str], said: list[str]) -> int:
+    """The per cent of the words ``heard`` that are at their place from the start of ``said``."""
+    near = said[: len(heard) + TOLERANCE]  # no word further on can count
+    blocks = difflib.SequenceMatcher(None, heard, near, autojunk=False).get_matching_blocks()
+    return 100 * sum(size for a, b, size in blocks if abs(a - b) <= TOLERANCE) // len(heard)
 
 
 def is_error(entry: dict) -> bool:
@@ -148,6 +209,7 @@ class Verification:
         self.check("Feed and MP3", self.check_feed, needs=(*created, "Run"))
         self.check("Duration", self.check_duration, needs=(*created, "Run", "Feed and MP3"))
         self.check("Transcript", self.check_transcript, needs=(*created, "Run", "Feed and MP3"))
+        self.check("Voice", self.check_voice, needs=(*created, "Run", "Feed and MP3", "Transcript"))
         self.check("Access", self.check_access, needs=created)
 
     def check(self, name: str, function, needs=(), after_interrupt=False) -> None:
@@ -298,7 +360,8 @@ class Verification:
             part.status_code == 206 and part.content == whole.content[first : last + 1],
             "the byte range of the MP3 is wrong",
         )
-        self.seconds = mp3_seconds(whole.content)
+        self.audio = whole.content
+        self.seconds = mp3_seconds(self.audio)
         transcript = item.find(PODCAST_TRANSCRIPT)
         self.transcript_address = None if transcript is None else transcript.get("url")
 
@@ -325,6 +388,46 @@ class Verification:
         expect(times and times == sorted(times), "the times of the transcript are not in order")
         # No cue covers the final pause (#304).
         expect(abs(times[-1] + episode.FINAL_PAUSE - self.seconds) <= 0.5, "the transcript does not end with the audio")
+        self.said = transcript_words(text)
+
+    def check_voice(self) -> str:
+        session = self.clients.recognition()
+        found, good = [], True
+        # The end is compared backwards, from the last word.
+        for name, piece, step in zip(("start", "end"), pieces(self.audio), (1, -1)):
+            heard = words(self.recognize(session, piece))
+            if len(heard) < MIN_WORDS:
+                found.append(f"{name} {len(heard)} words heard")
+                good = False
+                continue
+            share = match(heard[::step], self.said[::step])
+            found.append(f"{name} {share}%")
+            good = good and share >= MIN_MATCH
+        line = ", ".join(found)
+        expect(good, line)
+        return line
+
+    def recognize(self, session, audio: bytes) -> str:
+        """What Speech-to-Text hears in ``audio``; one second try when it is busy or does not answer."""
+        url = SPEECH_URL.format(project=self.settings.project)
+        body = {
+            "config": {"autoDecodingConfig": {}, "model": "chirp_3", "languageCodes": ["it-IT"]},
+            "content": base64.b64encode(audio).decode("ascii"),
+        }
+        for last in (False, True):
+            try:
+                response = session.post(url, json=body, timeout=SPEECH_TIMEOUT)
+            except (requests.ConnectionError, requests.Timeout):
+                if last:
+                    raise
+            else:
+                status = response.status_code
+                if status == 200:
+                    break
+                expect(not last and (status == 429 or status >= 500), f"Speech-to-Text answered {status}")
+            sleep(RETRY_WAIT)
+        results = response.json().get("results") or []
+        return " ".join(r["alternatives"][0].get("transcript", "") for r in results if r.get("alternatives"))
 
     def another_episode(self) -> str | None:
         """The name of an episode of another user; only the field ``environment`` of its link is read."""

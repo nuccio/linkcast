@@ -1668,8 +1668,27 @@ def test_the_three_real_clients_get_the_same_credentials(monkeypatch):
         monkeypatch.setitem(sys.modules, f"google.cloud.{name}", module)
         monkeypatch.setattr(google.cloud, name, module, raising=False)
     credentials = object()
-    ctl.build_real_clients(ctl.Config("proj-x", ""), credentials)
+    clients = ctl.build_real_clients(ctl.Config("proj-x", ""), credentials)
     assert seen == {n: {"project": "proj-x", "credentials": credentials} for n in ("bigquery", "firestore", "storage")}
+    # The session of Speech-to-Text (#324) is built on request, with the same credentials.
+    assert clients.recognition().credentials is credentials
+
+
+def test_the_session_of_speech_to_text_finds_the_application_default_credentials(monkeypatch):
+    import google.auth
+    import google.cloud
+
+    for name in ("bigquery", "firestore", "storage"):
+        module = types.ModuleType(f"google.cloud.{name}")
+        module.Client = lambda **kwargs: None
+        monkeypatch.setitem(sys.modules, f"google.cloud.{name}", module)
+        monkeypatch.setattr(google.cloud, name, module, raising=False)
+    asked, found = [], object()
+    monkeypatch.setattr(google.auth, "default", lambda scopes=None: (asked.append(scopes), (found, "proj-x"))[1])
+    clients = ctl.build_real_clients(ctl.Config("proj-x", ""))
+    assert asked == []
+    assert clients.recognition().credentials is found
+    assert asked == [["https://www.googleapis.com/auth/cloud-platform"]]
 
 
 # --- users (#260) ----------------------------------------------------------
