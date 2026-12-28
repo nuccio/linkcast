@@ -1,3 +1,4 @@
+# Trial of #327: a comment only, to try the deploy of a branch to dev. Not to be merged.
 """The MCP route of the entry (#200): JSON-RPC over streamable HTTP, one tool, ``send_links``.
 
 The digest task of the Claude app calls the tool through a personal custom

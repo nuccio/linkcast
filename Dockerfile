@@ -1,3 +1,4 @@
+# Trial of #327: a comment only, to try the deploy of a branch to dev. Not to be merged.
 FROM python:3.13-slim
 
 RUN pip install --no-cache-dir uv==0.11.17
