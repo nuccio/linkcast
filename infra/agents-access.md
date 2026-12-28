@@ -1,6 +1,6 @@
 # Runbook: scoped GCP access for worker sessions
 
-Worker sessions deploy `dev` with the two deploy scripts, read logs and debug, as the service account `AGENT_SA` (`config/dev/app.env`, #233). This runbook creates that account, its roles and the agents' gcloud configuration, and takes them away again. **The maintainer runs it by hand**, from the owner's terminal. Sessions never run it. What a session may run without a stop, and the worst it can do, is in "GCP access of the sessions" of [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions); the roles are in [gcp-project.md](../docs/gcp-project.md#the-agents-account).
+Worker sessions deploy `dev` with the two deploy scripts, read logs and debug, as the service account `AGENT_SA` (`config/dev/app.env`, #233). This runbook creates that account, its roles and the agents' gcloud configuration, and takes them away again. **The maintainer runs it by hand**, from the owner's terminal. Sessions never run it, except [Deploying a branch](agents-access.md#deploying-a-branch), which a worker session runs. What a session may run without a stop, and the worst it can do, is in "GCP access of the sessions" of [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions); the roles are in [gcp-project.md](../docs/gcp-project.md#the-agents-account).
 
 How it works. A separate Google account, used for nothing else (the agents' Google account, `AGENT_GOOGLE_ACCOUNT` in `config/dev/gcp.env`), is logged in only to its own gcloud configuration, `~/.config/gcloud-agents`. It has no role on the project, only the right to impersonate `AGENT_SA`. The worker preset sets `CLOUDSDK_CONFIG` to that directory; the coordinator preset does not, so the coordinator has no GCP access. With `roles/datastore.user` a session can read and write every Firestore document, the addresses, token hashes and daily limits of the users included (#260); `linkcast-ctl user` is refused to it. The one user a session creates and deletes is the marked test user of `linkcast-ctl verify --env dev` (#278). No key file exists and the owner's login is never in reach of a session. Nothing here touches `prod`, which is another project: `AGENT_SA` is not in `config/prod/app.env` and gets no role there.
 
@@ -165,6 +165,90 @@ Rollback:
 ```
 
 [`roles/speech.client`](https://docs.cloud.google.com/iam/docs/roles-permissions/speech) lets the account recognise audio and read the settings of the service. It cannot create or change them.
+
+## Deploying a branch
+
+A worker session runs this section, for `dev` only. It deploys the branch of a reviewed PR before the merge (#327). It is possible, not mandatory: the coordinator decides, and on the lite path the session does. The rule is **Branch in `dev`** in [the workflow document](../docs/maintainer-agent-workflow.md#paths). The worker that wrote the PR does the steps, in its own worktree.
+
+`--branch` goes right after `--env dev`, before the parts:
+
+```bash
+./gcp-deploy.sh --env dev --branch issue/14/impl-1
+./pipeline-deploy.sh --env dev --branch issue/14/impl-1 workflow step:mp3
+```
+
+The script needs a clean tree and `HEAD` at the pushed commit of the branch, which holds the latest `origin/main`. It refuses a branch that changes `gcp-deploy.sh`, `pipeline-deploy.sh`, `scripts/read-env.sh` or `step_runs.schema.json`. It prints the commit it deploys. It is the branch's own copy of the script: its checks catch mistakes, the review protects.
+
+### Which commit dev runs
+
+These two commands print no project id and no address:
+
+```bash
+gcloud run services list --format='value(metadata.name,spec.template.spec.containers[0].image.basename(),metadata.labels.commit)'
+gcloud workflows list --location=europe-west1 --format='value(name.basename(),labels.commit)'
+```
+
+The feed service, the step services and the web page show the commit in the image tag. The entry function and the workflow show it in the label `commit`. Different commits are normal, because only changed parts are deployed. What matters is that each one was merged. This gives the PR of each commit. Put the listed commits in place of the two examples:
+
+```bash
+for COMMIT in 663d4092880d fa58c732875f; do
+  gh api "repos/{owner}/{repo}/commits/$COMMIT/pulls" --jq '.[] | "\(.number) \(.state) \(.merged_at)"'
+done
+```
+
+A commit of a PR closed without a merge gives no line.
+
+### Steps
+
+1. **Check the PR.** The reviewer's comment says `Review: PASS`, `Security: PASS` and `Branch deploy: yes`. The commit in it, the head of the PR and `HEAD` are the same. The required checks are green.
+2. **Check that `dev` is free**, with the commands above. Every commit belongs to a merged PR or to this one. If not, stop and tell the coordinator: `main` goes back first.
+3. **Deploy** the changed parts with both scripts, as needed. A failed deploy counts as a `FAILED` line.
+4. **Run `verify`** once, from the same checkout. It does not open the web page.
+
+   ```bash
+   ./linkcast-ctl.sh verify --env dev
+   ```
+
+5. **Write one comment on the PR:** the commit, its tree, the parts and the lines of `verify`. This prints the first two:
+
+   ```bash
+   git rev-parse HEAD 'HEAD^{tree}'
+   ```
+
+A `FAILED` line goes back to a fix and a new review.
+
+### Which parts
+
+| Changed | Deployed |
+|---|---|
+| `Dockerfile`, `src/linkcast/app.py`, `src/linkcast/feed.py` | the feed service (`gcp-deploy.sh`) |
+| `workflow.yaml` | `workflow` |
+| `entry/main.py`, `entry/mcp.py`, `entry/requirements.txt` | `entry` |
+| `extraction.py`, `rewrite.py`, `mp3.py`, `feed.py` of the pipeline | that step |
+| `src/linkcast/ui/frontend/`, `chrome-extension/` | `ui` |
+| `src/linkcast/ui/backend/` | `ui-api` |
+| Any other file that a service uses | every part that uses it; in doubt, all of them, `ui-api` and `ui` included |
+
+### After the PR
+
+- **Merged.** Compare the tree of `main` with the one in the comment:
+
+  ```bash
+  git fetch origin
+  git rev-parse 'origin/main^{tree}'
+  ```
+
+  - Equal: deploy nothing and run no second `verify`. The run on the branch counts for the rule "Real run".
+  - Different: deploy `main` and run `verify`. The parts are those of the branch, plus those that `git diff --name-only <tested commit> origin/main` shows.
+
+- **Sent back for a fix.** `dev` keeps the branch meanwhile. The fix gets the checks and a new review, then steps 1 to 5 again, with the parts of before and any new one. A branch behind `main` is updated first: that is a new commit to review.
+- **Rejected or abandoned.** The coordinator tells the worker at once. Deploy the same parts from `main`, run `verify` and comment on the PR. The data written meanwhile stays.
+
+To deploy `main` from a worktree:
+
+```bash
+git switch --detach origin/main
+```
 
 ## Where the builds write
 

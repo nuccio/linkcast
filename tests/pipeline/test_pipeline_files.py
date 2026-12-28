@@ -1,6 +1,8 @@
 """Checks on the text of the workflow, the deploy script and the runbook of the pipeline.
 
-They read files and run only ``bash -n``: a session never runs the deploy script.
+They read files, run ``bash -n`` and run only some functions of the deploy script (the
+arguments, the checks of the checkout, the confirmation and the exit): a session never
+runs the whole script.
 """
 
 import re
@@ -603,11 +605,15 @@ def test_agents_mode_needs_the_impersonation_before_anything_runs():
 
 def test_agents_mode_deploys_only_reviewed_code_without_switching_or_pulling():
     checkout = function("step_checkout")
-    agents = checkout[checkout.index("if (( AGENTS )); then") :].split("fi\n", 1)[0]
+    agents = checkout[checkout.index("if (( AGENTS )); then") :].split("\n  fi\n", 1)[0]
     assert "git fetch origin" in agents
-    assert '[[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]]' in agents
+    # Without --branch only origin/main passes; with it, the checks of check_branch (#327).
+    without = 'else\n      [[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]] || die "HEAD is not origin/main"'
+    assert without in agents
+    assert agents.index("git fetch origin") < agents.index("if [[ -n $BRANCH ]]; then") < agents.index("check_branch")
     assert "return 0" in agents
-    assert "git switch" not in agents and "git pull" not in agents and "exec bash" not in agents
+    for body in (agents, function("check_branch")):
+        assert "git switch" not in body and "git pull" not in body and "exec bash" not in body
     # The clean tree is checked before the branch of agents' mode.
     assert checkout.index("git status --porcelain") < checkout.index("if (( AGENTS )); then")
 
@@ -840,3 +846,38 @@ def test_the_audience_holds_the_numeric_project_number_and_nothing_else_is_print
 def test_a_wrong_word_asks_again_and_enter_cancels_without_failed():
     """#293: the same prompt as gcp-deploy.sh."""
     gcp_deploy.check_the_prompt(REPO_ROOT / "pipeline-deploy.sh")
+
+
+# ------------------------------------------------ a branch in dev (#327)
+
+
+@pytest.mark.parametrize("check", gcp_deploy.BRANCH_CHECKS, ids=lambda check: check.__name__)
+def test_branch_deploy(check, tmp_path):
+    check(SCRIPT, tmp_path)
+
+
+def test_the_usage_line_names_the_branch_before_the_parts():
+    assert gcp_deploy.usage_line(SCRIPT).startswith("usage: ./pipeline-deploy.sh --env dev|prod [--branch <name>] [workflow] ")
+
+
+@pytest.mark.parametrize(
+    "parts,selected",
+    [
+        ([], "workflow=1 entry=1 steps=extraction rewrite audio mp3 feed"),
+        (["workflow", "step:mp3"], "workflow=1 entry=0 steps= mp3"),
+        (["entry"], "workflow=0 entry=1 steps="),
+    ],
+)
+def test_the_parts_after_a_branch_are_read_as_before(parts, selected):
+    for args in (["--env", "dev", "--branch", gcp_deploy.BRANCH, *parts], ["--env", "dev", *parts]):
+        result = gcp_deploy.arguments_of(SCRIPT, 1, *args)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines()[1] == selected
+
+
+def test_the_workflow_and_the_entry_function_get_the_commit_as_a_label():
+    for start in ("gcloud workflows deploy ", 'gcloud run deploy "linkcast-entry-'):
+        assert '--labels="commit=${COMMIT}"' in command(script_code(), start)
+    # With and without a branch: the deploy does not read BRANCH.
+    assert "BRANCH" not in function("step_deploy")
+    assert "COMMIT=$(git rev-parse --short=12 HEAD)" in function("step_build")
