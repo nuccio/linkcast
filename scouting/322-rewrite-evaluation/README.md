@@ -43,14 +43,49 @@ Tests, from the root of the repository:
 uv run pytest scouting/322-rewrite-evaluation
 ```
 
-## What exists now
+## Scripts and their calls
 
-| Script | Reads | Writes | Paid calls |
+| Script | Reads | Writes (bucket paths are under `dev/evaluation/`) | Paid calls |
 | --- | --- | --- | --- |
-| `export_urls.py` | Firestore `links` of the chosen environment, only the maintainer's | `dev/evaluation/addresses/urls-<env>-<time>.txt` in the dev feed bucket, addresses only | none |
-| `dataset.py` | those files and the article pages | `data/candidates.jsonl`, ignored by git; `dev/evaluation/dataset-1/articles.jsonl` | none |
+| `export_urls.py` | Firestore `links` of the chosen environment, only the maintainer's | `addresses/urls-<env>-<time>.txt`, addresses only | none |
+| `dataset.py` | those files and the article pages | `data/candidates.jsonl`; `dataset-1/articles.jsonl` | none |
+| `generate.py` | dataset-1 | `runs/<run id>/` | 7 requests per article and run, more when one is retried |
+| `checks.py` | runs, judgements | `summaries/<time>/summary.csv` | none |
+| `judge.py` | dataset-1, runs, `data/references.jsonl` | `judgements/<judgement id>/`; `runs/planted-<time>/` | `gemini` only: one request per article |
+| `compare.py` | runs, judgements | `summaries/<time>/compare.csv` | none |
 
-The scripts that call Gemini, the code checks, the judge and the comparison are not written yet. Each one is added to this table with the calls it makes; the expected total is under 15 dollars.
+`data/` is git-ignored. `generate` and `judge gemini` print the requests and the expected cost first and stop above `--max-usd` (5 by default); they run only in the maintainer's own terminal. The prices are in `prices.json`, with the date they were read; `gemini-3.8-flash` doubles on 2027-01-01. The first use, two runs of each model, is 840 requests and about 6 USD in 2026, about 10 from 2027. The total expected in #322 is under 15 USD.
+
+## Generating
+
+```bash
+./run.sh generate --model gemini-3.8-flash --runs 2
+```
+
+```bash
+./run.sh generate --model gemini-3.1-flash-lite --runs 2
+```
+
+`--dry-run` prints the estimate only, `--only ID...` takes some articles, `--split tuning|test|all` a part of the dataset. `--prompt FILE` replaces parts of the prompt with those of a JSON file in the form `./run.sh prompt` prints; then only the tuning articles are used, unless `--split` says otherwise.
+
+The chain is `rewrite.run` of the pipeline with the default sections, the files in memory and no Firestore. One thing differs: a request that fails with a transient or unusable answer is retried alone, up to three times, where the workflow runs the whole step again. Every attempt is recorded.
+
+## Judging
+
+1. The reference lists go into `data/references.jsonl`, one line per article: `{"article", "facts": [{"id", "text", "passage"}], "traps": [...]}`, 8 to 12 facts and 3 to 5 traps. `./run.sh judge references` checks that every passage is in its article.
+2. `./run.sh judge prepare --runs RUN... [--only ID...]` writes `data/judge/<id>/inputs/`, one file per article with the criteria, the article, the list and the versions in random order. The key is in `key.json`: a session that judges does not open it, nor the runs, before `collect`.
+3. Opus, in a session, reads each input and writes `judgements/<article>.json`. A Gemini judge is `./run.sh judge gemini <id> --model MODEL`.
+4. `./run.sh judge collect <id> --judge opus --judge-version MODEL` checks every file, drops the errors without a quote that exists, then opens the key and writes `judgements.jsonl` and `errors.jsonl`.
+
+A filler sentence has no passage in the article: it counts apart, when its words are in the text. This is a choice of the session, beyond #322.
+
+**Calibration.** `./run.sh judge plant --from RUN --spec FILE` copies some texts of a run with errors put in: one line per error, `{"article", "section", "kind", "old", "new"}`. The planted run is judged alone, then `./run.sh judge recall <id> --planted RUN` says how many were found. A judge that misses more than one in five is not used. The judge model is chosen at that point, among the Gemini 4 models of `prices.json`; whether each one answers in the project is not tested.
+
+## Reading the results
+
+`./run.sh check RUN... [--judgements DIR...]` writes one CSV line per text. `./run.sh compare --a RUN RUN --b RUN RUN` averages each measure over the articles every run has: a difference no larger than that between two runs of the same model is "within variation". `--price-date 2027-01-01` gives the costs at the new prices.
+
+The apostrophe and accent counts look for the commonest words only: they compare runs and prove nothing about a single text.
 
 ## dataset-1
 

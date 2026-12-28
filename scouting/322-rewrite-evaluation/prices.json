@@ -1,0 +1,17 @@
+{
+  "source": "https://cloud.google.com/vertex-ai/generative-ai/pricing",
+  "read": "2026-12-28",
+  "unit": "USD per million tokens, standard tier, location global; thinking tokens are billed as output",
+  "models": {
+    "gemini-3.8-flash": [
+      {"from": "2026-01-01", "input": 0.75, "cached": 0.075, "output": 3.75},
+      {"from": "2027-01-01", "input": 1.50, "cached": 0.15, "output": 7.50}
+    ],
+    "gemini-3.1-flash-lite": [{"from": "2026-01-01", "input": 0.25, "cached": 0.025, "output": 1.50}],
+    "gemini-4-hydrogen": [{"from": "2026-01-01", "input": 1.50, "cached": 0.075, "output": 7.50}],
+    "gemini-helium": [{"from": "2026-01-01", "input": 1.50, "cached": 0.075, "output": 7.50}],
+    "gemini-4-neon": [{"from": "2026-01-01", "input": 3.00, "cached": 0.15, "output": 15.00}],
+    "gemini-4-carbon": [{"from": "2026-12-01", "input": 4.00, "cached": 0.20, "output": 20.00}],
+    "gemini-4-argon": [{"from": "2026-12-01", "input": 4.00, "cached": 0.20, "output": 20.00}]
+  }
+}

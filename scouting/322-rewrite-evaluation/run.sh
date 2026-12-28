@@ -5,6 +5,11 @@
 #        ./run.sh fetch [--extra FILE]
 #        ./run.sh titles
 #        ./run.sh freeze
+#        ./run.sh generate --model M [--runs N]      (the maintainer: paid calls)
+#        ./run.sh prompt                             (the prompts in use)
+#        ./run.sh check RUN... [--judgements DIR...]
+#        ./run.sh judge references|prepare|gemini|collect|plant|recall ...
+#        ./run.sh compare --a RUN... --b RUN...
 #
 # The project files config/<env>/gcp.env are read as data by scripts/read-env.sh,
 # never sourced or printed. The dataset is always in the dev feed bucket.
@@ -14,7 +19,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/../.."
 source scripts/read-env.sh
 
-usage() { sed -n '4,7p' "$here/run.sh" | cut -c3- >&2; exit 2; }
+usage() { sed -n '4,12p' "$here/run.sh" | cut -c3- >&2; exit 2; }
 load() {
   read_gcp_env "$PWD" "$1" || { printf 'run.sh: %s\n' "$ENV_ERROR" >&2; exit 2; }
 }
@@ -35,6 +40,18 @@ case $command in
     ;;
   fetch | titles | freeze)
     script=("$here/dataset.py" "$command" "$@")
+    ;;
+  generate)
+    script=("$here/generate.py" "$@")
+    ;;
+  prompt)
+    script=("$here/generate.py" --show-prompt)
+    ;;
+  check)
+    script=("$here/checks.py" "$@")
+    ;;
+  judge | compare)
+    script=("$here/$command.py" "$@")
     ;;
   *) usage ;;
 esac

@@ -14,11 +14,10 @@ object is never overwritten.
 import argparse
 import hashlib
 import json
-import os
-import subprocess
 import sys
 from pathlib import Path
 
+from common import dev_bucket
 from export_urls import PREFIX, same_page
 from linkcast.pipeline.step import StepError, source_name
 
@@ -73,18 +72,6 @@ def to_fetch(urls: list[str], known: dict[str, dict]) -> list[str]:
         if same_page(url) not in done:
             new.setdefault(same_page(url), url)
     return list(new.values())
-
-
-def dev_bucket():
-    from google.cloud import storage
-
-    project = os.environ["DEV_PROJECT_ID"]
-    credentials = None
-    if not os.environ.get("AGENT_ROLE"):
-        from linkcast.ctl import GcloudToken
-
-        credentials = GcloudToken(subprocess.run).credentials(project)
-    return storage.Client(project=project, credentials=credentials).bucket(os.environ["DEV_BUCKET_NAME"])
 
 
 def bucket_addresses() -> list[str]:
