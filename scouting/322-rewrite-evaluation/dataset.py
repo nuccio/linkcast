@@ -135,8 +135,9 @@ def frozen(candidates: dict[str, dict], selection: str) -> list[dict]:
             raise ValueError(f"cannot freeze {key} as {kind}")
         fields = ("url", "title", "source", "words", "blocks")
         records[key] = {"id": key, "kind": kind, "language": language} | {name: item[name] for name in fields}
-    # One in three for the test, in order of kind and then of id, a hash: every kind is in both parts.
-    ordered = sorted(records.values(), key=lambda item: (KINDS.index(item["kind"]), item["id"]))
+    # One in three for the test, in order of kind and then of length: both parts hold every kind,
+    # short articles and long ones.
+    ordered = sorted(records.values(), key=lambda item: (KINDS.index(item["kind"]), item["words"], item["id"]))
     for number, item in enumerate(ordered):
         item["split"] = "test" if number % 3 == 2 else "tuning"
     return ordered

@@ -8,6 +8,8 @@ A frozen set of articles to test a change of prompt or model of the rewrite step
 - Left out: the welcome episode, the pages of the app and the articles that are not about AI or software.
 - About 29 articles are expected. From 28 on the set is enough; below, it is topped up from [`articles.md`](../articles.md), with AI or software articles only.
 - The titles are shown to the maintainer before the articles are frozen.
+- Release notes are left out: they reach the digest by mistake and will not be typical input. #322 lists them among the kinds, so this departs from it. The changelog post about Copilot for JetBrains is prose and counts as an announcement.
+- Four articles linked from the maintainer's daily digest take their place. Of the 30, 22 come from the exported addresses, 4 from `articles.md` and 4 from the digest.
 - Nothing changes on `main`: the chain of `rewrite.py` is reused, and the cached and thinking tokens are recorded apart.
 - Before the reference lists the session stops, so that the maintainer sets its model to Opus.
 
@@ -56,7 +58,7 @@ In the dev feed bucket, under `dev/evaluation/dataset-1/`. An object is written 
 
 | Object | State |
 | --- | --- |
-| `articles.jsonl` | frozen on 2026-12-28: 30 articles, sha256 `7780104214a1b97cb7c68d2121751cfe594e580d591745525e1dd7e647f6ee26` |
+| `articles.jsonl` | frozen on 2026-12-28: 30 articles, sha256 `8c270d6ae95820fd853d17ca3fc5df72e24bd5d7e9e098cc0e2a020ff0b38f16`. It replaces a first write of the same day, with release notes, deleted by the maintainer before any use |
 | reference lists, planted errors, manifest | to be written; the manifest, with the hash of every file, seals the version |
 
 ## Format
@@ -68,11 +70,11 @@ In the dev feed bucket, under `dev/evaluation/dataset-1/`. An object is written 
 | `id` | `a-` and ten characters of a hash of the address |
 | `url`, `title`, `source` | the title and the source are the ones the rewrite prompt gets |
 | `language` | `en` |
-| `kind` | `announcement`, `release-notes`, `research`, `tutorial` or `opinion`, assigned by the session and approved with the titles |
+| `kind` | `announcement` (10), `research` (9), `tutorial` (7) or `opinion` (4), assigned by the session and approved with the titles. The script also accepts `release-notes` |
 | `split` | `tuning` (20) or `test` (10). A test article is never used to change a prompt |
 | `words` | counted as the rewrite step counts them |
 | `blocks` | `kind` and `text`, in article order |
 
-The articles were extracted and cleaned with `extract_with_report` of the pipeline, at the code of `main` with `PROMPT_VERSION` 2. The split takes one article in three, in order of kind and then of `id`, so every kind is in both parts. The arXiv articles are abstract pages: the text holds the abstract and some text of the page that the cleanup leaves, as the pipeline gets it.
+The articles were extracted and cleaned with `extract_with_report` of the pipeline, at the code of `main` with `PROMPT_VERSION` 2. The split takes one article in three, in order of kind and then of length, so both parts hold every kind, short articles and long ones. The arXiv articles are abstract pages: the text holds the abstract and some text of the page that the cleanup leaves, as the pipeline gets it.
 
 `data/candidates.jsonl` has the same fields without `kind`, `language` and `split`, and `error` for a page that could not be extracted.
