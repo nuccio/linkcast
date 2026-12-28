@@ -191,6 +191,27 @@ def test_a_planted_error_is_a_new_run_and_the_judge_is_scored_on_it(data):
     assert judge.recall(planted, [], "planted-1") == ["P1"]
 
 
+@pytest.mark.parametrize("content", [None, "", "\n"])
+def test_a_spec_that_is_missing_or_empty_plants_nothing(data, monkeypatch, content):
+    make_run("run-a", "Lo strumento risponde in tre secondi.")
+    spec = data / "spec.jsonl"
+    if content is not None:
+        spec.write_text(content, encoding="utf-8")
+    monkeypatch.setattr(common, "upload", lambda *args: pytest.fail("uploaded"))
+    monkeypatch.setattr(sys, "argv", ["judge.py", "plant", "--from", "run-a", "--spec", str(spec)])
+    with pytest.raises(SystemExit, match="spec.jsonl"):
+        judge.main()
+    assert [run.name for run in (data / "runs").iterdir()] == ["run-a"]
+
+
+def test_a_judgement_without_articles_is_refused_and_leaves_no_folder(data):
+    make_run("run-a", "Lo strumento risponde in tre secondi.")
+    folder = data / "judge" / "j-1"
+    with pytest.raises(SystemExit, match="no article to judge"):
+        judge.prepare(folder, ["run-a"], {"a-1": ARTICLE}, {"a-1": reference()}, ["a-1 a-2"], list.reverse)
+    assert not folder.exists()
+
+
 def test_a_difference_no_larger_than_between_two_runs_is_within_the_variation():
     def row(run_id, words, missing):
         return {"run_id": run_id, "article": "a-1", "words": words, "missing_accents": missing}

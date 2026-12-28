@@ -34,6 +34,8 @@ REFERENCES = common.DATA / "references.jsonl"
 KINDS = ("false", "distorted", "figure", "attribution", "filler")
 SEVERITIES = ("minor", "major")
 MISSED_AT_MOST = 0.2
+# Tokens per version for the estimate of the Gemini judge: a guess, until its first requests are recorded.
+ANSWER_TOKENS, THINKING_TOKENS = 2000, 5000
 
 CRITERIA = """\
 You judge Italian texts written for a podcast from one article. A synthetic voice reads them: the listener hears the text once and does not see the article.
@@ -139,6 +141,8 @@ def prepare(folder: Path, runs: list[str], dataset: dict, references: dict, only
     articles = sorted(set.intersection(*(set(found) for found in texts.values())))
     if only:
         articles = [article for article in articles if article in only]
+    if not articles:
+        raise SystemExit("no article to judge: the runs have none in common, or --only names none of them")
     key = {}
     (folder / "inputs").mkdir(parents=True)
     (folder / "judgements").mkdir()
@@ -236,8 +240,8 @@ def gemini(folder: Path, model: str, limit: float) -> None:
     pending = [article for article in meta["articles"] if not (folder / "judgements" / f"{article}.json").exists()]
     prices = common.price(model, f"{datetime.now(timezone.utc):%Y-%m-%d}")
     inputs = {article: (folder / "inputs" / f"{article}.md").read_text(encoding="utf-8") for article in pending}
-    expected = sum(common.cost({"in_tokens": len(text) / 3.5, "out_tokens": 2000 * len(meta["runs"])}, prices)[0] for text in inputs.values())
-    print(f"{len(pending)} requests, about {expected:.2f} USD")
+    expected = sum(common.cost({"in_tokens": len(text) / 3.5, "out_tokens": (ANSWER_TOKENS + THINKING_TOKENS) * len(meta["runs"])}, prices)[0] for text in inputs.values())
+    print(f"{len(pending)} requests, about {expected:.2f} USD, thinking included")
     if expected > limit:
         raise SystemExit(f"above the limit of {limit} USD: raise it with --max-usd")
     if os.environ.get("AGENT_ROLE"):
@@ -247,7 +251,12 @@ def gemini(folder: Path, model: str, limit: float) -> None:
         enterprise=True, project=project, location=rewrite.LOCATION, credentials=common.credentials(project),
         http_options=types.HttpOptions(timeout=600_000),
     )
-    config = types.GenerateContentConfig(response_mime_type="application/json", response_json_schema=SCHEMA, max_output_tokens=32768)
+    config = types.GenerateContentConfig(
+        response_mime_type="application/json",
+        response_json_schema=SCHEMA,
+        max_output_tokens=65536,  # the thinking counts too
+        thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.HIGH),
+    )
     requests, spent = common.read_jsonl(folder / "requests.jsonl"), 0.0
     for article, text in inputs.items():
         started = time.monotonic()
@@ -274,6 +283,14 @@ def gemini(folder: Path, model: str, limit: float) -> None:
         print(f"{article} ok  {spent:.3f} USD")
         if spent > limit:
             raise SystemExit("cost limit reached: run the command again to go on")
+
+
+def read_spec(path: Path) -> list[dict]:
+    """The errors to plant; SystemExit without any, since a missing file reads as an empty one."""
+    spec = common.read_jsonl(path)
+    if not spec:
+        raise SystemExit(f"no error to plant in {path.resolve()}: a relative path starts from the root of the repository")
+    return spec
 
 
 def plant(source: str, spec: list[dict], run_id: str) -> None:
@@ -363,7 +380,7 @@ def main() -> int:
         common.upload(folder, f"judgements/{folder.name}")
     elif args.command == "plant":
         run_id = f"planted-{stamp}"
-        plant(args.source, common.read_jsonl(args.spec), run_id)
+        plant(args.source, read_spec(args.spec), run_id)
         print(run_id)
         common.upload(common.DATA / "runs" / run_id, f"runs/{run_id}")
     else:

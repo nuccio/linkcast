@@ -74,12 +74,32 @@ The chain is `rewrite.run` of the pipeline with the default sections, the files 
 
 1. The reference lists go into `data/references.jsonl`, one line per article: `{"article", "facts": [{"id", "text", "passage"}], "traps": [...]}`, 8 to 12 facts and 3 to 5 traps. `./run.sh judge references` checks that every passage is in its article; `--upload` saves the lists that are not yet in the bucket as a new object.
 2. `./run.sh judge prepare --runs RUN... [--only ID...]` writes `data/judge/<id>/inputs/`, one file per article with the criteria, the article, the list and the versions in random order. The key is in `key.json`: a session that judges does not open it, nor the runs, before `collect`.
-3. Opus, in a session, reads each input and writes `judgements/<article>.json`. A Gemini judge is `./run.sh judge gemini <id> --model MODEL`.
+3. Opus, in a session, reads each input and writes `judgements/<article>.json`. A Gemini judge is `./run.sh judge gemini <id> --model MODEL`. It thinks at level HIGH; the cost it prints first counts 5,000 thinking tokens per version, a guess; in the calibration it was more than twice the real cost for four versions.
 4. `./run.sh judge collect <id> --judge opus --judge-version MODEL` checks every file, drops the errors without a quote that exists, then opens the key and writes `judgements.jsonl` and `errors.jsonl`.
 
 A filler sentence has no passage in the article: it counts apart, when its words are in the text. This is a choice of the session, beyond #322.
 
-**Calibration.** `./run.sh judge plant --from RUN --spec FILE` copies some texts of a run with errors put in: one line per error, `{"article", "section", "kind", "old", "new"}`. The planted run is judged alone, then `./run.sh judge recall <id> --planted RUN` says how many were found. A judge that misses more than one in five is not used. The judge model is chosen at that point, among the Gemini 4 models of `prices.json`; whether each one answers in the project is not tested.
+**Calibration.** `./run.sh judge plant --from RUN --spec FILE` copies some texts of a run with errors put in: one line per error, `{"article", "section", "kind", "old", "new"}`. A relative `FILE` starts from the root of the repository. The planted run is judged alone, then `./run.sh judge recall <id> --planted RUN` says how many were found. A judge that misses more than one in five is not used.
+
+### Outcome of the calibration (2026-12-29)
+
+Eight `tuning` articles, 16 planted errors, two judges. Both are usable.
+
+| Judge | Planted errors found | Cost |
+| --- | --- | --- |
+| Opus 5.6, in a session | 16 of 16 | no API cost |
+| `gemini-4-argon`, thinking HIGH | 15 of 16 | 2.98 USD: 1.01 for the planted texts, 1.97 for the four runs |
+
+Averages per text on the four real runs, Opus / Argon:
+
+| Run | Facts present | Traps avoided | Errors | Major errors | Filler | Clarity |
+| --- | --- | --- | --- | --- | --- | --- |
+| `gemini-3.8-flash`, 1 | 94% / 87% | 100% / 100% | 1.12 / 0.50 | 0.12 / 0 | 0.12 / 0 | 3.9 / 4.9 |
+| `gemini-3.8-flash`, 2 | 87% / 81% | 100% / 97% | 1.12 / 0.62 | 0.12 / 0 | 0 / 0 | 3.9 / 4.6 |
+| `gemini-3.1-flash-lite`, 1 | 82% / 68% | 94% / 92% | 2.88 / 1.25 | 0.12 / 0 | 1.12 / 0.62 | 3.2 / 4.0 |
+| `gemini-3.1-flash-lite`, 2 | 82% / 59% | 89% / 93% | 2.88 / 1.88 | 0.75 / 0.88 | 1.12 / 0.75 | 3.1 / 3.5 |
+
+The two judges rank the versions alike: both runs of `gemini-3.8-flash` are ahead of both runs of `gemini-3.1-flash-lite` in facts, errors, filler and clarity. They agree on 85% of the single facts. Opus reports about twice the errors and Argon counts fewer facts as present, so scores of different judges are never mixed. The judgements are `j-20261228-222035` and `j-20261228-221927` (Opus), `j-20261228-222449` and `j-20261228-222457` (Argon).
 
 ## Reading the results
 
@@ -95,7 +115,8 @@ In the dev feed bucket, under `dev/evaluation/dataset-1/`. An object is written 
 | --- | --- |
 | `articles.jsonl` | frozen on 2026-12-28: 30 articles, sha256 `8c270d6ae95820fd853d17ca3fc5df72e24bd5d7e9e098cc0e2a020ff0b38f16`. It replaces a first write of the same day, with release notes, deleted by the maintainer before any use |
 | `references/<time>.jsonl` | the 30 reference lists, written by Opus 5.6 in a Claude Code session on 2026-12-28, in 7 objects; joined, they are `data/references.jsonl` |
-| planted errors, manifest | to be written; the manifest, with the hash of every file, seals the version |
+| planted errors | 16, in `runs/planted-20261228-222029/`. `runs/planted-20261228-222013/` is an empty run: ignore it |
+| manifest | to be written; with the hash of every file, it seals the version |
 
 `a-3058cf74e8` (SIMA 2, part `test`) is in the file and in no tool (`EXCLUDED` in `common.py`): its extracted page holds only acknowledgements and captions. So 29 articles are evaluated, 20 `tuning` and 9 `test`. Decided by the maintainer on 2026-12-28.
 
