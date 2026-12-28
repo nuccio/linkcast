@@ -4,6 +4,7 @@
 # Usage: ./run.sh export-urls --env dev|prod   (the maintainer, from their own terminal)
 #        ./run.sh fetch [--extra FILE]
 #        ./run.sh titles
+#        ./run.sh freeze
 #
 # The project files config/<env>/gcp.env are read as data by scripts/read-env.sh,
 # never sourced or printed. The dataset is always in the dev feed bucket.
@@ -13,7 +14,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 cd "$here/../.."
 source scripts/read-env.sh
 
-usage() { sed -n '4,6p' "$here/run.sh" | cut -c3- >&2; exit 2; }
+usage() { sed -n '4,7p' "$here/run.sh" | cut -c3- >&2; exit 2; }
 load() {
   read_gcp_env "$PWD" "$1" || { printf 'run.sh: %s\n' "$ENV_ERROR" >&2; exit 2; }
 }
@@ -32,7 +33,7 @@ case $command in
     export APP_DOMAINS="$domains,${UI_DOMAIN},${FEED_DOMAIN},${ENTRY_DOMAIN},${WEBSITE_DOMAIN}"
     script=("$here/export_urls.py")
     ;;
-  fetch | titles)
+  fetch | titles | freeze)
     script=("$here/dataset.py" "$command" "$@")
     ;;
   *) usage ;;

@@ -5,6 +5,10 @@
 and downloads, extracts and cleans each new one with the pipeline's own code. No
 model is called. ``run.sh titles`` lists what there is. The articles stay in
 ``data/candidates.jsonl``, which git ignores.
+
+``run.sh freeze`` writes the articles named in ``data/selection.tsv`` (id, kind,
+language) to ``dev/evaluation/dataset-1/articles.jsonl``, each in its split. The
+object is never overwritten.
 """
 
 import argparse
@@ -20,6 +24,10 @@ from linkcast.pipeline.step import StepError, source_name
 
 DATA = Path(__file__).resolve().parent / "data"
 CANDIDATES = DATA / "candidates.jsonl"
+SELECTION = DATA / "selection.tsv"
+VERSION = "dataset-1"
+FROZEN = f"dev/evaluation/{VERSION}/articles.jsonl"
+KINDS = ("announcement", "release-notes", "research", "tutorial", "opinion")
 
 
 def article_id(url: str) -> str:
@@ -67,7 +75,7 @@ def to_fetch(urls: list[str], known: dict[str, dict]) -> list[str]:
     return list(new.values())
 
 
-def bucket_addresses() -> list[str]:
+def dev_bucket():
     from google.cloud import storage
 
     project = os.environ["DEV_PROJECT_ID"]
@@ -76,9 +84,13 @@ def bucket_addresses() -> list[str]:
         from linkcast.ctl import GcloudToken
 
         credentials = GcloudToken(subprocess.run).credentials(project)
-    client = storage.Client(project=project, credentials=credentials)
+    return storage.Client(project=project, credentials=credentials).bucket(os.environ["DEV_BUCKET_NAME"])
+
+
+def bucket_addresses() -> list[str]:
+    bucket = dev_bucket()
     urls = []
-    for blob in client.list_blobs(os.environ["DEV_BUCKET_NAME"], prefix=PREFIX):
+    for blob in bucket.client.list_blobs(bucket, prefix=PREFIX):
         print(f"reading {blob.name}")
         urls += blob.download_as_text().split()
     return urls
@@ -113,14 +125,47 @@ def titles() -> None:
             print(f"{number:3} {item['id']}  {item['words']:5}w  {item['source']}: {item['title']}")
 
 
+def frozen(candidates: dict[str, dict], selection: str) -> list[dict]:
+    """The records of a version of the dataset, in a fixed order, with their split."""
+    records = {}
+    for line in selection.splitlines():
+        key, kind, language = line.split("\t")
+        item = candidates.get(key)
+        if item is None or "error" in item or key in records or kind not in KINDS:
+            raise ValueError(f"cannot freeze {key} as {kind}")
+        fields = ("url", "title", "source", "words", "blocks")
+        records[key] = {"id": key, "kind": kind, "language": language} | {name: item[name] for name in fields}
+    # One in three for the test, in order of kind and then of id, a hash: every kind is in both parts.
+    ordered = sorted(records.values(), key=lambda item: (KINDS.index(item["kind"]), item["id"]))
+    for number, item in enumerate(ordered):
+        item["split"] = "test" if number % 3 == 2 else "tuning"
+    return ordered
+
+
+def freeze() -> None:
+    records = frozen(load(), SELECTION.read_text(encoding="utf-8"))
+    data = "".join(json.dumps(item, ensure_ascii=False) + "\n" for item in records).encode("utf-8")
+    blob = dev_bucket().blob(FROZEN)
+    # Fails when the object exists: a version never changes.
+    blob.upload_from_string(data, content_type="application/jsonl; charset=utf-8", if_generation_match=0)
+    if blob.download_as_bytes() != data:
+        raise SystemExit("freeze: the object read back differs")
+    print(f"{len(records)} articles in {FROZEN}, sha256 {hashlib.sha256(data).hexdigest()}")
+    for item in records:
+        print(f"{item['split']:6} {item['kind']:13} {item['words']:5}w  {item['title']}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("fetch").add_argument("--extra", type=Path)
     commands.add_parser("titles")
+    commands.add_parser("freeze")
     args = parser.parse_args()
     if args.command == "fetch":
         fetch(args.extra)
+    elif args.command == "freeze":
+        freeze()
     else:
         titles()
     return 0

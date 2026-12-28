@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import dataset
@@ -36,3 +38,30 @@ def test_only_new_and_failed_addresses_are_fetched():
     }
     urls = ["https://example.com/a/", "https://example.com/b", "https://example.com/c", "https://example.com/c#x"]
     assert dataset.to_fetch(urls, known) == ["https://example.com/b", "https://example.com/c"]
+
+
+def candidates(number):
+    return {
+        f"a-{n:02}": {"id": f"a-{n:02}", "url": f"https://example.com/{n}", "title": "t", "source": "s", "words": 3, "blocks": []}
+        for n in range(number)
+    }
+
+
+def test_a_third_of_the_articles_is_for_the_test_and_the_split_does_not_change():
+    selection = "".join(f"a-{n:02}\t{'research' if n < 12 else 'tutorial'}\ten\n" for n in range(30))
+    records = dataset.frozen(candidates(31), selection)
+    assert len(records) == 30
+    assert [r["split"] for r in records].count("test") == 10
+    assert [r["split"] for r in records if r["kind"] == "research"].count("test") == 4
+    assert records == dataset.frozen(candidates(31), "".join(reversed(selection.splitlines(keepends=True))))
+
+
+@pytest.mark.parametrize("selection", ["a-99\tresearch\ten", "a-00\tgossip\ten", "a-00\tresearch\ten\na-00\tresearch\ten"])
+def test_a_wrong_selection_is_refused(selection):
+    with pytest.raises(ValueError):
+        dataset.frozen(candidates(1), selection)
+
+
+def test_a_failed_article_cannot_be_frozen():
+    with pytest.raises(ValueError):
+        dataset.frozen({"a-00": {"id": "a-00", "url": "u", "error": "x"}}, "a-00\tresearch\ten")
