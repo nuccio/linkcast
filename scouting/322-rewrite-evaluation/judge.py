@@ -2,7 +2,8 @@
 
 ``run.sh judge COMMAND``:
 
-- ``references``: check ``data/references.jsonl``, and that every quoted passage is in its article.
+- ``references [--upload]``: check ``data/references.jsonl``, and that every quoted passage is in
+  its article; ``--upload`` saves the lists the dev bucket does not have yet, as a new object.
 - ``prepare --runs RUN... [--only ID...]``: one input file per article, the versions
   unnamed and in random order, the key apart. Opus reads the inputs in a session
   and writes ``judgements/<article>.json``; ``gemini JUDGEMENT --model M`` has the
@@ -95,6 +96,17 @@ def check_reference(reference: dict, item: dict) -> list[str]:
 
 def load_references() -> dict[str, dict]:
     return {row["article"]: row for row in common.read_jsonl(REFERENCES)}
+
+
+def upload_references(references: dict[str, dict], stamp: str) -> int:
+    """Save the lists that no object of the bucket holds yet as a new object; how many there were."""
+    bucket, prefix = common.dev_bucket(), f"{common.ROOT}{common.DATASET}/references/"
+    saved = {json.loads(line)["article"] for blob in bucket.list_blobs(prefix=prefix) for line in blob.download_as_text().splitlines()}
+    new = [reference for article, reference in references.items() if article not in saved]
+    if new:
+        blob = bucket.blob(f"{prefix}{stamp}.jsonl")
+        blob.upload_from_string(common.jsonl(new), content_type="application/jsonl; charset=utf-8", if_generation_match=0)
+    return len(new)
 
 
 def judge_input(item: dict, reference: dict, versions: dict[str, dict[str, str]]) -> str:
@@ -302,7 +314,7 @@ def recall(planted: list[dict], errors: list[dict], run_id: str) -> list[str]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("references")
+    commands.add_parser("references").add_argument("--upload", action="store_true")
     sub = commands.add_parser("prepare")
     sub.add_argument("--runs", nargs="+", required=True)
     sub.add_argument("--only", nargs="+")
@@ -330,6 +342,8 @@ def main() -> int:
                 print(f"{article}: {wrong}")
                 bad += 1
         print(f"{len(references)} of {len(dataset)} articles have a list, {bad} problems")
+        if args.upload and not bad:
+            print(f"{upload_references(references, stamp)} new lists uploaded")
         return 1 if bad else 0
     if args.command == "prepare":
         folder = common.DATA / "judge" / f"j-{stamp}"

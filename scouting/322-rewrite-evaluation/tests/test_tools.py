@@ -125,6 +125,32 @@ def test_a_reference_list_needs_passages_that_exist():
     assert judge.check_reference(wrong, ARTICLE) == ["F0: the passage is not in the article"]
 
 
+def test_only_the_new_reference_lists_are_uploaded_and_never_over_an_object(monkeypatch):
+    objects = {}
+
+    class Blob:
+        def __init__(self, name):
+            self.name = name
+
+        def download_as_text(self):
+            return objects[self.name]
+
+        def upload_from_string(self, text, content_type, if_generation_match):
+            assert if_generation_match == 0 and self.name not in objects
+            objects[self.name] = text
+
+    bucket = SimpleNamespace(blob=Blob, list_blobs=lambda prefix: [Blob(name) for name in objects if name.startswith(prefix)])
+    monkeypatch.setattr(common, "dev_bucket", lambda: bucket)
+    first, second = reference(), reference() | {"article": "a-2"}
+    assert judge.upload_references({"a-1": first}, "t1") == 1
+    assert judge.upload_references({"a-1": first, "a-2": second}, "t2") == 1
+    assert judge.upload_references({"a-1": first, "a-2": second}, "t3") == 0
+    assert {name: [json.loads(line)["article"] for line in text.splitlines()] for name, text in objects.items()} == {
+        "dev/evaluation/dataset-1/references/t1.jsonl": ["a-1"],
+        "dev/evaluation/dataset-1/references/t2.jsonl": ["a-2"],
+    }
+
+
 def test_judging_is_blind_and_only_errors_with_a_real_quote_count(data):
     make_run("run-a", "Lo strumento risponde in tre secondi.")
     make_run("run-b", "Lo strumento risponde in nove secondi.")

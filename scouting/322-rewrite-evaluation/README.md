@@ -51,7 +51,7 @@ uv run pytest scouting/322-rewrite-evaluation
 | `dataset.py` | those files and the article pages | `data/candidates.jsonl`; `dataset-1/articles.jsonl` | none |
 | `generate.py` | dataset-1 | `runs/<run id>/` | 7 requests per article and run, more when one is retried |
 | `checks.py` | runs, judgements | `summaries/<time>/summary.csv` | none |
-| `judge.py` | dataset-1, runs, `data/references.jsonl` | `judgements/<judgement id>/`; `runs/planted-<time>/` | `gemini` only: one request per article |
+| `judge.py` | dataset-1, runs, `data/references.jsonl` | `judgements/<judgement id>/`; `runs/planted-<time>/`; `dataset-1/references/<time>.jsonl` | `gemini` only: one request per article |
 | `compare.py` | runs, judgements | `summaries/<time>/compare.csv` | none |
 
 `data/` is git-ignored. `generate` and `judge gemini` print the requests and the expected cost first and stop above `--max-usd` (5 by default); they run only in the maintainer's own terminal. The prices are in `prices.json`, with the date they were read; `gemini-3.8-flash` doubles on 2027-01-01. The first use, two runs of each model, is 840 requests and about 6 USD in 2026, about 10 from 2027. The total expected in #322 is under 15 USD.
@@ -72,7 +72,7 @@ The chain is `rewrite.run` of the pipeline with the default sections, the files 
 
 ## Judging
 
-1. The reference lists go into `data/references.jsonl`, one line per article: `{"article", "facts": [{"id", "text", "passage"}], "traps": [...]}`, 8 to 12 facts and 3 to 5 traps. `./run.sh judge references` checks that every passage is in its article.
+1. The reference lists go into `data/references.jsonl`, one line per article: `{"article", "facts": [{"id", "text", "passage"}], "traps": [...]}`, 8 to 12 facts and 3 to 5 traps. `./run.sh judge references` checks that every passage is in its article; `--upload` saves the lists that are not yet in the bucket as a new object.
 2. `./run.sh judge prepare --runs RUN... [--only ID...]` writes `data/judge/<id>/inputs/`, one file per article with the criteria, the article, the list and the versions in random order. The key is in `key.json`: a session that judges does not open it, nor the runs, before `collect`.
 3. Opus, in a session, reads each input and writes `judgements/<article>.json`. A Gemini judge is `./run.sh judge gemini <id> --model MODEL`.
 4. `./run.sh judge collect <id> --judge opus --judge-version MODEL` checks every file, drops the errors without a quote that exists, then opens the key and writes `judgements.jsonl` and `errors.jsonl`.
@@ -94,7 +94,8 @@ In the dev feed bucket, under `dev/evaluation/dataset-1/`. An object is written 
 | Object | State |
 | --- | --- |
 | `articles.jsonl` | frozen on 2026-12-28: 30 articles, sha256 `8c270d6ae95820fd853d17ca3fc5df72e24bd5d7e9e098cc0e2a020ff0b38f16`. It replaces a first write of the same day, with release notes, deleted by the maintainer before any use |
-| reference lists, planted errors, manifest | to be written; the manifest, with the hash of every file, seals the version |
+| `references/<time>.jsonl` | the 30 reference lists, written by Opus 5.6 in a Claude Code session on 2026-12-28, in 7 objects; joined, they are `data/references.jsonl` |
+| planted errors, manifest | to be written; the manifest, with the hash of every file, seals the version |
 
 ## Format
 
