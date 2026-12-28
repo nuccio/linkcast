@@ -82,7 +82,8 @@ printed. In a worker session the Google libraries find the impersonated
 Application Default Credentials of ``infra/agents-access.md``.
 
 ``verify --env dev`` (#278, design #283) proves that ``dev`` works, with the test
-user ``TEST_USER``, and removes it (``linkcast.verify``). It accepts only
+user ``TEST_USER``, and removes it (``linkcast.verify``); it also sends the start
+and the end of that episode to Speech-to-Text (#324). It accepts only
 ``--env dev``, and needs ``PROJECT_ID``, ``REGION``, ``PIPELINE_BUCKET``,
 ``BUCKET_NAME`` and ``TEST_USER``. It stops when the entry or the feed service is
 closed.
@@ -219,6 +220,7 @@ class Clients:
     query: Callable[..., list]  # BigQuery: (sql with @env, env, **arrays of strings) -> rows
     field_filter: Callable[[str, str, Any], Any]  # Firestore FieldFilter
     speech: Callable[[], Any] = None  # builds the Cloud Text-to-Speech client, only for `welcome`
+    recognition: Callable[[], Any] = None  # builds the HTTP session of Speech-to-Text, only for `verify`
 
 
 @dataclass
@@ -314,6 +316,13 @@ def build_real_clients(config: Config, credentials=None) -> Clients:
 
         return texttospeech.TextToSpeechClient(credentials=credentials)
 
+    def recognition():
+        import google.auth
+        from google.auth.transport.requests import AuthorizedSession
+
+        scopes = ["https://www.googleapis.com/auth/cloud-platform"]
+        return AuthorizedSession(credentials or google.auth.default(scopes=scopes)[0])
+
     def query(sql: str, env: str, **arrays) -> list:
         parameters = [bigquery.ScalarQueryParameter("env", "STRING", env)]
         parameters += [bigquery.ArrayQueryParameter(name, "STRING", values) for name, values in arrays.items()]
@@ -326,6 +335,7 @@ def build_real_clients(config: Config, credentials=None) -> Clients:
         query=query,
         field_filter=FieldFilter,
         speech=speech,
+        recognition=recognition,
     )
 
 

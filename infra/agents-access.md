@@ -53,7 +53,7 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
    gcloud storage buckets add-iam-policy-binding "gs://run-sources-${PROJECT_ID}-${REGION}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.admin
    ```
 
-   The condition lets `AGENT_SA` read, write and delete the objects under `dev/` only. It still lists the names of every object of the bucket. `verify` needs one more grant, [below](agents-access.md#the-welcome-template-for-verify).
+   The condition lets `AGENT_SA` read, write and delete the objects under `dev/` only. It still lists the names of every object of the bucket. `verify` needs two more grants, [on `welcome/`](agents-access.md#the-welcome-template-for-verify) and [on Speech-to-Text](agents-access.md#speech-to-text-for-verify).
 
 5. BigQuery. The `bq` CLI cannot set dataset permissions in this project, so, as in "Pipeline 3" of [pipeline.md](pipeline.md), use the Google Cloud console:
 
@@ -127,6 +127,45 @@ To take it back:
 gcloud storage buckets remove-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectViewer --all
 ```
 
+## Speech-to-Text for verify
+
+`linkcast-ctl verify --env dev` (#324) sends the start and the end of its episode to Speech-to-Text. That needs one API and one role. Run the blocks in your own terminal, from the root of the main checkout. Each block loads the variables by itself and leaves none behind.
+
+Enable and grant:
+
+```bash
+(
+  set -e
+  set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
+  gcloud services enable speech.googleapis.com --project "$PROJECT_ID"
+  gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/speech.client --condition=None
+)
+```
+
+Check. It prints `speech.googleapis.com` and `roles/speech.client`:
+
+```bash
+(
+  set -e
+  set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
+  gcloud services list --enabled --project "$PROJECT_ID" --filter="config.name=speech.googleapis.com" --format="value(config.name)"
+  gcloud projects get-iam-policy "$PROJECT_ID" --flatten="bindings[].members" --filter="bindings.role=roles/speech.client AND bindings.members:serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --format="value(bindings.role)"
+)
+```
+
+Rollback:
+
+```bash
+(
+  set -e
+  set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
+  gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/speech.client --condition=None
+  gcloud services disable speech.googleapis.com --project "$PROJECT_ID"
+)
+```
+
+[`roles/speech.client`](https://docs.cloud.google.com/iam/docs/roles-permissions/speech) lets the account recognise audio and read the settings of the service. It cannot create or change them.
+
 ## Where the builds write
 
 From the sixth real run. The two image builds (pipeline and feed) stage their source and logs under `gs://${PIPELINE_BUCKET}/dev/build/`. The source build of the entry function stages its zip in the bucket `run-sources-…`, writes its logs only to Cloud Logging, and runs as `AGENT_SA` through `--build-service-account`.
@@ -153,6 +192,7 @@ rm -rf "$HOME/.config/gcloud-agents"
 for role in roles/run.developer roles/workflows.editor roles/cloudbuild.builds.editor roles/logging.logWriter roles/logging.viewer roles/datastore.user roles/bigquery.jobUser roles/storage.bucketViewer; do
   gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role="$role" --condition=None
 done
+gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/speech.client --condition=None
 ```
 
 Remove the grants on the buckets, repositories, dataset and runtime accounts before the account is deleted, or they name a deleted account and grant nothing (the dataset in the console, as in step 5, with Remove access):

@@ -5,6 +5,7 @@ buckets, the entry, ``gcloud`` and the HTTP client are fakes. The feed is served
 by the real feed service on those fakes.
 """
 
+import base64
 import json
 import re
 import subprocess
@@ -12,6 +13,7 @@ from datetime import datetime, timezone
 from urllib.parse import urlsplit
 
 import pytest
+import requests
 from google.api_core import exceptions as google_exceptions
 
 from conftest import FakeBucket
@@ -47,6 +49,34 @@ FRAME = b"\xff\xf3\x44\xc4" + b"\0" * 92
 
 def mp3(seconds: float) -> bytes:
     return FRAME * round(seconds / mp3_seconds(FRAME))
+
+
+def marked(seconds: float, mark: bytes) -> bytes:
+    """Frames told apart from the others by their content."""
+    return (FRAME[:4] + mark * 92) * round(seconds / mp3_seconds(FRAME))
+
+
+# What the episode says (#324): the title, the brief and the body.
+SPOKEN = (
+    "Dictionary comprehensions for Python.\n"
+    "The proposal asks for a short way to build a mapping from any iterable.\n"
+    "Today a r\u00e9sum\u00e9 of the idea is simple.\n"
+    "Lists already have their own compact form, and readers know it well.\n"
+    "A mapping still needs a loop or a call with a generator inside.\n"
+    "The authors want braces, a key, a colon, a value and then the loop.\n"
+    "Conditions can follow, exactly as they do for lists.\n"
+    "The change is small, the gain in clarity is large, and the document is final."
+)
+SAID = SPOKEN.split()
+START, END = " ".join(SAID[:20]), " ".join(SAID[-20:])
+OTHER_WORDS = "zebra quartz violin lantern meadow copper anchor walnut glacier ribbon"
+
+
+def episode_audio(seconds: float = 100) -> bytes:
+    """An episode as the mp3 step builds it, about ``seconds`` long."""
+    title, brief = marked(3, b"\x01"), marked(4, b"\x02")
+    rest = seconds - mp3_seconds(episode.assemble(title, brief, b""))
+    return episode.assemble(title, brief, marked(rest, b"\x03"))
 
 
 class Database(FakeFirestore):
@@ -87,6 +117,27 @@ class Storage:
         return [self.buckets[name].blob(b.name) for b in self.buckets[name].list_blobs(prefix=prefix)]
 
 
+class Speech:
+    """The authorized HTTP session of Speech-to-Text."""
+
+    def __init__(self, world):
+        self.world = world
+
+    def post(self, url, json=None, timeout=None):
+        audio = base64.b64decode(json["content"])
+        self.world.speech_calls.append({"url": url, "json": json, "timeout": timeout, "audio": audio})
+        answer = self.world.speech_answers.pop(0) if self.world.speech_answers else 200
+        if isinstance(answer, BaseException):
+            raise answer
+        if answer != 200:
+            return Response(answer, dumps({"error": {"message": "secret-body of proj-secret"}}))
+        piece = "start" if self.world.audio.startswith(audio) else "end"
+        assert piece == "start" or self.world.audio.endswith(audio)
+        heard = self.world.heard[piece].split()
+        results = [{"alternatives": [{"transcript": " ".join(part)}]} for part in (heard[:5], heard[5:]) if part]
+        return Response(200, dumps({"results": results} if results else {}))
+
+
 class Response:
     def __init__(self, status_code, content=b"", headers=None):
         self.status_code, self.content, self.headers = status_code, content, headers or {}
@@ -124,7 +175,10 @@ class World:
         )
         self.feed = app.test_client()
 
-        self.audio = mp3(100)
+        self.audio = episode_audio()
+        self.heard = {"start": START, "end": END}  # what Speech-to-Text hears in each piece
+        self.speech_answers = []  # for the next calls: a status or an exception
+        self.speech_calls, self.speech_sessions = [], 0
         self.metadata = {"duration": "100", "rewrite_words": "240", "title": "Secret title"}
         self.fail_run = None  # (stage, reason)
         self.states = []  # the states `describe` gives before the final one
@@ -154,7 +208,16 @@ class World:
         raise AssertionError("verify runs no query")
 
     def clients(self, config):
-        return ctl.Clients(storage=self.storage, firestore=self.db, query=self.query, field_filter=field_filter)
+        return ctl.Clients(
+            storage=self.storage, firestore=self.db, query=self.query, field_filter=field_filter,
+            recognition=self.recognition,
+        )
+
+    # ---------------------------------------------------------------- Speech-to-Text
+
+    def recognition(self):
+        self.speech_sessions += 1
+        return Speech(self)
 
     # ---------------------------------------------------------------- HTTP
 
@@ -204,7 +267,7 @@ class World:
         self.executions[EXECUTION] = "SUCCEEDED"
         link.update(status="processed", stage="feed", metadata=dict(self.metadata))
         # No cue covers the final pause (#304).
-        transcript = webvtt([("First.\nSecond.", mp3_seconds(self.audio) - episode.FINAL_PAUSE)])
+        transcript = webvtt([(SPOKEN, mp3_seconds(self.audio) - episode.FINAL_PAUSE)])
         self.put("feed-b", f"dev/{RUN_LINK}.mp3", self.audio, {"title": "Secret title", "duration": "100"})
         self.put("feed-b", f"dev/{RUN_LINK}.vtt", self.vtt or transcript.encode())
         self.executions[EXECUTION] = self.end_state or "SUCCEEDED"
@@ -502,8 +565,9 @@ def test_a_failed_run_names_its_step(world, capsys):
     code, result, _ = run(world, capsys)
     assert code == 1
     assert result["Run"] == "FAILED (rewrite: HTTP 503)"
-    for name in ("Feed and MP3", "Duration", "Transcript"):
+    for name in ("Feed and MP3", "Duration", "Transcript", "Voice"):
         assert result[name] == "not checked (Run failed)", name
+    assert world.speech_calls == []
     assert result["Access"].startswith("ok") and result["Removal"].startswith("ok")
     assert world.mine() == []
 
@@ -765,6 +829,160 @@ def test_access_without_an_episode_of_another_user_is_not_checked(world, capsys)
     assert result["Access"] == "not checked (no episode of another user in dev; the other refusals passed)"
 
 
+# ------------------------------------------------------------------ the voice (#324)
+
+
+def test_the_two_pieces_are_whole_frames_from_the_start_and_from_the_end():
+    data = episode_audio()
+    first, last = verify.pieces(data)
+    assert data.startswith(first) and data.endswith(last)
+    for piece in (first, last):
+        assert len(piece) % len(FRAME) == 0
+        assert 10 - mp3_seconds(FRAME) < mp3_seconds(piece) <= 10
+
+
+def test_bytes_that_are_not_a_frame_stay_out_of_the_pieces():
+    first, last = verify.pieces(b"ID3 a tag" + FRAME * 3 + b"another tag")
+    assert first == last == FRAME * 3
+
+
+def test_a_good_run_prints_the_two_percentages_and_sends_only_the_test_episode(world, capsys):
+    code, result, text = run(world, capsys)
+    assert code == 0, text
+    assert result["Voice"] == "ok (start 100%, end 100%)"
+    assert [call["audio"] for call in world.speech_calls] == list(verify.pieces(world.audio))
+    call = world.speech_calls[0]
+    assert call["url"] == (
+        "https://eu-speech.googleapis.com/v2/projects/proj-secret/locations/eu/recognizers/_:recognize"
+    )
+    assert call["json"]["config"] == {"autoDecodingConfig": {}, "model": "chirp_3", "languageCodes": ["it-IT"]}
+    assert call["timeout"] == 60
+    assert world.speech_sessions == 1
+
+
+@pytest.mark.parametrize(
+    "heard,line",
+    [
+        ({"start": "", "end": ""}, "FAILED (start 0 words heard, end 0 words heard)"),
+        ({"start": "Dictionary comprehensions"}, "FAILED (start 2 words heard, end 100%)"),
+        ({"start": OTHER_WORDS, "end": OTHER_WORDS}, "FAILED (start 0%, end 0%)"),
+        ({"start": " ".join(SAID[30:50]), "end": " ".join(SAID[30:50])}, None),
+        ({"start": " ".join(SAID[4:24])}, "FAILED (start 0%, end 100%)"),
+        ({"end": " ".join(SAID[-24:-4])}, "FAILED (start 100%, end 0%)"),
+        ({"start": END, "end": START}, None),
+    ],
+    ids=["silence", "too few words", "other words", "from the middle", "first words missing",
+         "last words missing", "start and end swapped"],
+)
+def test_voice_check_fails(world, capsys, heard, line):
+    world.heard.update(heard)
+    code, result, text = run(world, capsys)
+    assert code == 1
+    failed(result, "Voice")
+    if line:
+        assert result["Voice"] == line
+    assert len(world.speech_calls) == 2
+    assert world.mine() == []
+
+
+def test_voice_check_passes_with_the_errors_a_recogniser_makes(world, capsys):
+    # A misspelt English term, no accents, digits for words and a word cut in half.
+    world.heard["start"] = (
+        "Dictionnary comprehension for Python. The proposal asks for a short way to build a mapping "
+        "from any iterable today a resume of the ide"
+    )
+    world.heard["end"] = "ists. The change is small, the gain in 1 clarity is large, and the document is fin"
+    code, result, text = run(world, capsys)
+    assert code == 0, text
+    assert result["Voice"].startswith("ok (")
+
+
+def test_words_have_no_case_no_accents_and_no_punctuation():
+    assert verify.words("R\u00e9sum\u00e9: L'idea, 274!") == ["resume", "l", "idea", "274"]
+
+
+def test_the_words_of_a_transcript_have_no_times():
+    transcript = webvtt([("First line.\nA <b> & more.", 4.0)])
+    assert verify.transcript_words(transcript) == ["first", "line", "a", "b", "more"]
+
+
+def test_a_word_counts_only_near_its_place():
+    said = [f"w{number}" for number in range(40)]
+    assert verify.match(said[3:13], said) == 100
+    assert verify.match(said[4:14], said) == 0
+    assert verify.match(said[:5] + ["x"] * 5, said) == 50
+    assert verify.match(said[:8], said) == 100
+
+
+@pytest.mark.parametrize(
+    "start,line",
+    [
+        (" ".join(SAID[:8]), "ok (start 100%, end 100%)"),
+        (" ".join(SAID[:7]), "FAILED (start 7 words heard, end 100%)"),
+        (" ".join(SAID[:4]) + " zebra quartz violin lantern", "ok (start 50%, end 100%)"),
+        (" ".join(SAID[:4]) + " zebra quartz violin lantern meadow", "FAILED (start 44%, end 100%)"),
+    ],
+    ids=["8 words", "7 words", "half", "under half"],
+)
+def test_voice_check_at_the_limits(world, capsys, start, line):
+    world.heard["start"] = start
+    _, result, _ = run(world, capsys)
+    assert result["Voice"] == line
+
+
+@pytest.mark.parametrize(
+    "error",
+    [429, 500, 503, requests.ConnectionError("lost"), requests.ReadTimeout("slow")],
+    ids=["429", "500", "503", "lost connection", "timeout"],
+)
+def test_one_transient_error_is_tried_again(world, capsys, error):
+    world.speech_answers = [error]
+    code, result, text = run(world, capsys)
+    assert code == 0, text
+    assert result["Voice"] == "ok (start 100%, end 100%)"
+    assert len(world.speech_calls) == 3
+    assert world.sleeps.count(5) == 1
+
+
+@pytest.mark.parametrize(
+    "answers,line,calls",
+    [
+        ([503, 503], "Speech-to-Text answered 503", 2),
+        ([403], "Speech-to-Text answered 403", 1),
+        ([400], "Speech-to-Text answered 400", 1),
+        ([requests.ConnectionError("proj-secret"), requests.ConnectionError("proj-secret")], "ConnectionError", 2),
+        ([ValueError("secret-body")], "ValueError", 1),
+    ],
+    ids=["503 twice", "403", "400", "lost connection", "unexpected"],
+)
+def test_voice_check_fails_on_a_failed_call_and_the_user_is_still_removed(world, capsys, answers, line, calls):
+    world.speech_answers = answers
+    code, result, text = run(world, capsys)
+    assert code == 1
+    assert result["Voice"] == f"FAILED ({line})"
+    assert len(world.speech_calls) == calls
+    assert result["Removal"] == "ok"
+    assert world.mine() == []
+    assert "secret-body" not in text
+    assert_private_stays_private(text, world)
+
+
+def test_voice_is_not_checked_when_the_transcript_failed(world, capsys):
+    world.vtt = b"<html>"
+    _, result, _ = run(world, capsys)
+    assert result["Voice"] == "not checked (Transcript failed)"
+    assert world.speech_sessions == 0 and world.speech_calls == []
+
+
+@pytest.mark.parametrize("start", [START, OTHER_WORDS], ids=["passes", "fails"])
+def test_no_word_of_the_audio_or_of_the_transcript_is_printed(world, capsys, start):
+    world.heard["start"] = start
+    _, _, text = run(world, capsys)
+    for word in ("Dictionary", "comprehensions", "iterable", "braces", "zebra", "lantern", "final"):
+        assert word.lower() not in text.lower(), word
+    assert_private_stays_private(text, world)
+
+
 # ------------------------------------------------------------------ errors, Ctrl-C, removal
 
 
@@ -792,7 +1010,7 @@ def test_the_user_is_removed_after_ctrl_c_and_the_execution_is_stopped_first(wor
     world.hang = True
     code, result, text = run(world, capsys)
     assert code == 1
-    for name in ("Run", "Feed and MP3", "Duration", "Transcript", "Access"):
+    for name in ("Run", "Feed and MP3", "Duration", "Transcript", "Voice", "Access"):
         assert result[name] == "not checked (interrupted)", name
     assert result["User"] == "ok"
     assert world.cancelled == [EXECUTION] and deletions[0] > 0
