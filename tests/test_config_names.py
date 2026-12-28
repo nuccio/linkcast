@@ -490,7 +490,7 @@ def test_pipeline_deploy_reads_the_real_config_files(env, tmp_path):
     assert values["ENVIRONMENT"] == env
     for name, pattern in NAMES.items():
         assert values[name] == pattern.format(env=env)
-    assert values["REWRITE_MODEL"] == "gemini-3.8-flash"
+    assert values["REWRITE_MODEL"] == "gemini-3.1-flash-lite"
 
 
 def without_line(env: str, name: str) -> str:

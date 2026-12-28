@@ -156,7 +156,7 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
         assert list(values) == names + (["AGENT_SA"] if env == "dev" else [])
         assert values["FEED_TITLE"] == {"dev": "LinkCast (dev)", "prod": "LinkCast Pro"}[env]
         assert values["ENVIRONMENT"] == env
-        assert values["REWRITE_MODEL"] == "gemini-3.8-flash"
+        assert values["REWRITE_MODEL"] == "gemini-3.1-flash-lite"
         assert values["STEP_MAX_INSTANCES"] == "1"
         assert values["STEP_CONCURRENCY"] == {"dev": "8", "prod": "5"}[env]
         assert values["STEP_RETRY_WAIT_SECONDS"] == "5"
