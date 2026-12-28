@@ -48,7 +48,7 @@ The pipeline reads the variables of `config/dev/app.env` or `config/prod/app.env
 | `MOCK_STEPS` | The steps that run as mocks, separated by commas. A step not listed runs its real code (empty in `dev` and `prod`). A real step reads `<env>/request/<link id>.txt`, writes `<env>/<step>/<link id>.txt` (`.mp3` for audio and mp3; the rewrite step also writes `rewrite/<link id>.sections.json`), writes it only if it does not exist and returns an existing output without calling an API. |
 | `GOOGLE_CLOUD_PROJECT` | Project of Vertex AI (rewrite step). Set by `pipeline-deploy.sh`. |
 | `TTS_VOICE` | Voice of Cloud Text-to-Speech (audio and mp3 steps), `it-IT-Chirp3-HD-Sadachbia`; in `config/`. |
-| `REWRITE_MODEL` | Default Gemini model of the rewrite step, `gemini-3.8-flash`, used when Firestore `settings/<env>` has no `rewrite_model`; in `config/`. |
+| `REWRITE_MODEL` | Default Gemini model of the rewrite step, `gemini-3.1-flash-lite`, used when Firestore `settings/<env>` has no `rewrite_model`; in `config/`. |
 | `FEED_BUCKET` | The feed bucket (`BUCKET_NAME` of `config/<env>/gcp.env`): the feed step publishes `<ENVIRONMENT>/<link id>.mp3` and its transcript `<ENVIRONMENT>/<link id>.vtt` there. |
 | `FEED_TITLE` | Channel title of the feed service of the environment, read by `gcp-deploy.sh`; the pipeline does not use it. |
 | `STEP_MAX_RETRIES` | Retries of a transient error of a step, set in the workflow. |

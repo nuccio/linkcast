@@ -1067,7 +1067,7 @@ def test_settings_show_prints_the_default_when_nothing_is_set(world, capsys):
     assert settings_main(world, "show", "--env", "dev") == 0
     out = capsys.readouterr().out
     assert "settings/dev" in out
-    assert "rewrite_model: gemini-3.8-flash (default)" in out
+    assert "rewrite_model: gemini-3.1-flash-lite (default)" in out
     assert world.gcloud_calls == [] and world.prompts == []
 
 
