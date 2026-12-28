@@ -95,7 +95,7 @@ def check_reference(reference: dict, item: dict) -> list[str]:
 
 
 def load_references() -> dict[str, dict]:
-    return {row["article"]: row for row in common.read_jsonl(REFERENCES)}
+    return {row["article"]: row for row in common.read_jsonl(REFERENCES) if row["article"] not in common.EXCLUDED}
 
 
 def upload_references(references: dict[str, dict], stamp: str) -> int:

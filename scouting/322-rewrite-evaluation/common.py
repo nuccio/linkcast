@@ -11,6 +11,8 @@ DATA = HERE / "data"
 ROOT = "dev/evaluation/"
 DATASET = "dataset-1"
 DATASET_SHA256 = "8c270d6ae95820fd853d17ca3fc5df72e24bd5d7e9e098cc0e2a020ff0b38f16"
+# Articles of the frozen file that no tool uses: the file never changes, so they are left out here.
+EXCLUDED = {"a-3058cf74e8"}  # SIMA 2: the extracted page holds only acknowledgements and captions
 
 
 def credentials(project: str):
@@ -54,7 +56,7 @@ def upload(directory: Path, prefix: str) -> None:
 
 
 def load_dataset() -> dict[str, dict]:
-    """The frozen articles by id, from the local copy or the bucket; the hash is checked."""
+    """The articles to evaluate by id, from the local copy or the bucket; the hash of the file is checked."""
     path = DATA / f"{DATASET}.jsonl"
     if not path.exists():
         data = dev_bucket().blob(f"{ROOT}{DATASET}/articles.jsonl").download_as_bytes()
@@ -62,7 +64,7 @@ def load_dataset() -> dict[str, dict]:
         path.write_bytes(data)
     if hashlib.sha256(path.read_bytes()).hexdigest() != DATASET_SHA256:
         raise SystemExit(f"{path} is not {DATASET}: delete it and run again")
-    return {item["id"]: item for item in read_jsonl(path)}
+    return {item["id"]: item for item in read_jsonl(path) if item["id"] not in EXCLUDED}
 
 
 def price(model: str, date: str) -> dict:

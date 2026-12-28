@@ -97,6 +97,8 @@ In the dev feed bucket, under `dev/evaluation/dataset-1/`. An object is written 
 | `references/<time>.jsonl` | the 30 reference lists, written by Opus 5.6 in a Claude Code session on 2026-12-28, in 7 objects; joined, they are `data/references.jsonl` |
 | planted errors, manifest | to be written; the manifest, with the hash of every file, seals the version |
 
+`a-3058cf74e8` (SIMA 2, part `test`) is in the file and in no tool (`EXCLUDED` in `common.py`): its extracted page holds only acknowledgements and captions. So 29 articles are evaluated, 20 `tuning` and 9 `test`. Decided by the maintainer on 2026-12-28.
+
 ## Format
 
 `articles.jsonl` holds one JSON object per line:

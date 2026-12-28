@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -201,3 +202,15 @@ def test_a_difference_no_larger_than_between_two_runs_is_within_the_variation():
     assert len(lines) == 2
     single, _ = compare.compare(table, ["a1"], ["b1"])
     assert single[0]["verdict"] == "not measured"
+
+
+def test_an_excluded_article_is_in_the_file_and_in_no_tool(tmp_path, monkeypatch):
+    excluded = next(iter(common.EXCLUDED))
+    path = tmp_path / f"{common.DATASET}.jsonl"
+    common.write_jsonl(path, [{"id": "a-1"}, {"id": excluded}])
+    monkeypatch.setattr(common, "DATA", tmp_path)
+    monkeypatch.setattr(common, "DATASET_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
+    monkeypatch.setattr(judge, "REFERENCES", tmp_path / "references.jsonl")
+    common.write_jsonl(judge.REFERENCES, [{"article": "a-1"}, {"article": excluded}])
+    assert list(common.load_dataset()) == ["a-1"]
+    assert list(judge.load_references()) == ["a-1"]
