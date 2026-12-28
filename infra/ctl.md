@@ -199,7 +199,7 @@ A link with no mark is not proof that it is whole: a page that declares no lengt
 
 `linkcast-ctl verify --env dev` (#278) creates a test user with the address `TEST_USER` and the mark `test_user`, sends one article (PEP 274), checks the episode as a podcast app would, listens to its start and its end, and removes the user and what they produced. It runs only for `dev`, costs as much as one short episode plus under one cent of Speech-to-Text, and takes a few minutes, at most about 25 when runs hang: a worker session runs it in the background. **One run at a time**: two runs delete each other's user.
 
-Before the first run: `TEST_USER` in `config/dev/gcp.env`, an address that belongs to nobody, and [Speech-to-Text](agents-access.md#speech-to-text-for-verify): its API, and for a worker session its role. A worker session also needs [the grant on `welcome/`](agents-access.md#the-welcome-template-for-verify). Run it from the checkout at `origin/main`:
+Before the first run: `TEST_USER` in `config/dev/gcp.env`, an address that belongs to nobody, and [Speech-to-Text](agents-access.md#speech-to-text-for-verify): its API, and for a worker session its role. A worker session also needs [the grant on `welcome/`](agents-access.md#the-welcome-template-for-verify). Run it from the checkout that was deployed, `origin/main` or the [deployed branch](agents-access.md#deploying-a-branch):
 
 ```bash
 ./linkcast-ctl.sh verify --env dev

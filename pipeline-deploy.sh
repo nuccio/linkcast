@@ -7,7 +7,7 @@
 # only, in agents' mode (set when AGENT_ROLE is set); see "Pipeline" in
 # infra/pipeline.md and "GCP access of the sessions" in
 # docs/maintainer-agent-workflow.md.
-# Usage: ./pipeline-deploy.sh --env dev|prod [workflow] [entry] [ui-api] [ui] [step:<name>]...
+# Usage: ./pipeline-deploy.sh --env dev|prod [--branch <name>] [workflow] [entry] [ui-api] [ui] [step:<name>]...
 # The value of --env alone decides which files are read: config/<env>/app.env and
 # config/<env>/gcp.env, as data (scripts/read-env.sh). Values of the shell are
 # never used.
@@ -19,15 +19,19 @@
 #
 # Agents' mode: dev only; it refuses unless gcloud impersonates AGENT_SA and holds
 # only the agents' Google account; it asks for no typed confirmation; it needs a clean
-# checkout at origin/main (after a fetch, no switch and no pull); it never
+# checkout at origin/main (after a fetch, no switch and no pull) or, with
+# --branch <name>, at the pushed commit of that branch (check_branch, #327); it never
 # enables, disables or lists APIs; builds run as AGENT_SA with their source and
 # logs under dev/build/ of the pipeline bucket, and the entry function's source
 # deploy builds as AGENT_SA; it sets no invoker policy (no --allow-unauthenticated
 # and no --no-allow-unauthenticated), so it updates only services that exist,
 # except ui-api and ui, whose first deploy creates them, private.
 #
+# The workflow and the entry function get the commit as the label "commit".
+#
 # The script never logs in or out. It prints step names, statuses, exit codes,
-# API names, the image tag (the commit) and the revision names, and nothing else.
+# API names, the branch and the files of a refusal, the image tag (the commit) and
+# the revision names, and nothing else.
 set -euo pipefail
 umask 077
 
@@ -55,6 +59,7 @@ FEED_BUCKET=""
 IMAGE_REPO=""
 COMMIT=""
 ENVIRONMENT=""
+BRANCH=""
 MOCK_STEPS=""
 REWRITE_MODEL=""
 STEP_MAX_RETRIES=""
@@ -83,7 +88,7 @@ STEP_URL_FEED=""
 BUILD_ARGS=()
 INVOKER_ARGS=()
 STEPS="extraction rewrite audio mp3 feed"
-USAGE="usage: ./pipeline-deploy.sh --env dev|prod [workflow] [entry] [ui-api] [ui] [step:extraction|step:rewrite|step:audio|step:mp3|step:feed]..."
+USAGE="usage: ./pipeline-deploy.sh --env dev|prod [--branch <name>] [workflow] [entry] [ui-api] [ui] [step:extraction|step:rewrite|step:audio|step:mp3|step:feed]..."
 # What to deploy: everything unless parts are given (see parse_parts).
 SEL_STEPS=""
 DEPLOY_WORKFLOW=0
@@ -193,12 +198,20 @@ step_terminal() {
 }
 
 parse_args() {
-  # The one form: --env dev or --env prod, then the parts.
+  # The one form: --env dev or --env prod, then the parts; a worker session may
+  # add --branch <name> before the parts, for dev only (#327).
   [[ $# -ge 2 && $1 == "--env" && ( $2 == "dev" || $2 == "prod" ) ]] || die "$USAGE"
   ENVIRONMENT=$2
   shift 2
   if (( AGENTS )); then
     [[ $ENVIRONMENT == "dev" ]] || die "agents' mode deploys dev only"
+  fi
+  if [[ ${1:-} == "--branch" ]]; then
+    (( AGENTS )) || die "--branch is for a worker session, for dev only"
+    # No leading "-", so a name is never an option of git.
+    [[ ${2:-} =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || die "$USAGE"
+    BRANCH=$2
+    shift 2
   fi
   parse_parts "$@"
 }
@@ -302,6 +315,22 @@ step_confirm() {
   done
 }
 
+check_branch() {
+  # --branch (#327): HEAD is the pushed commit of the branch, read from origin now,
+  # it holds the latest main, and it changes none of the files that are deployed
+  # only after the merge. The script that runs is the branch's own copy: these
+  # checks catch mistakes, they are not a guard.
+  local ref="refs/heads/$BRANCH" pushed files
+  pushed=$(git ls-remote origin "$ref") || die "could not fetch origin"
+  [[ -n $pushed ]] || die "branch $BRANCH is not on origin"
+  [[ $pushed == "$(git rev-parse HEAD)"$'\t'"$ref" ]] || die "HEAD is not the pushed commit of $BRANCH"
+  git merge-base --is-ancestor origin/main HEAD || die "$BRANCH does not hold the latest origin/main"
+  files=$(git diff --name-only --no-renames origin/main HEAD -- gcp-deploy.sh pipeline-deploy.sh \
+    scripts/read-env.sh src/linkcast/pipeline/step_runs.schema.json) || die "could not compare $BRANCH with origin/main"
+  [[ -z $files ]] || die "never deployed from a branch: ${files//$'\n'/ }"
+  say "Deploying the branch $BRANCH at commit $(git rev-parse --short=12 HEAD), not origin/main"
+}
+
 step_checkout() {
   STEP="checkout"
   local root
@@ -314,7 +343,11 @@ step_checkout() {
     # No switch and no pull (they fail in a worktree): only reviewed code runs
     # with the runtime accounts.
     git fetch origin || die "could not fetch origin"
-    [[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]] || die "HEAD is not origin/main"
+    if [[ -n $BRANCH ]]; then
+      check_branch
+    else
+      [[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]] || die "HEAD is not origin/main"
+    fi
     return 0
   fi
   if [[ -n ${PIPELINE_DEPLOY_PULLED_AT:-} ]]; then
@@ -611,10 +644,12 @@ step_deploy() {
     progress "Deploying the workflow linkcast-episode-${ENVIRONMENT} (usually under 1 minute)..."
     fill_missing_urls
     say "log: $LOGDIR/deploy-workflow.log"
+    # The label says which commit runs: the workflow has no image to read it from (#327).
     gcloud workflows deploy "linkcast-episode-${ENVIRONMENT}" \
       --source="$SRC/src/linkcast/pipeline/workflow.yaml" \
       --location="$REGION" --project "$PROJECT_ID" \
       --service-account="${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
+      --labels="commit=${COMMIT}" \
       --set-env-vars="ENVIRONMENT=${ENVIRONMENT},PIPELINE_BUCKET=${PIPELINE_BUCKET},STEP_MAX_RETRIES=${STEP_MAX_RETRIES},STEP_TIMEOUT_SECONDS=${STEP_TIMEOUT_SECONDS},STEP_RETRY_WAIT_SECONDS=${STEP_RETRY_WAIT_SECONDS},STEP_URL_EXTRACTION=${STEP_URL_EXTRACTION},STEP_URL_REWRITE=${STEP_URL_REWRITE},STEP_URL_AUDIO=${STEP_URL_AUDIO},STEP_URL_MP3=${STEP_URL_MP3},STEP_URL_FEED=${STEP_URL_FEED}" \
       </dev/null >"$LOGDIR/deploy-workflow.log" 2>&1 || die "the deploy of the workflow failed"
     progress_done
@@ -635,7 +670,7 @@ step_deploy() {
       --region="$REGION" --project "$PROJECT_ID" \
       --service-account="${ENTRY_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
       ${entry_invoker_args[@]+"${entry_invoker_args[@]}"} ${entry_build_args[@]+"${entry_build_args[@]}"} \
-      --clear-secrets \
+      --clear-secrets --labels="commit=${COMMIT}" \
       --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT},ENVIRONMENT=${ENVIRONMENT},DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT},DIGEST_MAX_ITEMS=${DIGEST_MAX_ITEMS},BACKEND_ACCOUNT=${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
       --min-instances=0 --max-instances=1 --max=1 --concurrency=1 \
       </dev/null >"$LOGDIR/deploy-entry.log" 2>&1 || die "the deploy of the entry function failed"

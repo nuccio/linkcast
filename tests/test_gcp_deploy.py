@@ -2,12 +2,15 @@
 
 The script is run by the maintainer by hand, and by a worker session for ``dev``
 in agents' mode (#233). These checks read its text, run ``bash -n`` on it (parse
-without executing) and run only its confirmation and exit functions, with standard
-input in place of the terminal (#293): a session never runs the whole script in a
-test, not even with stub commands.
+without executing) and run only some of its functions: the confirmation and the exit,
+with standard input in place of the terminal (#293), and the arguments and the checks
+of the checkout, in temporary repositories with a local ``origin`` (#327). A session
+never runs the whole script in a test, not even with stub commands. The checks of
+#327 are also run on ``pipeline-deploy.sh``, by its own test file.
 """
 
 import json
+import os
 import re
 import subprocess
 import sys
@@ -364,8 +367,8 @@ def test_setup_deny_entries_match_the_local_files_and_not_the_runbook(pattern):
 
 def test_script_takes_env_dev_or_prod_and_refuses_anything_else():
     args = function_body("parse_args")
-    assert '[[ $# -eq 2 && $1 == "--env" && ( $2 == "dev" || $2 == "prod" ) ]] || die "$USAGE"' in args
-    assert 'USAGE="usage: ./gcp-deploy.sh --env dev|prod"' in code()
+    assert '[[ ( $# -eq 2 || ( $# -eq 4 && $3 == "--branch" ) ) && $1 == "--env" && ( $2 == "dev" || $2 == "prod" ) ]] || die "$USAGE"' in args
+    assert 'USAGE="usage: ./gcp-deploy.sh --env dev|prod [--branch <name>]"' in code()
     assert 'parse_args "$@"' in function_body("step_terminal")
     main = code()[code().index("main() {") :]
     assert 'step_terminal "$@"' in main
@@ -423,9 +426,13 @@ def test_agents_mode_runs_only_reviewed_code_without_switching_or_pulling():
     checkout = function_body("step_checkout")
     agents = checkout[checkout.index("if (( AGENTS )); then") :].split("\n  fi\n", 1)[0]
     assert "git fetch origin" in agents
-    assert '[[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]]' in agents
+    # Without --branch only origin/main passes; with it, the checks of check_branch (#327).
+    without = 'else\n      [[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]] || die "HEAD is not origin/main"'
+    assert without in agents
+    assert agents.index("git fetch origin") < agents.index("if [[ -n $BRANCH ]]; then") < agents.index("check_branch")
     assert "return 0" in agents
-    assert "git switch" not in agents and "git pull" not in agents and "exec bash" not in agents
+    for body in (agents, function_body("check_branch")):
+        assert "git switch" not in body and "git pull" not in body and "exec bash" not in body
     # The clean tree is checked before the branch of agents' mode.
     assert checkout.index("git status --porcelain") < checkout.index("if (( AGENTS )); then")
 
@@ -550,3 +557,297 @@ def check_the_prompt(script: Path):
 
 def test_a_wrong_word_asks_again_and_enter_cancels_without_failed():
     check_the_prompt(SCRIPT)
+
+
+# ------------------------------------------------ a branch in dev (#327)
+
+
+BRANCH = "issue/1/impl-1"
+NEVER_FROM_A_BRANCH = (
+    "gcp-deploy.sh",
+    "pipeline-deploy.sh",
+    "scripts/read-env.sh",
+    "src/linkcast/pipeline/step_runs.schema.json",
+)
+NOT_FOR_THE_MAINTAINER = "--branch is for a worker session, for dev only"
+
+
+def git_env() -> dict[str, str]:
+    """No configuration of the machine (signing, hooks) and no repository of the caller."""
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    env |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    for role in ("AUTHOR", "COMMITTER"):
+        env |= {f"GIT_{role}_NAME": "test", f"GIT_{role}_EMAIL": "test@example.com"}
+    return env
+
+
+def git(repo: Path, *args: str) -> str:
+    result = subprocess.run(["git", *args], cwd=repo, env=git_env(), capture_output=True, text=True, check=False)
+    assert result.returncode == 0, (args, result.stderr)
+    return result.stdout.strip()
+
+
+def commit_file(repo: Path, name: str, content: str) -> None:
+    (repo / name).parent.mkdir(parents=True, exist_ok=True)
+    (repo / name).write_text(content, encoding="utf-8")
+    git(repo, "add", name)
+    git(repo, "commit", "-qm", f"change {name}")
+
+
+def usage_line(script: Path) -> str:
+    return re.search(r'^USAGE="(.*)"$', script.read_text(encoding="utf-8"), flags=re.MULTILINE).group(1)
+
+
+def harness(script: Path, last: str) -> str:
+    """The variables and the functions that read the arguments and check the checkout, then ``last``."""
+    text = script.read_text(encoding="utf-8")
+    names = ["parse_args", "parse_parts", "step_checkout", "check_branch"]
+    functions = [
+        match.group()
+        for name in names
+        if (match := re.search(rf"^{name}\(\) \{{.*?^\}}$", text, flags=re.MULTILINE | re.DOTALL))
+    ]
+    start = text.index('\nSTEP="start"\n')
+    return "\n".join([
+        "set -euo pipefail",
+        'say() { printf "%s\\n" "$*"; }',
+        'die() { printf "deploy: %s\\n" "$*" >&2; exit 1; }',
+        re.search(r"^git\(\) \{.*\}$", text, flags=re.MULTILINE).group(),
+        text[start : text.index("\nsay() {", start)],
+        *functions,
+        last,
+    ])
+
+
+def branch_repo(folder: Path) -> Path:
+    """A clone with ``main`` and ``BRANCH``, both pushed, checked out on ``BRANCH``."""
+    folder.mkdir(exist_ok=True)
+    origin, repo = folder / "origin.git", folder / "work"
+    git(folder, "init", "-q", "--bare", "-b", "main", str(origin))
+    git(folder, "init", "-q", "-b", "main", str(repo))
+    # The harness sits in the checkout, as the script does, and does not dirty it.
+    (repo / ".git" / "info" / "exclude").write_text("harness.sh\n", encoding="utf-8")
+    for name in (*NEVER_FROM_A_BRANCH, "notes.txt"):
+        commit_file(repo, name, f"{name} of main\n")
+    git(repo, "remote", "add", "origin", str(origin))
+    git(repo, "push", "-q", "-u", "origin", "main")
+    git(repo, "switch", "-q", "-c", BRANCH)
+    commit_file(repo, "notes.txt", "a harmless change\n")
+    git(repo, "push", "-q", "-u", "origin", BRANCH)
+    return repo
+
+
+def checkout_of(script: Path, repo: Path, *args: str) -> subprocess.CompletedProcess:
+    """parse_args and step_checkout of the script in agents' mode, started outside ``repo``."""
+    program = repo / "harness.sh"
+    program.write_text(harness(script, 'AGENTS=1\nparse_args "$@"\nstep_checkout "$@"\necho passed\n'), encoding="utf-8")
+    return subprocess.run(
+        ["bash", str(program), *args], cwd=repo.parent, env=git_env(), capture_output=True, text=True, check=False, timeout=60
+    )
+
+
+def assert_passed(result: subprocess.CompletedProcess, repo: Path, branch: str = BRANCH) -> None:
+    commit = git(repo, "rev-parse", "--short=12", "HEAD")
+    assert result.returncode == 0, result.stderr
+    assert len(commit) == 12
+    assert f"Deploying the branch {branch} at commit {commit}, not origin/main" in result.stdout.splitlines()
+    assert "passed" in result.stdout
+
+
+def assert_refused(result: subprocess.CompletedProcess, message: str) -> None:
+    assert result.returncode == 1, result.stdout
+    assert result.stderr.splitlines()[-1] == f"deploy: {message}"
+    assert "passed" not in result.stdout and "Deploying the branch" not in result.stdout
+
+
+def a_pushed_branch_passes_and_its_commit_is_printed(script: Path, tmp_path: Path):
+    repo = branch_repo(tmp_path)
+    assert_passed(checkout_of(script, repo, "--env", "dev", "--branch", BRANCH), repo)
+
+
+def a_detached_head_passes(script: Path, tmp_path: Path):
+    repo = branch_repo(tmp_path)
+    git(repo, "switch", "-q", "--detach", f"origin/{BRANCH}")
+    assert_passed(checkout_of(script, repo, "--env", "dev", "--branch", BRANCH), repo)
+
+
+def a_worktree_passes(script: Path, tmp_path: Path):
+    repo = branch_repo(tmp_path)
+    git(repo, "switch", "-q", "main")
+    worktree = tmp_path / "worktree"
+    git(repo, "worktree", "add", "-q", str(worktree), BRANCH)
+    assert_passed(checkout_of(script, worktree, "--env", "dev", "--branch", BRANCH), worktree)
+
+
+def a_tree_that_is_not_clean_is_refused(script: Path, tmp_path: Path):
+    repo = branch_repo(tmp_path)
+    message = "the working tree is not clean (untracked files included)"
+    (repo / "new.txt").write_text("untracked\n", encoding="utf-8")
+    assert_refused(checkout_of(script, repo, "--env", "dev", "--branch", BRANCH), message)
+    (repo / "new.txt").unlink()
+    (repo / "notes.txt").write_text("not committed\n", encoding="utf-8")
+    assert_refused(checkout_of(script, repo, "--env", "dev", "--branch", BRANCH), message)
+
+
+def a_failed_fetch_is_refused(script: Path, tmp_path: Path):
+    repo = branch_repo(tmp_path)
+    git(repo, "remote", "set-url", "origin", str(tmp_path / "missing.git"))
+    assert_refused(checkout_of(script, repo, "--env", "dev", "--branch", BRANCH), "could not fetch origin")
+
+
+def a_branch_that_is_not_on_origin_is_refused(script: Path, tmp_path: Path):
+    repo = branch_repo(tmp_path)
+    git(repo, "switch", "-q", "-c", "issue/2/impl-1")
+    result = checkout_of(script, repo, "--env", "dev", "--branch", "issue/2/impl-1")
+    assert_refused(result, "branch issue/2/impl-1 is not on origin")
+    # Deleted on origin after the last fetch: it is read at that moment.
+    git(repo, "switch", "-q", BRANCH)
+    git(tmp_path / "origin.git", "branch", "-q", "-D", BRANCH)
+    result = checkout_of(script, repo, "--env", "dev", "--branch", BRANCH)
+    assert_refused(result, f"branch {BRANCH} is not on origin")
+
+
+def a_head_that_is_not_the_pushed_commit_is_refused(script: Path, tmp_path: Path):
+    repo = branch_repo(tmp_path)
+    message = f"HEAD is not the pushed commit of {BRANCH}"
+    git(repo, "switch", "-q", "main")
+    assert_refused(checkout_of(script, repo, "--env", "dev", "--branch", BRANCH), message)
+    git(repo, "switch", "-q", BRANCH)
+    commit_file(repo, "notes.txt", "not pushed\n")
+    assert_refused(checkout_of(script, repo, "--env", "dev", "--branch", BRANCH), message)
+
+
+def a_branch_without_the_latest_main_is_refused(script: Path, tmp_path: Path):
+    repo = branch_repo(tmp_path)
+    # Another clone moves main: only the fetch of the script can see it.
+    other = tmp_path / "other"
+    git(tmp_path, "clone", "-q", str(tmp_path / "origin.git"), str(other))
+    commit_file(other, "newer.txt", "newer\n")
+    git(other, "push", "-q", "origin", "main")
+    result = checkout_of(script, repo, "--env", "dev", "--branch", BRANCH)
+    assert_refused(result, f"{BRANCH} does not hold the latest origin/main")
+
+
+def each_file_never_deployed_from_a_branch_is_refused(script: Path, tmp_path: Path):
+    for number, name in enumerate(NEVER_FROM_A_BRANCH):
+        repo = branch_repo(tmp_path / str(number))
+        commit_file(repo, name, "changed on the branch\n")
+        git(repo, "push", "-q")
+        result = checkout_of(script, repo, "--env", "dev", "--branch", BRANCH)
+        assert_refused(result, f"never deployed from a branch: {name}")
+
+
+def a_renamed_file_is_refused_and_every_file_is_named(script: Path, tmp_path: Path):
+    repo = branch_repo(tmp_path)
+    git(repo, "mv", "gcp-deploy.sh", "renamed.sh")
+    git(repo, "commit", "-qm", "rename")
+    commit_file(repo, "scripts/read-env.sh", "changed on the branch\n")
+    git(repo, "push", "-q")
+    result = checkout_of(script, repo, "--env", "dev", "--branch", BRANCH)
+    assert_refused(result, "never deployed from a branch: gcp-deploy.sh scripts/read-env.sh")
+
+
+def without_a_branch_only_origin_main_passes(script: Path, tmp_path: Path):
+    repo = branch_repo(tmp_path)
+    assert_refused(checkout_of(script, repo, "--env", "dev"), "HEAD is not origin/main")
+    git(repo, "switch", "-q", "main")
+    result = checkout_of(script, repo, "--env", "dev")
+    assert result.returncode == 0, result.stderr
+    assert "passed" in result.stdout and "Deploying the branch" not in result.stdout
+
+
+def the_checks_come_in_their_order(script: Path, tmp_path: Path):
+    repo = branch_repo(tmp_path)
+    commit_file(repo, "gcp-deploy.sh", "changed on the branch\n")
+    git(repo, "push", "-q")
+    git(repo, "switch", "-q", "main")
+    commit_file(repo, "newer.txt", "newer\n")
+    git(repo, "push", "-q")
+    git(repo, "switch", "-q", BRANCH)
+    arguments = ("--env", "dev", "--branch", BRANCH)
+    assert_refused(checkout_of(script, repo, *arguments), f"{BRANCH} does not hold the latest origin/main")
+    commit_file(repo, "notes.txt", "not pushed\n")
+    assert_refused(checkout_of(script, repo, *arguments), f"HEAD is not the pushed commit of {BRANCH}")
+    (repo / "new.txt").write_text("untracked\n", encoding="utf-8")
+    result = checkout_of(script, repo, "--env", "dev", "--branch", "issue/2/impl-1")
+    assert_refused(result, "the working tree is not clean (untracked files included)")
+
+
+def arguments_of(script: Path, agents: int, *args: str, env: dict[str, str] | None = None):
+    """parse_args of the script, with git and gcloud that only say they were called."""
+    program = harness(script, "\n".join([
+        "git() { echo called-git; }",
+        "gcloud() { echo called-gcloud; }",
+        f"AGENTS={agents}",
+        'parse_args "$@"',
+        'printf "env=%s branch=%s\\n" "$ENVIRONMENT" "$BRANCH"',
+        'printf "workflow=%s entry=%s steps=%s\\n" "${DEPLOY_WORKFLOW:-}" "${DEPLOY_ENTRY:-}" "${SEL_STEPS:-}"',
+    ]))
+    return subprocess.run(
+        ["bash", "-c", program, "bash", *args], env={**git_env(), **(env or {})}, capture_output=True, text=True, check=False
+    )
+
+
+def assert_stopped(result: subprocess.CompletedProcess, message: str) -> None:
+    assert result.returncode == 1, result.stdout
+    assert result.stderr == f"deploy: {message}\n"
+    assert result.stdout == ""
+
+
+def a_worker_session_names_a_branch(script: Path, tmp_path: Path):
+    for name in (BRANCH, "direct/topic_2.x", "1"):
+        result = arguments_of(script, 1, "--env", "dev", "--branch", name)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines()[0] == f"env=dev branch={name}"
+
+
+def wrong_and_missing_names_get_the_usage(script: Path, tmp_path: Path):
+    names = ["", "-x", "--upload-pack=x", ".x", "/x", "_x", "a b", "a;b", "a*", "a:b", "a~1", "a^", "+a", "a$b"]
+    for name in names:
+        assert_stopped(arguments_of(script, 1, "--env", "dev", "--branch", name), usage_line(script))
+    assert_stopped(arguments_of(script, 1, "--env", "dev", "--branch"), usage_line(script))
+    # The one place is right after the environment.
+    assert_stopped(arguments_of(script, 1, "--env", "dev", "workflow", "--branch", BRANCH), usage_line(script))
+    assert_stopped(arguments_of(script, 1, "--branch", BRANCH, "--env", "dev"), usage_line(script))
+
+
+def the_maintainers_mode_and_prod_refuse_a_branch(script: Path, tmp_path: Path):
+    for env in ("dev", "prod"):
+        assert_stopped(arguments_of(script, 0, "--env", env, "--branch", BRANCH), NOT_FOR_THE_MAINTAINER)
+    assert_stopped(arguments_of(script, 1, "--env", "prod", "--branch", BRANCH), "agents' mode deploys dev only")
+
+
+def without_a_branch_the_arguments_are_read_as_before(script: Path, tmp_path: Path):
+    for agents, env in ((0, "dev"), (0, "prod"), (1, "dev")):
+        # A BRANCH of the shell is never used.
+        result = arguments_of(script, agents, "--env", env, env={"BRANCH": BRANCH})
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.splitlines()[0] == f"env={env} branch="
+    assert_stopped(arguments_of(script, 1, "--env", "prod"), "agents' mode deploys dev only")
+    for args in ([], ["--env"], ["dev"], ["--env", "test"], ["--env=dev"], ["--env", "dev", "extra"]):
+        assert_stopped(arguments_of(script, 0, *args), usage_line(script))
+
+
+BRANCH_CHECKS = [
+    a_pushed_branch_passes_and_its_commit_is_printed,
+    a_detached_head_passes,
+    a_worktree_passes,
+    a_tree_that_is_not_clean_is_refused,
+    a_failed_fetch_is_refused,
+    a_branch_that_is_not_on_origin_is_refused,
+    a_head_that_is_not_the_pushed_commit_is_refused,
+    a_branch_without_the_latest_main_is_refused,
+    each_file_never_deployed_from_a_branch_is_refused,
+    a_renamed_file_is_refused_and_every_file_is_named,
+    without_a_branch_only_origin_main_passes,
+    the_checks_come_in_their_order,
+    a_worker_session_names_a_branch,
+    wrong_and_missing_names_get_the_usage,
+    the_maintainers_mode_and_prod_refuse_a_branch,
+    without_a_branch_the_arguments_are_read_as_before,
+]
+
+
+@pytest.mark.parametrize("check", BRANCH_CHECKS, ids=lambda check: check.__name__)
+def test_branch_deploy(check, tmp_path):
+    check(SCRIPT, tmp_path)

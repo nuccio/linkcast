@@ -229,7 +229,8 @@ DEPLOY_RULES = {
         "and no session runs them for `prod`, and sessions never read or write `setup.sh`"
     ),
     "CLAUDE.md": (
-        "A worker session runs them only for `dev`, in agents' mode, from `origin/main`. Rule: sessions never read or write `setup.sh`"
+        "A worker session runs them only for `dev`, in agents' mode, from `origin/main` or, with `--branch`, from the "
+        "branch of a reviewed PR. Rule: sessions never read or write `setup.sh`"
     ),
 }
 
@@ -499,3 +500,58 @@ def test_the_rules_say_what_verify_sends_to_speech_to_text():
         "removes; #324: it also compares the start and the end of the audio with the transcript, through "
         "Speech-to-Text)"
     ) in claude
+
+
+def test_the_three_files_state_the_rules_for_a_branch_in_dev():
+    """A worker may deploy the branch of a reviewed PR to ``dev`` before the merge (#327)."""
+    workflow = WORKFLOW_DOC.read_text(encoding="utf-8")
+    diagram = workflow.split("```mermaid", 1)[1].split("```", 1)[0]
+    assert 'R -- "optional: branch deployed to dev and verified" --> M{Maintainer approves and merges?}' in diagram
+    real_run = workflow.split("- **Real run.**", 1)[1].split("\n", 1)[0]
+    for required in (
+        "**Branch in `dev`:** that deploy and that run can come before the merge; it is possible, not mandatory.",
+        "only when the reviewer's comment on the head commit says `Review: PASS`, `Security: PASS` and "
+        "`Branch deploy: yes`, the required checks are green, and `dev` runs no other unmerged branch.",
+        "A `FAILED` line goes back to a fix and a new review.",
+        "the worker compares the git tree of `main` with the tested one",
+        "After a rejected or abandoned PR, `main` is deployed and verified at once; the data written meanwhile stays.",
+        "[infra/agents-access.md](../infra/agents-access.md#deploying-a-branch)",
+    ):
+        assert required in real_run, f"the Real run paragraph does not state {required!r}"
+    check = workflow.split("- **One check per PR.**", 1)[1].split("\n", 1)[0]
+    assert (
+        "and what was checked. When the coordinator plans to deploy the branch to `dev` before the merge, the comment "
+        "has a third line, `Branch deploy: yes` or `Branch deploy: no` with the reason. It is `no` when the PR changes "
+        "a deploy script, IAM, the account a service runs as, the daily episode limit, the shape of the stored data or "
+        "the code that deletes it, adds a service, or needs a manual step in the GCP project first."
+    ) in check
+    access = workflow.split("## GCP access of the sessions", 1)[1].split("\n## ", 1)[0]
+    for required in (
+        "| `./gcp-deploy.sh --env dev [--branch <name>]`, `./pipeline-deploy.sh --env dev [--branch <name>] [workflow] "
+        "[entry] [ui-api] [ui] [step:<name>]`, with the checkout at `origin/main` or, with `--branch`, at the pushed "
+        "commit of a reviewed PR (**Branch in `dev`** in [Paths](#paths)) | no stop, except the first deploy of a "
+        "service that does not exist yet: it creates a resource, so the worker waits for the maintainer's go-ahead, "
+        "and it is never made from a branch |",
+        "only a clean checkout at `origin/main` or, with `--branch`, at the pushed commit of a branch that holds the "
+        "latest `origin/main` (reviewed code is the only code that runs with the runtime accounts and their secrets)",
+        "With `--branch` the script that runs is the branch's own copy: its checks catch mistakes, they are not a guard.",
+        "and read all logs. Part of this is now normal work: code that an agent reviewed and the maintainer has not yet "
+        "approved can run in `dev` with the runtime accounts (**Branch in `dev`** in [Paths](#paths)). It cannot change IAM",
+    ):
+        assert required in access, f"the GCP access section does not state {required!r}"
+    claude = CLAUDE_MD.read_text(encoding="utf-8")
+    real_runs = claude.split("- Real runs:", 1)[1].split("\n", 1)[0]
+    assert real_runs.endswith(
+        "Both can come before the merge, from the branch of a reviewed PR (\"Real run\" in the workflow document); "
+        "`main` is then deployed again only if its git tree differs from the tested one, or if the PR is not merged."
+    )
+    assert (
+        "runs only the functions that read the arguments and the files, the checks of the checkout, "
+        "the confirmation and the exit"
+    ) in claude
+    security = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
+    assert (
+        "read all logs. Code that an agent reviewed and the maintainer has not yet approved can run in `dev` (#327), "
+        "with the runtime accounts: it reaches the paid APIs, the tokens in the requests and the data of the users of "
+        "`dev`. The deploy scripts give `prod` only the code of `main`."
+    ) in security

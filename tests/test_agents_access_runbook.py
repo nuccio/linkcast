@@ -22,7 +22,7 @@ def test_runbook_has_no_identifiers_and_known_variables_only():
     body = text()
     assert runbook.identifier_problems(body) == []
     assert not re.search(r"[A-Za-z0-9_\-]{32,}", body)  # no long token-like value
-    assigned = {"role", "sa", "repo"}  # the loop variables
+    assigned = {"role", "sa", "repo", "COMMIT"}  # the loop variables
     for block in runbook.bash_blocks(body):
         assert not re.search(r"<[A-Za-z_]+>", block), block
         used = set(re.findall(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)", block))
@@ -180,3 +180,35 @@ def test_speech_to_text_has_its_grant_its_check_and_its_rollback():
     assert "roles/speech.editor" not in body
     assert f"{member} --condition=None" in body.split("## Stopping and rollback", 1)[1]
     assert "(agents-access.md#speech-to-text-for-verify)" in body.split("4. Storage", 1)[1].split("5. BigQuery", 1)[0]
+
+
+def test_deploying_a_branch_holds_the_commands_and_the_tables():
+    """The steps of a worker that deploys the branch of a reviewed PR to ``dev`` (#327)."""
+    body = text()
+    assert "except [Deploying a branch](agents-access.md#deploying-a-branch)" in body.split("\n## ", 1)[0]
+    section = body.split("## Deploying a branch", 1)[1].split("\n## ", 1)[0]
+    commands = "\n".join(runbook.bash_blocks(section))
+    for command in (
+        "./gcp-deploy.sh --env dev --branch issue/14/impl-1",
+        "./pipeline-deploy.sh --env dev --branch issue/14/impl-1 workflow step:mp3",
+        "gcloud run services list --format='value(metadata.name,spec.template.spec.containers[0].image.basename(),metadata.labels.commit)'",
+        "gcloud workflows list --location=europe-west1 --format='value(name.basename(),labels.commit)'",
+        """gh api "repos/{owner}/{repo}/commits/$COMMIT/pulls" --jq '.[] | "\\(.number) \\(.state) \\(.merged_at)"'""",
+        "./linkcast-ctl.sh verify --env dev",
+        "git rev-parse HEAD 'HEAD^{tree}'",
+        "git rev-parse 'origin/main^{tree}'",
+        "git switch --detach origin/main",
+    ):
+        assert command in commands, command
+    for row in (
+        "| `Dockerfile`, `src/linkcast/app.py`, `src/linkcast/feed.py` | the feed service (`gcp-deploy.sh`) |",
+        "| `workflow.yaml` | `workflow` |",
+        "| `entry/main.py`, `entry/mcp.py`, `entry/requirements.txt` | `entry` |",
+        "| `extraction.py`, `rewrite.py`, `mp3.py`, `feed.py` of the pipeline | that step |",
+        "| `src/linkcast/ui/frontend/`, `chrome-extension/` | `ui` |",
+        "| `src/linkcast/ui/backend/` | `ui-api` |",
+        "| Any other file that a service uses | every part that uses it; in doubt, all of them, `ui-api` and `ui` included |",
+    ):
+        assert row in section, row
+    for rule in ("`Branch deploy: yes`", "**Merged.**", "**Sent back for a fix.**", "**Rejected or abandoned.**", "Equal", "Different"):
+        assert rule in section, rule

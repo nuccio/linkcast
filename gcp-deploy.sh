@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Updates the running LinkCast feed service: builds the image of the latest main
-# with Cloud Build, deploys it, runs the checks of step 11 of infra/setup.md and
-# cleans up. Run by the maintainer, from their own terminal, for dev or prod; a
-# worker session runs it for dev only, in agents' mode (set when AGENT_ROLE is
-# set); see "Updating the service" in infra/setup.md, infra/prod-deploy.md and "GCP access of the
-# sessions" in docs/maintainer-agent-workflow.md.
-# Usage: ./gcp-deploy.sh --env dev|prod
+# (or, with --branch, of a reviewed branch) with Cloud Build, deploys it, runs the
+# checks of step 11 of infra/setup.md and cleans up. Run by the maintainer, from
+# their own terminal, for dev or prod; a worker session runs it for dev only, in
+# agents' mode (set when AGENT_ROLE is set); see "Updating the service" in
+# infra/setup.md, infra/prod-deploy.md and "GCP access of the sessions" in
+# docs/maintainer-agent-workflow.md.
+# Usage: ./gcp-deploy.sh --env dev|prod [--branch <name>]
 #
 # The value of --env alone decides which files are read: config/<env>/app.env and
 # config/<env>/gcp.env, as data (scripts/read-env.sh). Values of the shell are
@@ -14,7 +15,8 @@
 # Agents' mode: dev only; it refuses unless gcloud impersonates AGENT_SA and holds only the agents' Google
 # account; it asks
 # for no typed confirmation; it needs a clean checkout at origin/main (after a
-# fetch, no switch and no pull); it never enables, disables or lists APIs; the
+# fetch, no switch and no pull) or, with --branch <name>, at the pushed commit of
+# that branch (check_branch, #327); it never enables, disables or lists APIs; the
 # build runs as AGENT_SA with its source and logs under dev/build/ of the
 # pipeline bucket; it never reads the feed service token, so the checks with it
 # are skipped.
@@ -24,7 +26,8 @@
 # the feed token run only once that secret has an enabled version.
 #
 # The script never logs in or out. It prints step names, statuses, exit codes,
-# API names, the image tag (the commit) and the revision name, and nothing else.
+# API names, the branch and the files of a refusal, the image tag (the commit) and
+# the revision name, and nothing else.
 set -euo pipefail
 umask 077
 
@@ -54,9 +57,10 @@ AGENT_GOOGLE_ACCOUNT=""
 FEED_SA=""
 FEED_TOKEN_SECRET=""
 ENVIRONMENT=""
+BRANCH=""
 SERVICE=""
 FEED_TITLE=""
-USAGE="usage: ./gcp-deploy.sh --env dev|prod"
+USAGE="usage: ./gcp-deploy.sh --env dev|prod [--branch <name>]"
 IMAGE_REPO=""
 COMMIT=""
 SERVICE_URL=""
@@ -152,11 +156,18 @@ step_terminal() {
 }
 
 parse_args() {
-  # The one form: --env dev or --env prod.
-  [[ $# -eq 2 && $1 == "--env" && ( $2 == "dev" || $2 == "prod" ) ]] || die "$USAGE"
+  # The one form: --env dev or --env prod; a worker session may add
+  # --branch <name>, for dev only (#327).
+  [[ ( $# -eq 2 || ( $# -eq 4 && $3 == "--branch" ) ) && $1 == "--env" && ( $2 == "dev" || $2 == "prod" ) ]] || die "$USAGE"
   ENVIRONMENT=$2
   if (( AGENTS )); then
     [[ $ENVIRONMENT == "dev" ]] || die "agents' mode deploys dev only"
+  fi
+  if (( $# == 4 )); then
+    (( AGENTS )) || die "--branch is for a worker session, for dev only"
+    # No leading "-", so a name is never an option of git.
+    [[ $4 =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || die "$USAGE"
+    BRANCH=$4
   fi
 }
 
@@ -189,6 +200,22 @@ step_confirm() {
   done
 }
 
+check_branch() {
+  # --branch (#327): HEAD is the pushed commit of the branch, read from origin now,
+  # it holds the latest main, and it changes none of the files that are deployed
+  # only after the merge. The script that runs is the branch's own copy: these
+  # checks catch mistakes, they are not a guard.
+  local ref="refs/heads/$BRANCH" pushed files
+  pushed=$(git ls-remote origin "$ref") || die "could not fetch origin"
+  [[ -n $pushed ]] || die "branch $BRANCH is not on origin"
+  [[ $pushed == "$(git rev-parse HEAD)"$'\t'"$ref" ]] || die "HEAD is not the pushed commit of $BRANCH"
+  git merge-base --is-ancestor origin/main HEAD || die "$BRANCH does not hold the latest origin/main"
+  files=$(git diff --name-only --no-renames origin/main HEAD -- gcp-deploy.sh pipeline-deploy.sh \
+    scripts/read-env.sh src/linkcast/pipeline/step_runs.schema.json) || die "could not compare $BRANCH with origin/main"
+  [[ -z $files ]] || die "never deployed from a branch: ${files//$'\n'/ }"
+  say "Deploying the branch $BRANCH at commit $(git rev-parse --short=12 HEAD), not origin/main"
+}
+
 step_checkout() {
   STEP="checkout"
   local root
@@ -201,7 +228,11 @@ step_checkout() {
     # No switch and no pull (they fail in a worktree): only reviewed code runs
     # with the runtime accounts.
     git fetch origin || die "could not fetch origin"
-    [[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]] || die "HEAD is not origin/main"
+    if [[ -n $BRANCH ]]; then
+      check_branch
+    else
+      [[ $(git rev-parse HEAD) == "$(git rev-parse origin/main)" ]] || die "HEAD is not origin/main"
+    fi
     return 0
   fi
   if [[ -n ${GCP_DEPLOY_PULLED_AT:-} ]]; then
