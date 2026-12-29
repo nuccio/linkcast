@@ -604,6 +604,13 @@ def test_customize_shows_eleven_boxes_in_the_order_heard_with_name_state_and_max
     assert texts["customize.applies"] in html
 
 
+def test_customize_says_which_texts_apply_to_a_short_article():
+    assert (
+        "The title and the opening apply to every article. The parts of the body do not apply to a short article, "
+        "up to about 750 words: its episode follows the article from beginning to end."
+    ) in customize()
+
+
 def test_customize_says_nothing_technical():
     texts = frontend.load_texts("en")
     words = " ".join(v for k, v in texts.items() if k.startswith("customize.")).lower()

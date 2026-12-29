@@ -33,11 +33,12 @@ TEXTS = {
     "what": "Ora disponibile qui.",
     "maturity": "Sta in produzione.",
     "key_result": "La resa risulta chiara.",
+    "adaptation": "La prima parte.\nLa seconda parte.",
 }
 
 
 def article(words):
-    """A normal article: about ``words`` words, so no maximum is lowered when it has 760 or more."""
+    """An article of ``words`` words of prose and a heading of 2: adapted whole up to 760 words in all."""
     return [Block("heading", "A heading"), Block("paragraph", " ".join(["word"] * words))]
 
 
@@ -79,6 +80,14 @@ def chain(opening=None, **texts):
     responses += [FakeResponse(fields([name], texts)) for name in BODY_NAMES[1:]]
     responses.append(FakeResponse(opening or fields(OPENING_NAMES, texts)))
     return responses
+
+
+def short_chain(opening=None, **texts):
+    """The two answers of a short article."""
+    return [
+        FakeResponse(fields(["title", "adaptation"], texts)),
+        FakeResponse(opening or fields(OPENING_NAMES, texts)),
+    ]
 
 
 class FakeGemini:
@@ -207,7 +216,7 @@ DEFAULTS = sections.texts_for(None, None)
 
 # The SHA-256 of the whole text of every prompt. A change to a prompt changes the hash: update it here and
 # raise PROMPT_VERSION in the same PR.
-PROMPT_VERSION = 3
+PROMPT_VERSION = 4
 PROMPT_HASHES = {
     "SYSTEM_INSTRUCTION": "2aa3221e78a9ecdbc70f298ee3e0074c4f49885114c5691e89c74192637b29d9",
     "RULES": "8e35c74a76c4bafe88864c97b4b6bd45523c2238cf47964e7fe1c331abd1d34e",
@@ -219,17 +228,25 @@ PROMPT_HASHES = {
     "limits": "a94be5718a65706dba5f364443df48c4e8bdda091d9576b360a96fb4075f2900",
     "open_questions": "65f8c7a06051d418bdc9afaf3e4461f7a0e51e7bd67c50558a033fc22a6576b2",
     "opening": "d59ec790d7994e9277dae69496de90963dbdd0504208b2328b292776e88a0599",
+    "HOW_TO_WORK_SHORT": "9233470ae206e25b3c77e362339599275ceb1ceb66b89abf12b1b166ed51d40e",
+    "adaptation": "0db368f08b2a9d55679f7f5bcc928534d0ecdab21e1df901322fa6d028d26ada",
+    "opening_short": "5e7acce2fa1e84edc7d23c966dd0bf8b42cbaec1a674116be62647be83ec8a15",
 }
 
 
 def test_the_prompts_are_the_ones_of_the_design():
     import hashlib
 
+    limits = {name: "{max}" for name in sections.MAXIMA}
+    short = limits | {"adaptation": "{max}"}
     prompts = {
         "SYSTEM_INSTRUCTION": rewrite.SYSTEM_INSTRUCTION,
         "RULES": rewrite.RULES,
         "HOW_TO_WORK": rewrite.HOW_TO_WORK,
-        **{step: rewrite.step_text(step, DEFAULTS, {name: "{max}" for name in sections.MAXIMA}) for step in rewrite.NAMES},
+        **{step: rewrite.step_text(step, DEFAULTS, limits) for step in [*dict(rewrite.CHAIN), "opening"]},
+        "HOW_TO_WORK_SHORT": rewrite.HOW_TO_WORK_SHORT,
+        "adaptation": rewrite.step_text("adaptation", DEFAULTS, short),
+        "opening_short": rewrite.step_text("opening", DEFAULTS, short),
     }
     assert {name: hashlib.sha256(text.encode("utf-8")).hexdigest() for name, text in prompts.items()} == PROMPT_HASHES
     assert rewrite.PROMPT_VERSION == PROMPT_VERSION
@@ -249,7 +266,7 @@ def test_apostrophes_and_accents_are_spelling_and_the_last_check_asks_for_them()
 
 
 # The SHA-256 of the seven requests of a chain with no customized section: as before #305, plus the two sentences of #320
-# and the writing rules of #340.
+# and the writing rules of #340. A short article has two requests (#339).
 REQUEST_HASHES = {
     800: [
         "513de094629dc1e7cfd46714ac7a0d3646c6491287c23ca4352e541d7e35908d",
@@ -261,13 +278,8 @@ REQUEST_HASHES = {
         "c2612f79e9c56f38235ec372971e46bb3e6e79962c55892b5ad094803da2f18f",
     ],
     200: [
-        "c70708082f18476d87b27c2598de3d166d6166e24da4f0fead104927eea79afd",
-        "4c8d08685bd30dec4b8b078747f0a52374b6b0f43f0d8aac349d56baad0ba5da",
-        "9ecd06a4df4265a69080d9f75e7d95622ac29619d570f064d0a8a36626bad086",
-        "fb8e346b0adba12fd91b9a7b01ac2f1dd8649ce2cc34c3591e34700c87346481",
-        "9b362975191920e90aaa337771050571287860bc2bd878f0512515a2c88d76b4",
-        "57d3a69766ad536af6f9741417998a4a5c47c58c15c504089530d67df15bdbd3",
-        "6ddbf36f981b5d91964c265a5eba6d007b6c96cbefbe1872aa9e5a229a730c30",
+        "2b40e9f62db3e13e2f81db2a8d9f3aaa7f1cac09293dc5d34e9dc0ee020aa218",
+        "f47d62d2eb57dc5f6ba809df640883466d46a0e3f58b7a1bf2dd46fa6d5491ac",
     ],
 }
 
@@ -276,7 +288,7 @@ REQUEST_HASHES = {
 def test_the_requests_with_no_customized_section_are_character_for_character_the_ones_before(size):
     import hashlib
 
-    gemini = FakeGemini()
+    gemini = FakeGemini(*(chain() if size > 760 else short_chain()))
     run(context(article(size)), gemini)
     assert [hashlib.sha256(c["contents"].encode("utf-8")).hexdigest() for c in gemini.calls] == REQUEST_HASHES[size]
 
@@ -543,44 +555,215 @@ def test_the_model_comes_from_the_settings_else_the_default():
     assert {c["model"] for c in gemini.calls} == {"gemini-3.8-flash"}
 
 
-# ---- a short article -----------------------------------------------------------------------------
+# ---- a short article (#339) ---------------------------------------------------------------------
 
 
-def test_a_normal_article_has_the_maxima_of_the_design():
-    gemini = FakeGemini()
-    run(context(article(800)), gemini)
-    maxima = [int(c["contents"].rstrip(".").rsplit(" ", 2)[-2]) for c in gemini.calls[:6]]
-    assert maxima == [120, 210, 130, 160, 80, 60]
+ADAPTATION = (
+    "the article told in Italian, from beginning to end, in the order of the article. Condense the wording, not the "
+    "content: this is not a summary. Keep every claim, figure, name and condition, and every step of the reasoning, "
+    "down to the last part of the article. Where the article gives a figure, give that figure and what it measures, "
+    "not a sentence that says something improves or is confirmed. When you are below the maximum, do not leave out a "
+    "fact to be shorter. Leave out repetitions, examples that show the same thing twice, digressions, and what is not part of the subject, "
+    "such as thanks, invitations to subscribe and lists of links. From a table take only the figures that matter to "
+    "the article. Do not announce what comes next, do not comment and do not add a conclusion. At most {max} words."
+)
+KEY_RESULT = (
+    'Take it from "adaptation" written above, with the same figure. When the article gives no result, leave this '
+    "field empty. At most 25 words."
+)
+NOT_PROSE = [Block(kind, " ".join(["word"] * 2000)) for kind in ("code", "table", "caption")]
 
 
-def test_a_short_article_goes_through_the_same_chain_with_the_maxima_lowered_in_proportion():
-    gemini = FakeGemini()
-    run(context(article(504)), gemini)  # 504 words and a heading of 2: 506 in all
-    assert len(gemini.calls) == 7
-    maxima = [int(c["contents"].rstrip(".").rsplit(" ", 2)[-2]) for c in gemini.calls[:6]]
-    assert maxima == [80, 140, 90, 110, 60, 40]
-    assert "At most 20 words." in gemini.calls[6]["contents"] and "At most 33 words." in gemini.calls[6]["contents"]
+def short_requests(blocks, **kwargs):
+    gemini = FakeGemini(*short_chain())
+    ctx = context(blocks, **kwargs)
+    out = run(ctx, gemini)
+    return ctx, out, [c["contents"] for c in gemini.calls]
 
 
-def test_the_maxima_function_for_a_short_article_uses_all_its_words():
-    assert rewrite.maxima(506, 506)["approach"] == 140
-    assert rewrite.maxima(506, 100)["approach"] == 140
-    assert rewrite.maxima(10, 10)["approach"] == 10 and rewrite.maxima(0, 0)["approach"] == 10
-    assert rewrite.maxima(506, 506)["who"] == 20
-    assert rewrite.maxima(5000, 760) == sections.MAXIMA
+def test_up_to_760_words_of_prose_the_article_is_adapted_from_761_it_has_the_sections():
+    short, long = FakeGemini(*short_chain()), FakeGemini()
+    run(context(article(758)), short)  # 760 words of prose, with the heading
+    run(context(article(759)), long)
+    assert steps_asked(short) == [
+        ' write "title" and "adaptation".',
+        ' write the opening, "who", "what", "maturity" and "key_result".',
+    ]
+    assert len(long.calls) == 7 and steps_asked(long)[0] == ' write "title" and "context_goals".'
+    assert all("adaptation" not in c["contents"] for c in long.calls)
+
+
+def test_the_output_of_a_short_article_has_the_adaptation_as_its_body():
+    ctx, out, _ = short_requests(article(200))
+    assert out == (
+        f"{URL} brief\n"
+        "Titolo italiano\n"
+        "Lo ha fatto Acme. Ora disponibile qui. Sta in produzione. La resa risulta chiara.\n"
+        "La prima parte.\nLa seconda parte."
+    )
+
+
+def test_the_two_requests_of_a_short_article():
+    _, _, (first, second) = short_requests(article(200))
+    step = (
+        'NEXT STEP: write "title" and "adaptation".\n\n'
+        f'"title": {sections.FUNCTIONAL["title"]} {sections.TECHNICAL["title"]}\n\n'
+        '"adaptation": ' + ADAPTATION.replace("{max}", "150")
+    )
+    assert first.endswith(f"\n\n{rewrite.RULES}\n\n{rewrite.HOW_TO_WORK_SHORT}\n\n{step}")
+    assert rewrite.HOW_TO_WORK not in first
+    assert second.startswith(f"{first}\n\n{written(['title', 'adaptation'])}\n\nNEXT STEP: write the opening")
+    assert rewrite.OPENING_INTRO in second
+    assert f'"key_result": {sections.FUNCTIONAL["key_result"]} {KEY_RESULT}' in second
+    assert '"results"' not in second
+    for name in ("who", "what", "maturity"):
+        assert f'"{name}": {sections.FUNCTIONAL[name]} {sections.TECHNICAL[name]}' in second
+
+
+# The schema of every request but the adaptation: as before #339.
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "fields": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"name": {"type": "string"}, "text": {"type": "string"}},
+                "required": ["name", "text"],
+            },
+        }
+    },
+    "required": ["fields"],
+}
+
+
+def schemas_sent(blocks, answers):
+    gemini = FakeGemini(*answers)
+    run(context(blocks), gemini)
+    return [c["config"].response_json_schema for c in gemini.calls]
+
+
+def test_the_adaptation_request_asks_for_exactly_its_two_fields_and_the_opening_keeps_the_schema():
+    first, second = schemas_sent(article(200), short_chain())
+    assert first == {
+        "type": "object",
+        "properties": {
+            "fields": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                    "type": "object",
+                    "properties": {"name": {"type": "string", "enum": ["title", "adaptation"]}, "text": {"type": "string"}},
+                    "required": ["name", "text"],
+                },
+            }
+        },
+        "required": ["fields"],
+    }
+    assert second == SCHEMA
+
+
+def test_the_seven_requests_of_a_long_article_keep_the_schema():
+    assert schemas_sent(BLOCKS, chain()) == [SCHEMA] * 7
+
+
+def test_how_to_work_on_a_short_article_keeps_the_rules_except_one_fact_one_field():
+    short = rewrite.HOW_TO_WORK_SHORT
+    assert '\n- "title": the title of the article.\n- "adaptation": ' in short
+    for name in BODY_NAMES:
+        assert f'"{name}"' not in short
+    shared = rewrite.HOW_TO_WORK.split("In every step:\n", 1)[1].split("\n")
+    kept = [line for line in shared if "goes in one field only" not in line and "start a new line" not in line]
+    lines = short.split("In every step:\n", 1)[1].split("\n")
+    assert [line for line in lines if "start a new line" not in line] == kept
+    assert '- In "adaptation", start a new line every two or three sentences, where the subject changes.' in lines
+
+
+def test_an_article_made_mostly_of_code_with_little_prose_is_adapted():
+    _, _, (first, _) = short_requests(article(98) + NOT_PROSE)  # 100 words of prose
+    assert first.endswith("At most 100 words.")
+
+
+def test_code_tables_and_captions_change_neither_the_choice_nor_the_maximum():
+    for blocks in (article(504), article(504) + NOT_PROSE):
+        _, _, messages = short_requests(blocks)
+        assert len(messages) == 2 and messages[0].endswith("At most 360 words.")  # 70% of 506 is 354.2
+
+
+@pytest.mark.parametrize(
+    "prose_words, expected",
+    [(0, 100), (100, 100), (142, 100), (143, 110), (200, 140), (201, 150), (506, 360), (760, 540)],
+)
+def test_the_adaptation_has_70_percent_of_the_prose_rounded_up_and_at_least_100(prose_words, expected):
+    assert rewrite.maxima(prose_words) == sections.MAXIMA | {"adaptation": expected}
+
+
+def test_the_share_and_the_minimum_of_the_adaptation_are_read_at_call_time(monkeypatch):
+    monkeypatch.setattr(rewrite, "ADAPTATION_PERCENT", 100)
+    monkeypatch.setattr(rewrite, "ADAPTATION_MINIMUM", 300)
+    assert rewrite.maxima(504)["adaptation"] == 510 and rewrite.maxima(10)["adaptation"] == 300
+
+
+def test_above_760_words_of_prose_there_is_no_adaptation():
+    assert "adaptation" not in rewrite.maxima(761)
+
+
+def test_an_empty_adaptation_is_a_422_with_no_opening_request():
+    gemini = FakeGemini(*short_chain(adaptation=""))
+    with pytest.raises(StepError) as error:
+        run(context(article(200)), gemini)
+    assert (error.value.status, error.value.reason) == (422, "rewrite has no body")
+    assert len(gemini.calls) == 1
+
+
+def test_the_adaptation_is_tidied_like_a_field_of_the_body():
+    text = "Uno  due.\n\n Vai su www.evil.example.\nTre."
+    out = run(context(article(200)), FakeGemini(*short_chain(adaptation=text)))
+    assert out.endswith("\nUno due.\nVai su.\nTre.")
+
+
+def test_the_numbers_and_the_file_of_a_short_article():
+    ctx, _, _ = short_requests(article(200))
+    m = ctx.metadata
+    assert m["rewrite_requests"] == 2 and m["rewrite_article_words"] == 202
+    assert [m[f"rewrite_words_{name}"] for name in BODY_NAMES] == [0] * 6
+    assert m["rewrite_words"] == 6 + 4 + 3 + 3 + 4 and m["rewrite_tokens_in"] == 200
+    assert "rewrite_words_adaptation" not in m and m["rewrite_sections_customized"] == 0
+    data = saved(ctx)
+    assert list(data["sections"]) == ["title", *OPENING_NAMES]
+    assert [a["step"] for a in data["answers"]] == ["adaptation", "opening"]
+    assert data["answers"][0]["fields"] == [
+        {"name": "title", "text": "Titolo italiano"},
+        {"name": "adaptation", "text": TEXTS["adaptation"]},
+    ]
+
+
+def test_a_short_article_uses_the_texts_of_the_title_and_the_opening_only():
+    database = with_texts(ALICE, **{name: f"my own {name}" for name in sections.FIELDS})
+    ctx, messages = requests_of(database, article(200), short_chain())
+    sent = "".join(messages)
+    for name in ["title", *OPENING_NAMES]:
+        assert f'"{name}": my own {name} ' in sent
+    for name in BODY_NAMES:
+        assert f"my own {name}" not in sent
+    assert ctx.metadata["rewrite_sections_customized"] == 5
+    assert all(item["customized"] for item in saved(ctx)["sections"].values())
+    _, messages = requests_of(database)  # a long article uses all of them
+    assert all(f'"{name}": my own {name} ' in "".join(messages) for name in sections.FIELDS)
 
 
 # ---- a long article ------------------------------------------------------------------------------
 
 
 def body_maxima(prose_words):
-    return [rewrite.maxima(prose_words, prose_words)[name] for name in BODY_NAMES]
+    return [rewrite.maxima(prose_words)[name] for name in BODY_NAMES]
 
 
 @pytest.mark.parametrize(
     "prose_words, expected",
     [
-        (760, [120, 210, 130, 160, 80, 60]),
+        (761, [120, 210, 130, 160, 80, 60]),
         (1000, [140, 240, 150, 180, 90, 70]),  # 856 words of body
         (1500, [170, 290, 180, 220, 110, 80]),  # 1,056
         (1860, [190, 330, 210, 250, 130, 90]),  # 1,200, the ceiling
@@ -589,7 +772,7 @@ def body_maxima(prose_words):
 )
 def test_the_body_maxima_grow_with_the_prose_in_the_same_proportions_up_to_the_ceiling(prose_words, expected):
     assert body_maxima(prose_words) == expected
-    assert {name: rewrite.maxima(prose_words, prose_words)[name] for name in ["title", *OPENING_NAMES]} == {
+    assert {name: rewrite.maxima(prose_words)[name] for name in ["title", *OPENING_NAMES]} == {
         name: sections.MAXIMA[name] for name in ["title", *OPENING_NAMES]
     }
 
@@ -610,16 +793,8 @@ def requested_maxima(blocks):
     return [int(c["contents"].rstrip(".").rsplit(" ", 2)[-2]) for c in gemini.calls[:6]]
 
 
-NOT_PROSE = [Block(kind, " ".join(["word"] * 2000)) for kind in ("code", "table", "caption")]
-
-
 def test_code_tables_and_captions_do_not_raise_the_maxima_of_a_long_article():
     assert requested_maxima(article(1000)) == requested_maxima(article(1000) + NOT_PROSE) == body_maxima(1002)
-
-
-def test_up_to_760_words_of_prose_code_tables_and_captions_still_count():
-    assert requested_maxima(article(504)) == [80, 140, 90, 110, 60, 40]
-    assert requested_maxima(article(504) + NOT_PROSE) == [120, 210, 130, 160, 80, 60]
 
 
 def test_the_rules_say_how_to_treat_code_and_captions():

@@ -160,7 +160,7 @@ If the field is empty, the address was not an `http` or `https` one. A very long
 ## Real run
 
 - [ ] The maintainer: add a link from the page, see it become processed, listen to it and seek, find the episode in the feed, delete it, check that it is gone from the list and from the feed, then retry a link that failed.
-- [ ] The maintainer: send an article, change one part in "Customize", send the same article again and hear the difference. Write a text with Markdown and check that the episode is read normally. Restore the default. With a second account, its episodes still use the defaults.
+- [ ] The maintainer: send an article with more than 760 words of prose, change one part of the body in "Customize", send the same article again and hear the difference. A shorter article has no parts of the body. Write a text with Markdown and check that the episode is read normally. Restore the default. With a second account, its episodes still use the defaults.
 - [ ] The maintainer: use the bookmark on the Mac and the shortcut on the iPhone, on an ordinary article, on a GitHub page and on an address with parameters, once signed in and once signed out. The whole address is in the field, and nothing is added before "Add link".
 - [ ] A worker session deploys `ui` again and checks that the script reports IAP on. If that deploy is refused, the maintainer deploys `ui` until this is settled.
 - [ ] A worker session reads the logs of the two services and checks that they hold no URL, title or article text. For the bookmark and the shortcut, it searches the request log of the frontend for the host of a test article, also after a sign-in.
