@@ -837,8 +837,22 @@ ctl = [
 ]
 dev = [
     { name = "functions-framework" },
+    { name = "google-auth" },
+    { name = "google-cloud-firestore" },
     { name = "google-cloud-workflows" },
+    { name = "gunicorn" },
     { name = "pytest" },
+    { name = "requests" },
+    { name = "tzdata" },
+]
+entry = [
+    { name = "functions-framework" },
+    { name = "google-auth" },
+    { name = "google-cloud-firestore" },
+    { name = "google-cloud-workflows" },
+    { name = "gunicorn" },
+    { name = "requests" },
+    { name = "tzdata" },
 ]
 
 [package.metadata]
@@ -859,8 +873,22 @@ requires-dist = [
 ctl = [{ name = "google-cloud-bigquery" }]
 dev = [
     { name = "functions-framework" },
+    { name = "google-auth" },
+    { name = "google-cloud-firestore" },
     { name = "google-cloud-workflows" },
+    { name = "gunicorn" },
     { name = "pytest" },
+    { name = "requests" },
+    { name = "tzdata" },
+]
+entry = [
+    { name = "functions-framework" },
+    { name = "google-auth" },
+    { name = "google-cloud-firestore" },
+    { name = "google-cloud-workflows" },
+    { name = "gunicorn" },
+    { name = "requests" },
+    { name = "tzdata" },
 ]
 
 [[package]]

@@ -247,7 +247,7 @@ Expected: `entry` and `feed` open, each serving the new revision at 100%. Then s
 
 ## Going back
 
-A service goes back to the **previous** revision only: the registry keeps the last 2 images, so an older revision may not start. To go back further, revert with a PR and release. First list the revisions:
+A service goes back to the **previous** revision only: the registry keeps the last 2 images, so an older revision may not start. To go back further, revert with a PR and release. From the first revision of the entry built from an image, the previous one was built from source: it starts while the repository `cloud-run-source-deploy` exists ([agents-access.md](agents-access.md#leftovers-of-the-source-deploy)). First list the revisions:
 
 ```bash
 (

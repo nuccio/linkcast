@@ -2,10 +2,10 @@
 # has to be 7 days old before it is proposed, which gives the community time to
 # spot a malicious one. Security updates are not held back by the cooldown.
 #
-# The uv entry covers pyproject.toml and uv.lock. It does not cover
-# src/linkcast/pipeline/entry/requirements.txt: that list is unpinned, so there
-# is no version to update or to match an alert, and the uv entry does not read
-# it.
+# The uv entry covers pyproject.toml and uv.lock, the packages of the entry
+# included. The docker entry covers the base image of the four Dockerfiles, which
+# start from the same line: patches of Python 3.13 only. A move to another minor
+# or major version needs its own issue.
 
 version: 2
 updates:
@@ -28,3 +28,22 @@ updates:
     groups:
       uv:
         patterns: ["*"]
+
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /src/linkcast/pipeline
+      - /src/linkcast/pipeline/entry
+      - /src/linkcast/ui
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    groups:
+      docker:
+        patterns: ["*"]
+    ignore:
+      - dependency-name: python
+        update-types:
+          - version-update:semver-minor
+          - version-update:semver-major

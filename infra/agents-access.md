@@ -30,27 +30,20 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
    done
    ```
 
-   `roles/storage.bucketViewer` reads bucket metadata, no objects. The real run needed it: `gcloud run deploy --source` lists the project's buckets and Cloud Build reads the metadata of the pipeline bucket. It exposes the names and settings of every bucket of the project, but not their objects; the buckets of `prod` are in another project.
+   `roles/storage.bucketViewer` reads bucket metadata, no objects. Cloud Build needs it: it reads the metadata of the pipeline bucket. It exposes the names and settings of every bucket of the project, but not their objects; the buckets of `prod` are in another project.
 
 3. Keep the Cloud Build API enabled (the deploy scripts no longer disable it) and let `AGENT_SA` push images:
 
    ```bash
    gcloud services enable cloudbuild.googleapis.com --project "$PROJECT_ID"
-   for repo in linkcast cloud-run-source-deploy; do
-     gcloud artifacts repositories add-iam-policy-binding "$repo" --location="$REGION" --project "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/artifactregistry.writer
-   done
+   gcloud artifacts repositories add-iam-policy-binding linkcast --location="$REGION" --project "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/artifactregistry.writer
    ```
 
-   If the repository `cloud-run-source-deploy` does not exist yet, the first deploy of the entry function creates it: run its command again after that deploy.
-
-4. Storage: the two buckets, limited to `dev/`, and the bucket of the function sources, which stays, with a one-day rule:
+4. Storage: the two buckets, limited to `dev/`:
 
    ```bash
    gcloud storage buckets add-iam-policy-binding "gs://${PIPELINE_BUCKET}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectAdmin --condition="title=agent-dev-folder,expression=resource.type == 'storage.googleapis.com/Bucket' || resource.name.startsWith('projects/_/buckets/${PIPELINE_BUCKET}/objects/dev/')"
    gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectAdmin --condition="title=agent-dev-folder,expression=resource.type == 'storage.googleapis.com/Bucket' || resource.name.startsWith('projects/_/buckets/${BUCKET_NAME}/objects/dev/')"
-   gcloud storage buckets describe "gs://run-sources-${PROJECT_ID}-${REGION}" >/dev/null 2>&1 || gcloud storage buckets create "gs://run-sources-${PROJECT_ID}-${REGION}" --project "$PROJECT_ID" --location="$REGION" --uniform-bucket-level-access
-   gcloud storage buckets update "gs://run-sources-${PROJECT_ID}-${REGION}" --lifecycle-file=<(printf '%s' '{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 1}}]}')
-   gcloud storage buckets add-iam-policy-binding "gs://run-sources-${PROJECT_ID}-${REGION}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.admin
    ```
 
    The condition lets `AGENT_SA` read, write and delete the objects under `dev/` only. It still lists the names of every object of the bucket. `verify` needs two more grants, [on `welcome/`](agents-access.md#the-welcome-template-for-verify) and [on Speech-to-Text](agents-access.md#speech-to-text-for-verify).
@@ -105,7 +98,7 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
 
 8. In the app, add `CLOUDSDK_CONFIG` with the absolute path of `~/.config/gcloud-agents` to the worker preset.
 
-9. In a new worker session, paste the check after setup of [the workflow document](../docs/maintainer-agent-workflow.md#check-after-setup); every line prints `ok`. Then the real run: a worker session runs `./pipeline-deploy.sh --env dev` and `./gcp-deploy.sh --env dev` and reads their logs. Run 6 showed that the deploys with `--set-secrets` need no extra secret role and that the entry build runs as `AGENT_SA` through `--build-service-account` (see "Where the builds write" below). Still untested: that disabling `AGENT_SA` stops everything at once.
+9. In a new worker session, paste the check after setup of [the workflow document](../docs/maintainer-agent-workflow.md#check-after-setup); every line prints `ok`. Then the real run: a worker session runs `./pipeline-deploy.sh --env dev` and `./gcp-deploy.sh --env dev` and reads their logs. Run 6 showed that the deploys with `--set-secrets` need no extra secret role. Still untested: that disabling `AGENT_SA` stops everything at once.
 
 ## The welcome template for verify
 
@@ -188,7 +181,7 @@ gcloud run services list --format='value(metadata.name,spec.template.spec.contai
 gcloud workflows list --location=europe-west1 --format='value(name.basename(),labels.commit)'
 ```
 
-The feed service, the step services and the web page show the commit in the image tag. The entry function and the workflow show it in the label `commit`. Different commits are normal, because only changed parts are deployed. What matters is that each one was merged. This gives the PR of each commit. Put the listed commits in place of the two examples:
+The feed service, the step services, the entry function and the web page show the commit in the image tag. The workflow and the entry function show it in the label `commit`. Different commits are normal, because only changed parts are deployed. What matters is that each one was merged. This gives the PR of each commit. Put the listed commits in place of the two examples:
 
 ```bash
 for COMMIT in 663d4092880d fa58c732875f; do
@@ -221,9 +214,11 @@ A `FAILED` line goes back to a fix and a new review.
 
 | Changed | Deployed |
 |---|---|
-| `Dockerfile`, `src/linkcast/app.py`, `src/linkcast/feed.py` | the feed service (`gcp-deploy.sh`) |
+| `Dockerfile` (of the root), `src/linkcast/app.py`, `src/linkcast/feed.py` | the feed service (`gcp-deploy.sh`) |
 | `workflow.yaml` | `workflow` |
-| `entry/main.py`, `entry/mcp.py`, `entry/requirements.txt` | `entry` |
+| `src/linkcast/pipeline/entry/` (its `Dockerfile` included) | `entry` |
+| `src/linkcast/pipeline/Dockerfile` | every `step:<name>` |
+| `src/linkcast/ui/Dockerfile` | `ui-api` and `ui` |
 | `extraction.py`, `rewrite.py`, `mp3.py`, `feed.py` of the pipeline | that step |
 | `src/linkcast/ui/frontend/`, `chrome-extension/` | `ui` |
 | `src/linkcast/ui/backend/` | `ui-api` |
@@ -253,7 +248,35 @@ git switch --detach origin/main
 
 ## Where the builds write
 
-From the sixth real run. The two image builds (pipeline and feed) stage their source and logs under `gs://${PIPELINE_BUCKET}/dev/build/`. The source build of the entry function stages its zip in the bucket `run-sources-…`, writes its logs only to Cloud Logging, and runs as `AGENT_SA` through `--build-service-account`.
+The image builds (steps, entry, web page and feed) stage their source and logs under `gs://${PIPELINE_BUCKET}/dev/build/` and run as `AGENT_SA`.
+
+## Leftovers of the source deploy
+
+Optional, for the maintainer. Before #341 the entry was deployed from source, which used the repository `cloud-run-source-deploy`, the bucket `run-sources-…` and, in `dev`, two grants of `AGENT_SA` on them. Do this only after a second deploy of the entry from an image: until then, going back needs the old image. It cannot be undone. Run the blocks in your own terminal, from the root of the main checkout.
+
+`dev`:
+
+```bash
+(
+  set -e
+  set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
+  gcloud storage buckets remove-iam-policy-binding "gs://run-sources-${PROJECT_ID}-${REGION}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.admin
+  gcloud artifacts repositories remove-iam-policy-binding cloud-run-source-deploy --location="$REGION" --project "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/artifactregistry.writer
+  gcloud storage rm --recursive "gs://run-sources-${PROJECT_ID}-${REGION}"
+  gcloud artifacts repositories delete cloud-run-source-deploy --location="$REGION" --project "$PROJECT_ID"
+)
+```
+
+`prod`, which has no grant of `AGENT_SA`:
+
+```bash
+(
+  set -e
+  set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
+  gcloud storage rm --recursive "gs://run-sources-${PROJECT_ID}-${REGION}" --project "$PROJECT_ID"
+  gcloud artifacts repositories delete cloud-run-source-deploy --location="$REGION" --project "$PROJECT_ID"
+)
+```
 
 ## Reporting a real run
 
@@ -286,14 +309,11 @@ Remove the grants on the buckets, repositories, dataset and runtime accounts bef
 gcloud storage buckets remove-iam-policy-binding "gs://${PIPELINE_BUCKET}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectAdmin --all
 gcloud storage buckets remove-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectAdmin --all
 gcloud storage buckets remove-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectViewer --all
-gcloud storage buckets remove-iam-policy-binding "gs://run-sources-${PROJECT_ID}-${REGION}" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.admin
-for repo in linkcast cloud-run-source-deploy; do
-  gcloud artifacts repositories remove-iam-policy-binding "$repo" --location="$REGION" --project "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/artifactregistry.writer
-done
+gcloud artifacts repositories remove-iam-policy-binding linkcast --location="$REGION" --project "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/artifactregistry.writer
 for sa in "$FEED_SA" "$STEP_SA" "$WORKFLOW_SA" "$ENTRY_SA" "$UI_SA" "$UI_API_SA"; do
   gcloud iam service-accounts remove-iam-policy-binding "${sa}@${PROJECT_ID}.iam.gserviceaccount.com" --project "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/iam.serviceAccountUser
 done
 gcloud iam service-accounts delete "${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --project "$PROJECT_ID"
 ```
 
-Disabling Cloud Build again and deleting the bucket `run-sources-…` are optional. The rules of the sessions return with a revert PR.
+Disabling Cloud Build again is optional. If what the deploy from source left is still there, [remove it](agents-access.md#leftovers-of-the-source-deploy) before the account is deleted. The rules of the sessions return with a revert PR.

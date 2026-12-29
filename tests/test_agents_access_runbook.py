@@ -54,7 +54,7 @@ def test_the_first_setup_gives_only_the_roles_of_the_design():
         "roles/iam.serviceAccountUser",
         "roles/artifactregistry.writer",
         "roles/storage.objectAdmin",
-        "roles/storage.admin",
+        "roles/storage.admin",  # only to remove it, from a project set up before #341
         "roles/iam.serviceAccountTokenCreator",
         "BigQuery Data Editor",
     ):
@@ -140,8 +140,23 @@ def test_the_login_is_checked_to_hold_only_the_agents_account_without_printing_i
 def test_where_the_builds_write_is_stated():
     section = text().split("## Where the builds write", 1)[1].split("## Stopping and rollback", 1)[0]
     assert "gs://${PIPELINE_BUCKET}/dev/build/" in section
-    assert "run-sources-" in section and "Cloud Logging" in section
-    assert "--build-service-account" in section and "AGENT_SA" in section
+    assert "entry" in section and "AGENT_SA" in section
+
+
+def test_the_leftovers_of_the_deploy_from_source_can_be_removed():
+    """#341: optional, for the maintainer, and only after a second deploy from an image."""
+    section = text().split("## Leftovers of the source deploy", 1)[1].split("\n## ", 1)[0]
+    assert "second deploy" in section
+    commands = "\n".join(runbook.bash_blocks(section))
+    for command in (
+        "gcloud artifacts repositories delete cloud-run-source-deploy",
+        'gcloud storage rm --recursive "gs://run-sources-${PROJECT_ID}-${REGION}"',
+        "--role=roles/storage.admin",
+        "--role=roles/artifactregistry.writer",
+    ):
+        assert command in commands, command
+    setup = text().split("## First setup", 1)[1].split("\n## ", 1)[0]
+    assert "run-sources" not in setup and "cloud-run-source-deploy" not in setup
 
 
 def test_reporting_a_real_run_is_described():
@@ -201,9 +216,11 @@ def test_deploying_a_branch_holds_the_commands_and_the_tables():
     ):
         assert command in commands, command
     for row in (
-        "| `Dockerfile`, `src/linkcast/app.py`, `src/linkcast/feed.py` | the feed service (`gcp-deploy.sh`) |",
+        "| `Dockerfile` (of the root), `src/linkcast/app.py`, `src/linkcast/feed.py` | the feed service (`gcp-deploy.sh`) |",
         "| `workflow.yaml` | `workflow` |",
-        "| `entry/main.py`, `entry/mcp.py`, `entry/requirements.txt` | `entry` |",
+        "| `src/linkcast/pipeline/entry/` (its `Dockerfile` included) | `entry` |",
+        "| `src/linkcast/pipeline/Dockerfile` | every `step:<name>` |",
+        "| `src/linkcast/ui/Dockerfile` | `ui-api` and `ui` |",
         "| `extraction.py`, `rewrite.py`, `mp3.py`, `feed.py` of the pipeline | that step |",
         "| `src/linkcast/ui/frontend/`, `chrome-extension/` | `ui` |",
         "| `src/linkcast/ui/backend/` | `ui-api` |",

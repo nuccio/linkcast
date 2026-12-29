@@ -3,7 +3,7 @@
 A token is stored only as its SHA-256. A request is matched to a user by the hash of
 its token, in the field of its kind first (``feed_token`` or ``sending_token``), then
 in the field of the service token (``service_...``, held by the maintainer's entry
-alone). The entry function is deployed from this folder, so this module lives here;
+alone). The entry loads the modules of its folder as top-level ones, so this module lives here;
 the feed service, the backend of the page and ``linkcast-ctl`` import it from here.
 It never logs an address, a token or a hash.
 """

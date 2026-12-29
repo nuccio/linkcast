@@ -1,4 +1,4 @@
-"""``linkcast-entry-<env>``: a Cloud Run function that finds the user of a token, counts the link and starts the workflow.
+"""``linkcast-entry-<env>``: a Cloud Run service (Functions Framework) that finds the user of a token, counts the link and starts the workflow.
 
 ``POST /links`` with ``{"url", "brief"}`` (the brief is optional) and ``Authorization: Bearer <token>``
 counts the link against the daily limit of the user and starts one execution of the
@@ -44,7 +44,7 @@ from zoneinfo import ZoneInfo
 
 import functions_framework
 
-try:  # a package in the tests, a top-level module in the deployed function
+try:  # a package in the tests, a top-level module in the image
     from . import mcp, users
 except ImportError:
     import mcp
