@@ -136,6 +136,8 @@ The whole evaluation cost 10.97 USD: 2.88 of generation and 8.09 of the Gemini j
 
 The default on `main` became `gemini-3.1-flash-lite` while this evaluation ran (#323), so following the recommendation means changing it back. That is a decision of the maintainer: #322 changes nothing on `main`.
 
+**Decision of the maintainer (2026-12-29):** the default stays `gemini-3.1-flash-lite`.
+
 ### What a better prompt or check could remove
 
 Counted on the 20 `tuning` articles only.
