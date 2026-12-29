@@ -76,13 +76,43 @@ def test_deploy_script_parses_and_is_executable():
     assert script_code().rstrip().endswith('main "$@"')
 
 
-def test_entry_is_deployed_from_source_as_a_function_with_no_image():
+def test_entry_is_deployed_from_its_own_image_with_no_automatic_base_image():
+    build = command(script_code(), 'build_image "_IMAGE=${IMAGE_REPO}/linkcast-entry:')
+    assert "linkcast-entry:${COMMIT}" in build and "src/linkcast/pipeline/entry/cloudbuild.yaml" in build
+    assert "src/linkcast/pipeline/entry/Dockerfile" in (PIPELINE / "entry" / "cloudbuild.yaml").read_text(encoding="utf-8")
+    assert "uv sync --frozen --only-group entry" in (PIPELINE / "entry" / "Dockerfile").read_text(encoding="utf-8")
+    assert not (PIPELINE / "entry" / "requirements.txt").exists()
     deploy = command(script_code(), 'gcloud run deploy "linkcast-entry-')
-    assert "--source" in deploy and "--function" in deploy
-    assert "--image" not in deploy
-    assert not (PIPELINE / "entry" / "Dockerfile").exists()
-    assert not list((PIPELINE / "entry").glob("*ockerfile*"))
-    assert (PIPELINE / "entry" / "requirements.txt").exists()
+    assert '--image="${IMAGE_REPO}/linkcast-entry:${COMMIT}" --clear-base-image' in deploy
+    for option in ("--source", "--function", "--base-image ", "--build-service-account"):
+        assert option not in deploy, option
+    assert 'check_no_base_image "linkcast-entry-${ENVIRONMENT}"' in function("step_deploy")
+
+
+BASE_IMAGE_STUB = """
+die() { printf '%s\\n' "$*" >&2; exit 1; }
+gcloud() {
+  case "$*" in
+    *runtimeClassName*) printf '%s' "$RUNTIME" ;;
+    *base-images*) printf '%s' "$IMAGES" ;;
+  esac
+  return "$STATUS"
+}
+REGION=europe-west1 PROJECT_ID=p
+"""
+
+
+@pytest.mark.parametrize("runtime, images, status, ok", [
+    ("", "", "0", True),
+    ("run.googleapis.com/linux-base-image-update", "", "0", False),
+    ("", '{"":"python313"}', "0", False),
+    ("", "", "1", False),
+])
+def test_the_deploy_reads_back_the_base_image_settings(runtime, images, status, ok):
+    program = BASE_IMAGE_STUB + function("check_no_base_image") + "\n}\ncheck_no_base_image linkcast-entry-dev\n"
+    env = {"RUNTIME": runtime, "IMAGES": images, "STATUS": status, "PATH": "/usr/bin:/bin"}
+    result = subprocess.run(["bash", "-c", program], capture_output=True, text=True, env=env)
+    assert (result.returncode == 0) == ok, result.stderr
 
 
 def test_one_image_serves_every_step_and_is_deployed_with_the_limits():
@@ -631,10 +661,10 @@ def test_agents_mode_never_touches_apis_buckets_or_invoker_policy():
     assert '${BUILD_ARGS[@]+"${BUILD_ARGS[@]}"}' in function("build_image")
     cleanup = function("cleanup")
     assert cleanup.index("if (( ! AGENTS )); then") < cleanup.index("gcloud storage rm")
-    assert "--build-service-account" in function("step_deploy")
-    assert '"projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in function("step_deploy")
+    # Every deploy takes a built image, so only the builds name the account.
+    assert "AGENT_SA}@" not in function("step_deploy")
     # NEED_BUILD_API and the project number are the owner's (parse_parts sets the first).
-    assert "if { [[ -n $SEL_STEPS ]] || (( DEPLOY_UI_API || DEPLOY_UI )); } && (( ! AGENTS )); then" in build
+    assert "if { [[ -n $SEL_STEPS ]] || (( DEPLOY_ENTRY || DEPLOY_UI_API || DEPLOY_UI )); } && (( ! AGENTS )); then" in build
     assert "if (( ! AGENTS )); then\n    if (( count > 0 || DEPLOY_ENTRY || DEPLOY_UI_API || DEPLOY_UI )); then" in function("parse_parts")
 
 
@@ -873,6 +903,24 @@ def test_the_parts_after_a_branch_are_read_as_before(parts, selected):
         result = gcp_deploy.arguments_of(SCRIPT, 1, *args)
         assert result.returncode == 0, result.stderr
         assert result.stdout.splitlines()[1] == selected
+
+
+@pytest.mark.parametrize("parts, agents, total", [
+    ([], 0, 17),  # five steps, the workflow, the entry, the checks and three of Cloud Build
+    (["entry"], 0, 6),
+    (["entry"], 1, 3),
+    (["workflow"], 0, 2),
+])
+def test_the_progress_total_counts_the_build_and_the_deploy_of_the_entry(parts, agents, total):
+    program = "\n".join([
+        f'STEPS="{" ".join(STEPS)}"; SEL_STEPS=""; AGENTS={agents}; DEPLOY_WORKFLOW=0; DEPLOY_ENTRY=0',
+        "DEPLOY_UI_API=0; DEPLOY_UI=0; NEED_BUILD_API=0",
+        parse_parts_body() + "\n}",
+        f"parse_parts {' '.join(parts)}",
+        'echo "$PROGRESS_TOTAL"',
+    ])
+    result = subprocess.run(["bash", "-c", program], capture_output=True, text=True, check=True)
+    assert result.stdout.strip() == str(total)
 
 
 def test_the_workflow_and_the_entry_function_get_the_commit_as_a_label():

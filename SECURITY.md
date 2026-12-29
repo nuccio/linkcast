@@ -63,5 +63,6 @@ The project defends against a Claude session doing something the maintainer did 
 | Terraform, the provider (lock file) and the download in CI (SHA-256) pinned to one version, updated by hand | a changed tool or provider |
 | Dependabot with a 7-day cooldown | outdated dependencies, grouped in few pull requests |
 | Actions pinned to commit SHAs | the workflows that test the code |
+| Base image of the four Dockerfiles pinned by version and digest, with no automatic base image updates | an operating system layer that changes without a merge and a deploy |
 | Branch rules on `main` (see `docs/maintainer-agent-workflow.md`) | unreviewed or unsigned changes |
 | No lasting Google Cloud login of the owner in reach of a session: the owner's login lives in `~/.config/gcloud-owner`, set only where `AGENT_ROLE` is empty; worker sessions use `~/.config/gcloud-agents`, logged in as an account that can only impersonate `AGENT_SA`; the default configuration has no login (see `docs/maintainer-agent-workflow.md`) | deploys, resources and spending beyond the agents' roles |

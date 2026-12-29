@@ -18,8 +18,8 @@ LATEST = "2025-06-18"
 VERSIONS = ("2025-11-25", LATEST, "2025-03-26", "2024-11-05")
 INVALID_REQUEST, METHOD_NOT_FOUND, INVALID_PARAMS = -32600, -32601, -32602
 
-# The cover at 128 px (a copy of assets/cover-art/linkcast-cover-128.png: the entry is deployed from this
-# folder only), read once. Clients that render icons must support PNG; the data URI keeps it behind the token.
+# The cover at 128 px (a copy of assets/cover-art/linkcast-cover-128.png: the image of the entry holds no
+# assets/), read once. Clients that render icons must support PNG; the data URI keeps it behind the token.
 ICON_FILE = Path(__file__).with_name("icon.png")
 ICONS = [
     {

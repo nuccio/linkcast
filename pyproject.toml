@@ -22,9 +22,20 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest",
-    # The entry function of the pipeline; its own requirements.txt is deployed.
+    { include-group = "entry" },
+]
+# The entry of the pipeline: the only packages of its image
+# (src/linkcast/pipeline/entry/Dockerfile).
+entry = [
     "functions-framework",
+    "gunicorn",
     "google-cloud-workflows",
+    "google-cloud-firestore",
+    # The check of the ID token of the backend of the page (#262).
+    "google-auth",
+    "requests",
+    # The day of the daily limit is computed in Europe/Rome.
+    "tzdata",
 ]
 # The maintainer's control tool (linkcast-ctl.sh); not in the service image.
 ctl = [

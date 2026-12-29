@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Deploys one environment of the pipeline (dev or prod): builds the one step image
-# (shared by the five steps) with Cloud Build, deploys the five step services, the
-# workflow and the entry function, runs the checks and cleans up. On request it
-# deploys the two services of the web page (#15, infra/ui.md). Run by the
+# (shared by the five steps) and the image of the entry with Cloud Build, deploys the
+# five step services, the workflow and the entry function, runs the checks and cleans
+# up. On request it deploys the two services of the web page (#15, infra/ui.md). Run by the
 # maintainer, in a terminal, for dev or prod; a worker session runs it for dev
 # only, in agents' mode (set when AGENT_ROLE is set); see "Pipeline" in
 # infra/pipeline.md and "GCP access of the sessions" in
@@ -22,9 +22,8 @@
 # checkout at origin/main (after a fetch, no switch and no pull) or, with
 # --branch <name>, at the pushed commit of that branch (check_branch, #327); it never
 # enables, disables or lists APIs; builds run as AGENT_SA with their source and
-# logs under dev/build/ of the pipeline bucket, and the entry function's source
-# deploy builds as AGENT_SA; it sets no invoker policy (no --allow-unauthenticated
-# and no --no-allow-unauthenticated), so it updates only services that exist,
+# logs under dev/build/ of the pipeline bucket; it sets no invoker policy (no
+# --allow-unauthenticated and no --no-allow-unauthenticated), so it updates only services that exist,
 # except ui-api and ui, whose first deploy creates them, private.
 #
 # The workflow and the entry function get the commit as the label "commit".
@@ -95,7 +94,7 @@ DEPLOY_WORKFLOW=0
 DEPLOY_ENTRY=0
 DEPLOY_UI_API=0
 DEPLOY_UI=0
-# Cloud Build is needed to build the images and by the deploy from source.
+# Cloud Build is needed to build the images.
 NEED_BUILD_API=0
 PROJECT_NUMBER=""
 CHECK_FAILED=0
@@ -123,8 +122,7 @@ cleanup() {
     PROGRESS_N=$((PROGRESS_TOTAL - 1))
     progress "Cleaning up: deleting the Cloud Build buckets (sources, regional sources, logs) (usually under 1 minute)..."
     # The buckets are deleted on every run that reached the build step. The
-    # Cloud Build API stays enabled, and so does the run-sources bucket of the
-    # functions deployed from source.
+    # Cloud Build API stays enabled.
     if gcloud storage ls --project "$PROJECT_ID" "gs://${PROJECT_ID}_cloudbuild" >/dev/null 2>&1; then
       gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID}_cloudbuild" >/dev/null 2>&1 \
         || { say "cleanup: could not delete the Cloud Build bucket"; CLEANUP_FAILED=1; }
@@ -244,17 +242,15 @@ parse_parts() {
     count=$((count + 1))
   done
   # Counter: the checks, the services (build and deploy each), the workflow, the
-  # entry function, the services of the web page (build and deploy each) and, when
-  # Cloud Build is used by the maintainer, enabling and cleanup. Agents' mode
-  # touches no API and reads no project number.
-  PROGRESS_TOTAL=$((1 + 2 * count + DEPLOY_WORKFLOW + DEPLOY_ENTRY + 2 * DEPLOY_UI_API + 2 * DEPLOY_UI))
+  # entry function (build and deploy), the services of the web page (build and
+  # deploy each) and, when Cloud Build is used by the maintainer, enabling, reading
+  # the project number and cleanup. Agents' mode touches no API and reads no
+  # project number.
+  PROGRESS_TOTAL=$((1 + 2 * count + DEPLOY_WORKFLOW + 2 * DEPLOY_ENTRY + 2 * DEPLOY_UI_API + 2 * DEPLOY_UI))
   if (( ! AGENTS )); then
     if (( count > 0 || DEPLOY_ENTRY || DEPLOY_UI_API || DEPLOY_UI )); then
       NEED_BUILD_API=1
-      PROGRESS_TOTAL=$((PROGRESS_TOTAL + 2))
-    fi
-    if (( count > 0 || DEPLOY_UI_API || DEPLOY_UI )); then
-      PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1)) # reading the project number
+      PROGRESS_TOTAL=$((PROGRESS_TOTAL + 3))
     fi
   fi
 }
@@ -277,7 +273,7 @@ step_confirm() {
       say "  - the workflow"
   fi
   if (( DEPLOY_ENTRY )); then
-      say "  - the entry function"
+      say "  - the entry function (its own image, built from this commit with Cloud Build)"
   fi
   if (( DEPLOY_UI_API )); then
       say "  - the backend of the web page"
@@ -296,7 +292,7 @@ step_confirm() {
   if (( NEED_BUILD_API )); then
     say "It then deletes the Cloud Build buckets."
   fi
-  if [[ -n $SEL_STEPS ]] || (( DEPLOY_UI_API || DEPLOY_UI )); then
+  if [[ -n $SEL_STEPS ]] || (( DEPLOY_ENTRY || DEPLOY_UI_API || DEPLOY_UI )); then
     say "It also deletes the Cloud Build logs bucket of the project."
   fi
   say "It never logs in or out of gcloud."
@@ -435,7 +431,7 @@ step_build() {
       || die "could not enable the Cloud Build API"
     progress_done
   fi
-  if { [[ -n $SEL_STEPS ]] || (( DEPLOY_UI_API || DEPLOY_UI )); } && (( ! AGENTS )); then
+  if { [[ -n $SEL_STEPS ]] || (( DEPLOY_ENTRY || DEPLOY_UI_API || DEPLOY_UI )); } && (( ! AGENTS )); then
     progress "Reading the project number (a few seconds)..."
     local number
     number=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)' 2>/dev/null) \
@@ -450,6 +446,11 @@ step_build() {
   if [[ -n $SEL_STEPS ]]; then
     progress "Building image linkcast-pipeline:${COMMIT} (usually 1-2 minutes)..."
     build_image "_IMAGE=${IMAGE_REPO}/linkcast-pipeline:${COMMIT}" src/linkcast/pipeline/cloudbuild.yaml build.log
+    progress_done
+  fi
+  if (( DEPLOY_ENTRY )); then
+    progress "Building image linkcast-entry:${COMMIT} (usually 1-2 minutes)..."
+    build_image "_IMAGE=${IMAGE_REPO}/linkcast-entry:${COMMIT}" src/linkcast/pipeline/entry/cloudbuild.yaml build-entry.log
     progress_done
   fi
   # One recipe for the two services of the web page, one image each.
@@ -594,17 +595,30 @@ check_live_maxima() {
   [[ $service_max == "$want" ]] || die "the live service maximum of instances of $name is not $want"
 }
 
+check_no_base_image() {
+  # #341: a service with automatic base image updates can get a new operating
+  # system layer without a deploy. Read back both settings, and die if one is set.
+  local name=$1 value
+  value=$(gcloud run services describe "$name" --region "$REGION" --project "$PROJECT_ID" \
+    --format='value(spec.template.spec.runtimeClassName)' 2>/dev/null) \
+    || die "could not read the runtime class of $name"
+  [[ -z $value ]] || die "$name still has automatic base image updates (runtime class)"
+  value=$(gcloud run services describe "$name" --region "$REGION" --project "$PROJECT_ID" \
+    --format='value(spec.template.metadata.annotations."run.googleapis.com/base-images")' 2>/dev/null) \
+    || die "could not read the base image of $name"
+  [[ -z $value ]] || die "$name still has an automatic base image"
+}
+
 step_deploy() {
   STEP="deploy"
   local step url concurrency
   # The invoker policy is the maintainer's: agents' mode sets none, so it
   # updates only services that exist, except ui-api and ui, whose first deploy
   # creates them, private.
-  local entry_invoker_args=("--allow-unauthenticated") entry_build_args=()
+  local entry_invoker_args=("--allow-unauthenticated")
   INVOKER_ARGS=()
   if (( AGENTS )); then
     entry_invoker_args=()
-    entry_build_args=(--build-service-account "projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com")
   else
     INVOKER_ARGS=("--no-allow-unauthenticated")
   fi
@@ -656,9 +670,9 @@ step_deploy() {
   fi
 
   if (( DEPLOY_ENTRY )); then
-    progress "Deploying the entry function linkcast-entry-${ENVIRONMENT} from source (usually 2-4 minutes)..."
+    progress "Deploying the entry function linkcast-entry-${ENVIRONMENT} (usually 1-2 minutes)..."
     say "log: $LOGDIR/deploy-entry.log"
-    # The entry is a Cloud Run function deployed from source: no image of ours.
+    # The entry has an image of ours, with no automatic base image updates (#341).
     # One request at a time, on one instance, so the daily counter of #14 serves
     # a flood of calls, rejected ones included, one after the other.
     # It is public: the function itself checks the token, by its hash in the
@@ -666,14 +680,15 @@ step_deploy() {
     # web page (#262). It receives no secret, and the one of an earlier revision
     # is removed.
     gcloud run deploy "linkcast-entry-${ENVIRONMENT}" \
-      --source "$SRC/src/linkcast/pipeline/entry" --function entry --base-image python313 \
+      --image="${IMAGE_REPO}/linkcast-entry:${COMMIT}" --clear-base-image \
       --region="$REGION" --project "$PROJECT_ID" \
       --service-account="${ENTRY_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-      ${entry_invoker_args[@]+"${entry_invoker_args[@]}"} ${entry_build_args[@]+"${entry_build_args[@]}"} \
+      ${entry_invoker_args[@]+"${entry_invoker_args[@]}"} \
       --clear-secrets --labels="commit=${COMMIT}" \
       --set-env-vars="WORKFLOW=projects/${PROJECT_ID}/locations/${REGION}/workflows/linkcast-episode-${ENVIRONMENT},ENVIRONMENT=${ENVIRONMENT},DAILY_EPISODE_LIMIT=${DAILY_EPISODE_LIMIT},DIGEST_MAX_ITEMS=${DIGEST_MAX_ITEMS},BACKEND_ACCOUNT=${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
       --min-instances=0 --max-instances=1 --max=1 --concurrency=1 \
       </dev/null >"$LOGDIR/deploy-entry.log" 2>&1 || die "the deploy of the entry function failed"
+    check_no_base_image "linkcast-entry-${ENVIRONMENT}"
     check_live_maxima "linkcast-entry-${ENVIRONMENT}" 1
     check_wrong_token "linkcast-entry-${ENVIRONMENT}"
     progress_done

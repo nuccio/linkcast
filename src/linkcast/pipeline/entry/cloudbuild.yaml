@@ -1,0 +1,6 @@
+# Builds the image of the entry: gcloud builds submit --config <this file>
+# --substitutions=_IMAGE=<image>, from pipeline-deploy.sh.
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-f", "src/linkcast/pipeline/entry/Dockerfile", "-t", "${_IMAGE}", "."]
+images: ["${_IMAGE}"]
