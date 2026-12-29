@@ -2,13 +2,15 @@
 
 **For `dev`, open [terraform-dev.md](terraform-dev.md).**
 
-This is the runbook of `prod` and of what the two environments share: the module, the states, [Changing the foundations](#changing-the-foundations) and [Changing a version](#changing-a-version).
+This is the runbook of `prod` and of what the two environments share: the modules, the states, [who owns what](#who-owns-what), [Changing the foundations](#changing-the-foundations), [a setting](#changing-a-setting) and [a version](#changing-a-version).
 
-Each environment has a GCP project of its own (#274). Its foundations are described once, in the module `infra/terraform/foundations/`: APIs, buckets, Firestore, BigQuery, Artifact Registry, service accounts and their grants, two secrets with no value, two log exclusions and a budget. It creates no service. `prod` was created with it (#276). `dev` existed before: it was [imported](terraform-dev.md), not created again (#345). A change reaches [`dev` first, then `prod`](#changing-the-foundations). Terraform also creates the site and the domains of [the website](website.md) (#291), in `prod` only.
+Each environment has a GCP project of its own (#274). Its foundations are described once, in the module `infra/terraform/foundations/`: APIs, buckets, Firestore, BigQuery, Artifact Registry, service accounts and their grants, two secrets with no value, two log exclusions and a budget. It creates no service: the settings of the services and of the workflow, and who may call each service, are a second module, `infra/terraform/services/`, with its own state. `prod` was created with the foundations (#276). `dev` existed before: it was [imported](terraform-dev.md), not created again (#345). A change reaches [`dev` first, then `prod`](#changing-the-foundations). Terraform also creates the site and the domains of [the website](website.md) (#291), in `prod` only.
 
-**Only the maintainer runs it**, from their own terminal, logged in with `gcloud` as the owner of the project. Sessions only format and validate the code. They never run `plan` or `apply`.
+**Only the maintainer runs it**, with `./terraform.sh`, from their own terminal, logged in with `gcloud` as the owner of the project. Sessions only format and validate the code. They never run `terraform.sh`, `plan` or `apply`.
 
-**Use a new Terminal window for each environment, and close it at the end.** The variables of an environment stay in it: a command for the other one typed there would act on the wrong project. The default `gcloud` project stays `dev`, and no command below changes it.
+`./terraform.sh --env dev|prod foundations|services plan|apply` reads the values itself and runs `init` each time against the state bucket of that environment. `plan` runs from any commit. `apply` needs a clean checkout at a commit of `main`: it shows the plan, asks you to type the environment name and applies that plan; with no changes it ends there.
+
+**The raw `gcloud` blocks of "Set up once" need a new Terminal window for each environment, closed at the end.** The variables stay in it: a command for the other one typed there would act on the wrong project. The default `gcloud` project stays `dev`, and no command below changes it.
 
 Paste one block at a time, and compare the result before the next. The blocks assume the checkout is in `~/Dev/LinkCast`. The sections from "Set up once" to "Going back" are for `prod`.
 
@@ -23,6 +25,9 @@ Paste one block at a time, and compare the result before the next. The blocks as
 | `infra/terraform/dev/main.tf` | The same for `dev`, with `environment = "dev"` |
 | `infra/terraform/dev/imports.tf` | The resources of `dev` that existed before Terraform |
 | `infra/terraform/dev/.terraform.lock.hcl` | The exact provider of `dev`, `google` only |
+| `infra/terraform/services/` | The services and the workflow, valid for any environment |
+| `infra/terraform/services-dev/`, `services-prod/` | For each: `main.tf`, `imports.tf`, the lock file |
+| `terraform.sh` | The one way to run `plan` and `apply` |
 | `config/dev/gcp.env` | The real values of `dev`. Git ignores it |
 | `config/dev/gcp.example.env` | Its template |
 | `config/dev/app.env` | The names of `dev` |
@@ -30,11 +35,80 @@ Paste one block at a time, and compare the result before the next. The blocks as
 | `config/prod/gcp.example.env` | Its template |
 | `config/prod/app.env` | The names of the service accounts and of the secrets. Terraform reads them there |
 
-The services are deployed after this, with [prod-deploy.md](prod-deploy.md).
+The code is deployed into the services with `deploy.sh` ([prod-deploy.md](prod-deploy.md)).
 
-The credentials are a token of your `gcloud` login. It lasts one hour and is written in no file. Each command that needs it starts with `GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token)`.
+The credentials are a token of your `gcloud` login, which `terraform.sh` gives to Terraform only. It lasts one hour and is written in no file.
 
-Each environment has its state, in the bucket `<project id>-tfstate` of its own project. It holds no secret value. It does hold the project id, the billing account, the bucket names and the addresses of the accounts, as do a saved plan and the output of `plan` and `apply`: **never paste them on GitHub or in a session**. For an error, copy only its message, without the ids.
+Each environment has two states, in the bucket `<project id>-tfstate` of its own project: the foundations (folder `linkcast`) and the services (folder `linkcast-services`), so a plan of the services cannot touch the data. They hold no secret value. They do hold the project id, the billing account, the bucket names and the addresses of the accounts, as do a saved plan and the output of `plan` and `apply`: **never paste them on GitHub or in a session**. For an error, copy only its message, without the ids.
+
+## Who owns what
+
+| What | Owner |
+|---|---|
+| Variables, account, memory, CPU, instances, concurrency, timeout; variables and account of the workflow | Terraform |
+| Who may call a service (`roles/run.invoker`), IAP on for the page | Terraform |
+| Image of each service, source of the workflow and its label `commit` | `deploy.sh` |
+| Ingress of the feed and of the entry | `linkcast-ctl start` and `stop` |
+| Who may open the page | `linkcast-ctl user` |
+| OAuth client of IAP, values of the secrets | the maintainer, by hand |
+| Tag and GitHub release | the maintainer, in the browser |
+
+Terraform ignores the images, the source of the workflow and the ingress of those two services: an `apply` changes no code and opens nothing that `stop` closed. The services have deletion protection. A new service starts with a sample image, until `deploy.sh` puts the code in.
+
+## Changing a setting
+
+The values of `config/<env>/app.env`, the custom domains of `gcp.env` and the module `infra/terraform/services/` reach a service only with an `apply` of the services, not with a deploy.
+
+1. A PR changes the setting. It is never deployed from its branch: `deploy.sh` refuses.
+2. After the merge, apply it in `dev` ([terraform-dev.md](terraform-dev.md)). A session then deploys `main` and runs `verify`.
+3. `prod` gets it with the next release ([prod-deploy.md](prod-deploy.md#every-release)).
+
+A `main` that holds a setting not yet applied in `dev`: the session asks the maintainer to apply first.
+
+## `prod`: import the services, once
+
+For #350, after the same in `dev` ([terraform-dev.md](terraform-dev.md)). `config/prod/gcp.env` must hold the custom domains that the services use today.
+
+First the foundations, which keep 10 images of each name in `prod`:
+
+```bash
+cd ~/Dev/LinkCast
+git switch main && git pull --ff-only
+./terraform.sh --env prod foundations apply
+```
+
+Expected: `1 to change`, the cleanup policy of the repository, and nothing else. Type `prod`. Then the services:
+
+```bash
+cd ~/Dev/LinkCast && ./terraform.sh --env prod services plan
+```
+
+Expected: `10 to import, 9 to add, 0 to destroy`, and no kind of change that `dev` did not show. **Stop** if anything is destroyed or replaced, `iap_enabled` turns false, an environment variable disappears or an account changes. Then:
+
+```bash
+cd ~/Dev/LinkCast && ./terraform.sh --env prod services apply
+```
+
+```bash
+cd ~/Dev/LinkCast && ./terraform.sh --env prod services plan
+```
+
+Expected: `No changes.` Then release as in [prod-deploy.md](prod-deploy.md#every-release).
+
+**Going back**, for this first `apply` only: move the traffic of a service to its previous revision. A later deploy does not move it back; the next `apply` does.
+
+```bash
+(
+  set -eu
+  set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
+  printf 'Service: '; read -r SERVICE
+  gcloud run revisions list --service "$SERVICE" --project "$PROJECT_ID" --region "$REGION"
+  printf 'Revision: '; read -r REVISION
+  gcloud run services update-traffic "$SERVICE" --to-revisions="$REVISION=100" --project "$PROJECT_ID" --region "$REGION"
+)
+```
+
+For a later wrong setting, see [Going back](prod-deploy.md#going-back). To leave Terraform, delete the folder `linkcast-services` of the state bucket in the console; the services stay. **Never run `terraform destroy`.**
 
 ## Set up once
 
@@ -177,38 +251,27 @@ Expected: a path that ends in `.local/bin/terraform`, then `Terraform v1.17.3`. 
 
 ## Create the resources
 
-### 1. Update the checkout and load the values
+The foundations of `prod`. The services follow them, with [prod-deploy.md](prod-deploy.md).
+
+### 1. Update the checkout
 
 ```bash
 cd ~/Dev/LinkCast
 git switch main && git pull --ff-only
 git status --short
-set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
-echo "$PROJECT_ID"
-cd infra/terraform/prod
 ```
 
-Expected: `main` is up to date, `git status --short` prints nothing, and the last line is the id of `prod`.
+Expected: `main` is up to date and `git status --short` prints nothing.
 
-### 2. Prepare Terraform
+### 2. Read the plan
 
 It changes nothing in the project.
 
 ```bash
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform init -backend-config="bucket=${PROJECT_ID}-tfstate"
+cd ~/Dev/LinkCast && ./terraform.sh --env prod foundations plan
 ```
 
-Expected: `Terraform has been successfully initialized!` Go back: `rm -rf .terraform`.
-
-### 3. Read the plan
-
-It changes nothing in the project.
-
-```bash
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=../../../config/prod/gcp.env -out=prod.tfplan
-```
-
-Expected: `Plan: 53 to add, 0 to change, 0 to destroy.` Of these, 8 are [the website](website.md): do its steps 1 and 3 first. **Firebase cannot be removed from a project afterwards.** Look for:
+Expected: first the id of `prod`, then `Plan: 53 to add, 0 to change, 0 to destroy.` Of these, 8 are [the website](website.md): do its steps 1 and 3 first. **Firebase cannot be removed from a project afterwards.** Look for:
 
 - [ ] `0 to destroy`, and nothing to change.
 - [ ] Every `project` is the id of `prod`.
@@ -216,48 +279,47 @@ Expected: `Plan: 53 to add, 0 to change, 0 to destroy.` Of these, 8 are [the web
 - [ ] No service account has `agent` in its name.
 - [ ] No `google_secret_manager_secret_version`.
 
-If a line differs, do not go on. Go back: `rm prod.tfplan`.
+If a line differs, do not go on.
 
-### 4. Apply that plan
+### 3. Apply
 
-It does exactly what you read, and asks no further question. **The locations of Firestore and of the buckets cannot change afterwards.** Cost: close to nothing while the project is empty.
-
-```bash
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform apply prod.tfplan
-```
-
-Expected: `Apply complete! Resources: 53 added, 0 changed, 0 destroyed.`
-
-### 5. Check that nothing is left to do
+**The locations of Firestore and of the buckets cannot change afterwards.** Cost: close to nothing while the project is empty.
 
 ```bash
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=../../../config/prod/gcp.env
-rm -f prod.tfplan
+cd ~/Dev/LinkCast && ./terraform.sh --env prod foundations apply
 ```
 
-Expected: `No changes. Your infrastructure matches the configuration.` Then close the window.
+It shows the plan again and asks you to type `prod`. Expected: `Apply complete! Resources: 53 added, 0 changed, 0 destroyed.`
+
+### 4. Check that nothing is left to do
+
+```bash
+cd ~/Dev/LinkCast && ./terraform.sh --env prod foundations plan
+```
+
+Expected: `No changes. Your infrastructure matches the configuration.`
 
 ## If the `apply` stops
 
-What was created stays, and the state records it. Repeat blocks 3 and 4 of "Create the resources": the new plan holds only what is missing. On a new project this can happen while an API is still being enabled.
+What was created stays, and the state records it. Repeat the `apply`: the new plan holds only what is missing. On a new project this can happen while an API is still being enabled.
 
-**For `dev`, repeat steps 7 and 8 of [terraform-dev.md](terraform-dev.md#7-read-the-plan) instead:** blocks 3 and 4 here act on `prod`.
+**For `dev`, use [terraform-dev.md](terraform-dev.md) instead:** the blocks here act on `prod`.
 
 | Message | Cause | What to do |
 |---|---|---|
-| `SERVICE_DISABLED`, or an API "has not been used in project" | The API was enabled a moment ago | Wait 5 minutes, then blocks 3 and 4 |
+| `SERVICE_DISABLED`, or an API "has not been used in project" | The API was enabled a moment ago | Wait 5 minutes, then `apply` again |
 | Service account "does not exist" | A new account takes a moment to be visible | The same |
-| `401`, invalid credentials | The token expired, or `gcloud` is not logged in | `gcloud auth login`, then blocks 3 and 4 |
+| `401`, invalid credentials | The token expired, or `gcloud` is not logged in | `gcloud auth login`, then `apply` again |
 | `403` on the budget | Your account does not administer the billing account, or the billing project is wrong | Check the `BILLING_ACCOUNT` line of the file. Then open an issue |
-| `409` on a bucket | The name is taken by someone else | Change that name in the file, then blocks 3 and 4 |
-| `Saved plan is stale` | Something changed after the plan | Blocks 3 and 4 |
-| `Error acquiring the state lock` | An earlier run was interrupted | Make sure no other run is open, then `terraform force-unlock` with the id in the message, preceded by the token as in the other blocks |
+| `409` on a bucket | The name is taken by someone else | Change that name in the file, then `apply` again |
+| `Saved plan is stale` | Something changed after the plan | `apply` again |
+| `Error acquiring the state lock` | An earlier run was interrupted | Make sure no other run is open. Then, in the folder of that part under `infra/terraform/`, `terraform force-unlock` with the id in the message, preceded by `GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token)` |
 
 ## Going back
 
 **The blocks of this section delete the project. They are never part of a normal run.**
 
-- **A small mistake:** a PR corrects the code, then blocks 3 and 4. The buckets and Firestore refuse to be deleted.
+- **A small mistake:** a PR corrects the code, then `apply`. The buckets and Firestore refuse to be deleted.
 - **Everything, while `prod` is empty:** delete the project. It also removes the state. First load the values of `prod` and look at the id:
 
   ```bash
@@ -285,12 +347,12 @@ What was created stays, and the state records it. Repeat blocks 3 and 4 of "Crea
 
 A change is made once, in `infra/terraform/foundations/`.
 
-1. After the merge, run `plan` and `apply` in `infra/terraform/dev`, as in steps 7 and 8 of [terraform-dev.md](terraform-dev.md#7-read-the-plan).
+1. After the merge, apply it in `dev` ([terraform-dev.md](terraform-dev.md#7-read-the-plan)).
 2. Check `dev`: a second `plan` says `No changes`, and `linkcast-ctl verify --env dev` passes.
-3. Only then run `plan` and `apply` in `infra/terraform/prod` ("Create the resources").
+3. Only then run `./terraform.sh --env prod foundations apply`.
 
 The counts in this runbook are for the first run: read each plan.
 
 ## Changing a version
 
-Terraform and the providers, at the same version, are pinned, and updated by hand with an issue. The version is in `infra/terraform/prod/main.tf` and `infra/terraform/dev/main.tf`. The version and the SHA-256 are also in `.github/workflows/tests.yml` and step 9 above. The lock files are remade for both platforms with `terraform providers lock -platform=darwin_arm64 -platform=linux_amd64`, in `infra/terraform/prod` and in `infra/terraform/dev`.
+Terraform and the providers are pinned, and updated by hand with an issue. There are four roots: `infra/terraform/dev`, `prod`, `services-dev` and `services-prod`, each with the version in its `main.tf` and its lock file. The version and the SHA-256 of Terraform are also in `.github/workflows/tests.yml` and step 9 above. Remake the four lock files for both platforms, with `terraform providers lock -platform=darwin_arm64 -platform=linux_amd64` in each folder.

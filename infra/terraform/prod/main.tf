@@ -72,7 +72,7 @@ variable "WEBSITE_REDIRECT_DOMAINS" {
   type = string
 }
 
-# The custom domains (#298): only the deploy scripts and linkcast-ctl use them.
+# The custom domains (#298): the services and linkcast-ctl use them.
 variable "UI_DOMAIN" {
   type    = string
   default = ""
@@ -97,4 +97,5 @@ module "foundations" {
   bucket_name     = var.BUCKET_NAME
   pipeline_bucket = var.PIPELINE_BUCKET
   billing_account = var.BILLING_ACCOUNT
+  images_kept     = 10
 }

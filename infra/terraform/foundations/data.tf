@@ -90,10 +90,10 @@ resource "google_artifact_registry_repository" "linkcast" {
   cleanup_policy_dry_run = false
 
   cleanup_policies {
-    id     = "keep-last-2"
+    id     = "keep-last-${var.images_kept}"
     action = "KEEP"
     most_recent_versions {
-      keep_count = 2
+      keep_count = var.images_kept
     }
   }
 

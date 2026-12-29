@@ -75,6 +75,7 @@ BUCKET_FORMS = {
     "${PROJECT_ID:?}_cloudbuild",
     "${PROJECT_ID:?}_${REGION:?}_cloudbuild",
     "run-sources-${PROJECT_ID}-${REGION}",
+    "${NUMBER:?}-${REGION:?}-cloudbuild-logs",
 }
 
 
@@ -207,6 +208,18 @@ def terraform_text(path: Path) -> str:
     body = re.sub(r"\bgoogle_[a-z0-9_]+", "", body)  # names of resource types
     # The runbook builds the id of a new project and its bucket names from it.
     body = re.sub(r'^(PROJECT_ID|BUCKET_NAME|PIPELINE_BUCKET)="\$\{NEW_ID\}(-feed|-pipeline)?"$', "", body, flags=re.MULTILINE)
+    # The services: IAP's own account and the address of the page, built from the
+    # project number; the accounts, built from the project variable; Google's
+    # sample image; two long names of the provider.
+    for harmless in (
+        "@gcp-sa-iap.iam.gserviceaccount.com",
+        "@${var.project_id}.iam.gserviceaccount.com",
+        "${var.region}.run.app",
+        "us-docker.pkg.dev/cloudrun/container/hello",
+        "max_instance_request_concurrency",
+        "TRAFFIC_TARGET_ALLOCATION_TYPE_LATEST",
+    ):
+        body = body.replace(harmless, "")
     return body.replace('gs://${PROJECT_ID}-tfstate"', '"')  # the state bucket
 
 
@@ -357,30 +370,40 @@ def test_no_block_destroys_or_imports_with_a_command():
 
 def test_each_runbook_holds_the_commands_of_its_environment_only():
     """A page with both let the blocks of prod be pasted for dev."""
-    outside = dev_runbook().replace(step(9), "")
-    blocks = "\n".join(bash_blocks(outside))
-    assert "config/dev/" in blocks
-    assert "config/prod" not in blocks and "terraform/prod" not in blocks
-    blocks = "\n".join(bash_blocks(text(TERRAFORM_RUNBOOK)))
-    assert "config/dev" not in blocks and "terraform/dev" not in blocks
+    for body, env, other in (
+        (dev_runbook(), "dev", "prod"),
+        (text(TERRAFORM_RUNBOOK), "prod", "dev"),
+    ):
+        blocks = "\n".join(bash_blocks(body))
+        assert f"config/{env}/" in blocks and f"--env {env}" in blocks
+        assert f"config/{other}" not in blocks and f"terraform/{other}" not in blocks
+        assert f"--env {other}" not in blocks
 
 
-def test_the_plan_and_the_apply_of_dev_run_from_main_in_separate_blocks():
-    assert "git switch --detach" not in dev_runbook() and "issue/345" not in dev_runbook()
+def test_terraform_runs_through_the_script():
+    """The script reads the values itself, so no window holds those of another project."""
+    for body in (dev_runbook(), text(TERRAFORM_RUNBOOK)):
+        assert not re.search(r"terraform (init|plan|apply)\b(?!\.sh)", "\n".join(bash_blocks(body)))
+
+
+def test_the_plan_comes_before_the_apply():
     assert "git switch main && git pull --ff-only" in step(7)
-    blocks = bash_blocks(dev_runbook())
-    plan = next(n for n, block in enumerate(blocks) if "-out=dev.tfplan" in block)
-    apply = next(n for n, block in enumerate(blocks) if "terraform apply" in block)
-    assert plan < apply
+    assert "./terraform.sh --env dev foundations plan" in step(7)
+    assert "./terraform.sh --env dev foundations apply" in step(8)
 
 
-@pytest.mark.parametrize("number, env", [(7, "dev"), (9, "prod")])
-def test_the_project_is_checked_before_terraform_runs(number, env):
-    body = step(number)
-    load, run = bash_blocks(body)[:2]
-    assert f"source config/{env}/gcp.env" in load and 'echo "$PROJECT_ID"' in load
-    assert "terraform " not in load and "set -a" not in run and "terraform plan" in run
-    assert "Expected: " in body and "If it is another id, or empty, stop." in body
+def services_import() -> str:
+    return dev_runbook().split("## `dev`: import the services, once")[1].split("\n## ")[0]
+
+
+def test_the_import_of_the_services_plans_from_the_branch_and_applies_from_main():
+    before, after = services_import().split("### b. After the merge")
+    assert "git switch --detach origin/issue/350/impl-1" in before
+    assert "./terraform.sh --env dev services plan" in before and "services apply" not in before
+    assert "10 to import, 9 to add" in before and "**Stop**" in before
+    after = after.split("### c. Going back")[0]
+    assert after.index("git switch main && git pull --ff-only") < after.index("services apply")
+    assert after.index("services apply") < after.index("services plan")
 
 
 def test_dev_enables_the_apis_of_the_module_and_the_two_to_start():

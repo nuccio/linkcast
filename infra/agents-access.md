@@ -1,6 +1,6 @@
 # Runbook: scoped GCP access for worker sessions
 
-Worker sessions deploy `dev` with the two deploy scripts, read logs and debug, as the service account `AGENT_SA` (`config/dev/app.env`, #233). This runbook creates that account, its roles and the agents' gcloud configuration, and takes them away again. **The maintainer runs it by hand**, from the owner's terminal. Sessions never run it, except [Deploying a branch](agents-access.md#deploying-a-branch), which a worker session runs. What a session may run without a stop, and the worst it can do, is in "GCP access of the sessions" of [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions); the roles are in [gcp-project.md](../docs/gcp-project.md#the-agents-account).
+Worker sessions deploy `dev` with `deploy.sh`, read logs and debug, as the service account `AGENT_SA` (`config/dev/app.env`, #233). This runbook creates that account, its roles and the agents' gcloud configuration, and takes them away again. **The maintainer runs it by hand**, from the owner's terminal. Sessions never run it, except [Deploying a branch](agents-access.md#deploying-a-branch), which a worker session runs. What a session may run without a stop, and the worst it can do, is in "GCP access of the sessions" of [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions); the roles are in [gcp-project.md](../docs/gcp-project.md#the-agents-account).
 
 How it works. A separate Google account, used for nothing else (the agents' Google account, `AGENT_GOOGLE_ACCOUNT` in `config/dev/gcp.env`), is logged in only to its own gcloud configuration, `~/.config/gcloud-agents`. It has no role on the project, only the right to impersonate `AGENT_SA`. The worker preset sets `CLOUDSDK_CONFIG` to that directory. With `roles/datastore.user` a session can read and write every Firestore document, the addresses, token hashes and daily limits of the users included (#260); `linkcast-ctl user` is refused to it. The one user a session creates and deletes is the marked test user of `linkcast-ctl verify --env dev` (#278). No key file exists and the owner's login is never in reach of a session. Nothing here touches `prod`, which is another project: `AGENT_SA` is not in `config/prod/app.env` and gets no role there. Terraform does not manage this account, on purpose (it is the sessions' own access): its APIs and grants stay in this runbook.
 
@@ -32,7 +32,7 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
 
    `roles/storage.bucketViewer` reads bucket metadata, no objects. Cloud Build needs it: it reads the metadata of the pipeline bucket. It exposes the names and settings of every bucket of the project, but not their objects; the buckets of `prod` are in another project.
 
-3. Keep the Cloud Build API enabled (the deploy scripts no longer disable it) and let `AGENT_SA` push images:
+3. Keep the Cloud Build API enabled (`deploy.sh` never disables it) and let `AGENT_SA` push images:
 
    ```bash
    gcloud services enable cloudbuild.googleapis.com --project "$PROJECT_ID"
@@ -79,7 +79,7 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
    CLOUDSDK_CONFIG="$HOME/.config/gcloud-agents" gcloud auth application-default login --impersonate-service-account="${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"
    ```
 
-   Check that the configuration holds the agents' account and only that (it prints `ok` or `mismatch`, never an address; the deploy scripts make the same check):
+   Check that the configuration holds the agents' account and only that (it prints `ok` or `mismatch`, never an address; `deploy.sh` makes the same check):
 
    ```bash
    [[ "$(CLOUDSDK_CONFIG="$HOME/.config/gcloud-agents" gcloud auth list --format='value(account)')" == "$AGENT_GOOGLE_ACCOUNT" ]] && echo ok || echo mismatch
@@ -98,7 +98,7 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
 
 8. In the app, add `CLOUDSDK_CONFIG` with the absolute path of `~/.config/gcloud-agents` to the worker preset.
 
-9. In a new worker session, paste the check after setup of [the workflow document](../docs/maintainer-agent-workflow.md#check-after-setup); every line prints `ok`. Then the real run: a worker session runs `./pipeline-deploy.sh --env dev` and `./gcp-deploy.sh --env dev` and reads their logs. Run 6 showed that the deploys with `--set-secrets` need no extra secret role. Still untested: that disabling `AGENT_SA` stops everything at once.
+9. In a new worker session, paste the check after setup of [the workflow document](../docs/maintainer-agent-workflow.md#check-after-setup); every line prints `ok`. Then the real run: a worker session runs `./deploy.sh --env dev` and reads its logs. Run 6 showed that the deploys with `--set-secrets` (no longer used) need no extra secret role. Still untested: that disabling `AGENT_SA` stops everything at once.
 
 ## The welcome template for verify
 
@@ -166,22 +166,24 @@ A worker session runs this section, for `dev` only. It deploys the branch of a r
 `--branch` goes right after `--env dev`, before the parts:
 
 ```bash
-./gcp-deploy.sh --env dev --branch issue/14/impl-1
-./pipeline-deploy.sh --env dev --branch issue/14/impl-1 workflow step:mp3
+./deploy.sh --env dev --branch issue/14/impl-1
+./deploy.sh --env dev --branch issue/14/impl-1 workflow step:mp3
 ```
 
-The script needs a clean tree and `HEAD` at the pushed commit of the branch, which holds the latest `origin/main`. It refuses a branch that changes `gcp-deploy.sh`, `pipeline-deploy.sh`, `scripts/read-env.sh` or `step_runs.schema.json`. It prints the commit it deploys. It is the branch's own copy of the script: its checks catch mistakes, the review protects.
+With no part, everything is deployed, the web page included. The script needs a clean tree and `HEAD` at the pushed commit of the branch, which holds the latest `origin/main`. It refuses a branch that changes `deploy.sh`, `scripts/read-env.sh`, `step_runs.schema.json` or a setting (`config/dev/app.env`, `infra/terraform/services`, `infra/terraform/services-dev`). It prints the commit it deploys. It is the branch's own copy of the script: its checks catch mistakes, the review protects.
+
+A setting is never deployed from a branch: after the merge the maintainer applies it ([terraform.md](terraform.md#changing-a-setting)), then the session deploys `main` and runs `verify`. A `main` that holds a setting not yet applied in `dev`: ask the maintainer to apply it first.
 
 ### Which commit dev runs
 
 The values these two commands list hold no project id and no address. `gcloud` also prints, on standard error, a warning about impersonation with the address of the agents' account, which holds the project id. Leave that line out of anything pasted on GitHub.
 
 ```bash
-gcloud run services list --format='value(metadata.name,spec.template.spec.containers[0].image.basename(),metadata.labels.commit)'
+gcloud run services list --format='value(metadata.name,spec.template.spec.containers[0].image.basename())'
 gcloud workflows list --location=europe-west1 --format='value(name.basename(),labels.commit)'
 ```
 
-The feed service, the step services, the entry function and the web page show the commit in the image tag. The workflow and the entry function show it in the label `commit`. Different commits are normal, because only changed parts are deployed. What matters is that each one was merged. This gives the PR of each commit. Put the listed commits in place of the two examples:
+Each service shows the commit in its image tag. Only the workflow has the label `commit`; an old one may remain on the entry: ignore it. Different commits are normal, because only changed parts are deployed. What matters is that each one was merged. This gives the PR of each commit. Put the listed commits in place of the two examples:
 
 ```bash
 for COMMIT in 663d4092880d fa58c732875f; do
@@ -195,7 +197,7 @@ A commit of a PR closed without a merge gives no line.
 
 1. **Check the PR.** The reviewer's comment says `Review: PASS`, `Security: PASS` and `Branch deploy: yes`. The commit in it, the head of the PR and `HEAD` are the same. The required checks are green.
 2. **Check that `dev` is free**, with the commands above. Every commit belongs to a merged PR or to this one. If not, stop and tell the maintainer: `main` goes back first.
-3. **Deploy** the changed parts with both scripts, as needed. A failed deploy counts as a `FAILED` line.
+3. **Deploy** the changed parts. A failed deploy counts as a `FAILED` line.
 4. **Run `verify`** once, from the same checkout. It does not open the web page.
 
    ```bash
@@ -214,10 +216,10 @@ A `FAILED` line goes back to a fix and a new review.
 
 | Changed | Deployed |
 |---|---|
-| `Dockerfile` (of the root), `src/linkcast/app.py`, `src/linkcast/feed.py` | the feed service (`gcp-deploy.sh`) |
+| `Dockerfile` (of the root), `src/linkcast/app.py`, `src/linkcast/feed.py` | `feed` |
 | `workflow.yaml` | `workflow` |
 | `src/linkcast/pipeline/entry/` (its `Dockerfile` included), except `users.py` | `entry` |
-| `entry/users.py` | the feed service, `entry`, `step:rewrite`, `ui-api`, `ui` |
+| `entry/users.py` | `feed`, `entry`, `step:rewrite`, `ui-api`, `ui` |
 | `src/linkcast/pipeline/Dockerfile` | every `step:<name>` |
 | `src/linkcast/ui/Dockerfile` | `ui-api` and `ui` |
 | `extraction.py`, `rewrite.py`, `mp3.py`, `feed.py` of the pipeline | that step |
@@ -268,16 +270,7 @@ Optional, for the maintainer. Before #341 the entry was deployed from source, wh
 )
 ```
 
-`prod`, which has no grant of `AGENT_SA`:
-
-```bash
-(
-  set -e
-  set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
-  gcloud storage rm --recursive "gs://run-sources-${PROJECT_ID}-${REGION}" --project "$PROJECT_ID"
-  gcloud artifacts repositories delete cloud-run-source-deploy --location="$REGION" --project "$PROJECT_ID"
-)
-```
+`prod` has its own block in [prod-deploy.md](prod-deploy.md#leftovers-of-the-source-deploy).
 
 ## Reporting a real run
 

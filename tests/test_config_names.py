@@ -2,7 +2,7 @@
 
 ``config/<env>/app.env`` defines them, ``config/<env>/gcp.example.env`` is the
 template of the maintainer's local ``gcp.env``, and the scripts and runbooks use
-the variables. The functions of the deploy scripts that read these files are
+the variables. The functions of the deploy script that read these files are
 extracted from the script text and run in bash against temporary files, with the
 shared reader ``scripts/read-env.sh``: the scripts themselves are never run.
 """
@@ -15,8 +15,7 @@ from pathlib import Path
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-GCP_DEPLOY = REPO_ROOT / "gcp-deploy.sh"
-PIPELINE_DEPLOY = REPO_ROOT / "pipeline-deploy.sh"
+DEPLOY = REPO_ROOT / "deploy.sh"
 FEED_URL = REPO_ROOT / "scripts" / "feed-url.sh"
 READER = REPO_ROOT / "scripts" / "read-env.sh"
 EXAMPLE = REPO_ROOT / "config" / "dev" / "gcp.example.env"
@@ -344,37 +343,19 @@ def test_the_reader_knows_every_name_of_the_files():
 
 
 def test_every_name_variable_a_script_uses_is_defined():
-    for script in (GCP_DEPLOY, PIPELINE_DEPLOY, FEED_URL):
+    for script in (DEPLOY, FEED_URL):
         used = set(re.findall(NAME_VARIABLE, read(script)))
         assert used <= set(config("dev")), (script.name, used - set(config("dev")))
-    # The names the scripts read are all in the config files, and the other way round.
-    pipeline = set(re.findall(NAME_VARIABLE, read(PIPELINE_DEPLOY)))
-    assert pipeline == set(NAMES) | {AGENT_NAME}
+    # The other names are read by Terraform: the deploy sets no account and no secret.
+    assert set(re.findall(NAME_VARIABLE, read(DEPLOY))) == {"FEED_TOKEN_SECRET", AGENT_NAME}
 
 
-def test_the_new_names_are_never_passed_to_a_service_as_an_environment_variable():
-    for script in (GCP_DEPLOY, PIPELINE_DEPLOY):
-        for line in read(script).splitlines():
-            if "env-vars" in line:
-                # The one exception (#262): the entry gets the address of the backend's account.
-                line = line.replace("BACKEND_ACCOUNT=${UI_API_SA}@", "")
-                for name in NAMES:
-                    assert name not in line, (script.name, name)
-
-
-def test_scripts_use_the_variables_and_the_config_holds_the_old_names():
-    pipeline = read(PIPELINE_DEPLOY)
-    assert '--service-account="${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
-    assert '--service-account="${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
-    assert '--service-account="${ENTRY_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
-    assert "--set-secrets" not in pipeline  # no service of the pipeline receives a secret (#262)
-    assert '"projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in pipeline
-    gcp = read(GCP_DEPLOY)
-    assert '--service-account="${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in gcp
-    assert "--clear-secrets" in gcp
-    assert '--secret="$FEED_TOKEN_SECRET"' in gcp
-    assert "IMAGE=" not in gcp and "SA=" not in gcp.replace("FEED_SA=", "").replace("AGENT_SA=", "")
-    assert 'IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast"' in gcp
+def test_the_script_uses_the_variables_and_the_config_holds_the_old_names():
+    script = read(DEPLOY)
+    assert '"projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in script
+    assert '--secret="$FEED_TOKEN_SECRET"' in script
+    assert "SA=" not in script.replace("AGENT_SA=", "")
+    assert 'IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast"' in script
     for env in ENVIRONMENTS:
         values = config(env)
         assert values["API_SECRET_NAME"] == f"linkcast-api-secret-{env}"
@@ -421,7 +402,7 @@ def output_values(result: subprocess.CompletedProcess) -> dict[str, str]:
 
 def test_there_is_one_reader_and_no_copy_of_the_parser():
     assert "parse_assignment() {" in read(READER)
-    for script in (GCP_DEPLOY, PIPELINE_DEPLOY, FEED_URL, REPO_ROOT / "linkcast-ctl.sh"):
+    for script in (DEPLOY, FEED_URL, REPO_ROOT / "linkcast-ctl.sh"):
         assert "parse_assignment" not in read(script), script.name
         assert "read-env.sh" in read(script), script.name
 
@@ -472,30 +453,30 @@ def test_parse_assignment(line, name, value, ok, tmp_path):
         assert lines[0] == "no"
 
 
-# ------------------------------------- pipeline-deploy.sh reads the files
+# ------------------------------------- deploy.sh reads the files
 
 
-def pipeline_config(tmp_path: Path, env: str, text: str, extra_env=None):
+def deploy_config(tmp_path: Path, env: str, text: str, extra_env=None, agents: int = 0):
     (tmp_path / "config" / env).mkdir(parents=True, exist_ok=True)
     (tmp_path / "config" / env / "app.env").write_text(text, encoding="utf-8")
     return run_bash(
-        PIPELINE_DEPLOY, ["read_config"], f"ENVIRONMENT={env}; read_config", tmp_path,
-        ["ENVIRONMENT", "MOCK_STEPS", "TTS_VOICE", "REWRITE_MODEL", "DAILY_EPISODE_LIMIT",
-         "API_SECRET_NAME", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA",
-         "FEED_SA", "FEED_TOKEN_SECRET", "UI_SA", "UI_API_SA"],
-        extra_env,
+        DEPLOY, ["selected", "read_config"], f"ENVIRONMENT={env}; AGENTS={agents}; SEL=feed; read_config", tmp_path,
+        ["ENVIRONMENT", "MOCK_STEPS", "TTS_VOICE", "REWRITE_MODEL", "DAILY_EPISODE_LIMIT", "FEED_TITLE",
+         "COVER_FILE", *NAMES], extra_env,
     )
 
 
 @pytest.mark.parametrize("env", ENVIRONMENTS)
-def test_pipeline_deploy_reads_the_real_config_files(env, tmp_path):
-    result = pipeline_config(tmp_path, env, read(REPO_ROOT / "config" / env / "app.env"))
+def test_deploy_reads_the_real_config_files(env, tmp_path):
+    result = deploy_config(tmp_path, env, read(REPO_ROOT / "config" / env / "app.env"))
     assert result.returncode == 0, result.stderr
     values = output_values(result)
     assert values["ENVIRONMENT"] == env
     for name, pattern in NAMES.items():
         assert values[name] == pattern.format(env=env)
     assert values["REWRITE_MODEL"] == "gemini-3.1-flash-lite"
+    assert values["FEED_TITLE"] == config(env)["FEED_TITLE"]
+    assert values["COVER_FILE"] == config(env)["COVER_FILE"]
 
 
 def without_line(env: str, name: str) -> str:
@@ -503,26 +484,22 @@ def without_line(env: str, name: str) -> str:
     return "\n".join(line for line in text.splitlines() if not line.startswith(f"{name}=")) + "\n"
 
 
-@pytest.mark.parametrize("name", [*NAMES, "TTS_VOICE", "DAILY_EPISODE_LIMIT"])
-def test_pipeline_deploy_stops_when_a_variable_is_missing(name, tmp_path):
-    result = pipeline_config(tmp_path, "dev", without_line("dev", name))
-    if name in ("FEED_TOKEN_SECRET", "FEED_SA"):
-        assert result.returncode == 0  # read by gcp-deploy.sh, accepted here
-        return
+@pytest.mark.parametrize("name, agents", [("FEED_TOKEN_SECRET", 0), ("FEED_TOKEN_SECRET", 1), (AGENT_NAME, 1)])
+def test_deploy_stops_when_a_variable_is_missing(name, agents, tmp_path):
+    result = deploy_config(tmp_path, "dev", without_line("dev", name), {name: "inherited-value"}, agents)
     assert result.returncode == 1
     assert name in result.stderr and "config/dev/app.env" in result.stderr
 
 
-def test_pipeline_deploy_is_not_fooled_by_a_value_inherited_from_the_shell(tmp_path):
-    # The loading line exports the config values: a missing one must still be missing.
-    result = pipeline_config(
-        tmp_path, "dev", without_line("dev", "TTS_VOICE"),
-        {"TTS_VOICE": "inherited", "ENTRY_SA": "inherited-account"},
+def test_deploy_is_not_fooled_by_a_value_inherited_from_the_shell(tmp_path):
+    # The loading line exports the config values: a missing one stays missing.
+    result = deploy_config(
+        tmp_path, "dev", without_line("dev", "COVER_FILE"),
+        {"COVER_FILE": "inherited.png", "ENTRY_SA": "inherited-account"},
     )
-    assert result.returncode == 1
-    assert "TTS_VOICE is missing" in result.stderr
-    result = pipeline_config(tmp_path, "dev", without_line("dev", "ENTRY_SA"), {"ENTRY_SA": "inherited-account"})
-    assert result.returncode == 1 and "ENTRY_SA" in result.stderr
+    assert result.returncode == 0, result.stderr
+    values = output_values(result)
+    assert values["COVER_FILE"] == "" and values["ENTRY_SA"] == "linkcast-entry-dev"
 
 
 @pytest.mark.parametrize(
@@ -532,23 +509,25 @@ def test_pipeline_deploy_is_not_fooled_by_a_value_inherited_from_the_shell(tmp_p
         ("WORKFLOW_SA=a", "WORKFLOW_SA"),
         ("API_SECRET_NAME=linkcast-api-secret-dev@x", "API_SECRET_NAME"),
         ("FEED_TOKEN_SECRET=feed_token", "FEED_TOKEN_SECRET"),
+        ("COVER_FILE=folder/cover.png", "COVER_FILE"),
+        ("COVER_FILE=cover.jpg", "COVER_FILE"),
         ("export ENVIRONMENT=dev", "line"),
         ('FEED_TITLE="LinkCast (dev)', "line"),
         ("FEED_TITLE=LinkCast (dev)", "line"),
         ("UNKNOWN_NAME=1", "UNKNOWN_NAME"),
     ],
 )
-def test_pipeline_deploy_stops_on_an_invalid_line(bad, named, tmp_path):
+def test_deploy_stops_on_an_invalid_line(bad, named, tmp_path):
     name = bad.split("=")[0].replace("export ", "")
     text = without_line("dev", name) + bad + "\n"
-    result = pipeline_config(tmp_path, "dev", text)
+    result = deploy_config(tmp_path, "dev", text)
     assert result.returncode == 1
     assert named in result.stderr and "config/dev/app.env" in result.stderr
 
 
-def test_pipeline_deploy_accepts_optional_quotes_and_never_passes_them_on(tmp_path):
+def test_deploy_accepts_optional_quotes_and_never_passes_them_on(tmp_path):
     text = without_line("dev", "STEP_SA").replace("TTS_VOICE=it-IT-Chirp3-HD-Sadachbia", 'TTS_VOICE="it-IT-Chirp3-HD-Sadachbia"')
-    result = pipeline_config(tmp_path, "dev", text + 'STEP_SA="linkcast-step-dev"\n')
+    result = deploy_config(tmp_path, "dev", text + 'STEP_SA="linkcast-step-dev"\n')
     assert result.returncode == 0, result.stderr
     values = output_values(result)
     assert values["STEP_SA"] == "linkcast-step-dev"
@@ -560,20 +539,20 @@ def write_gcp_env(tmp_path: Path, text: str, env: str = "dev") -> None:
     (tmp_path / "config" / env / "gcp.env").write_text(text, encoding="utf-8")
 
 
-def pipeline_setup(tmp_path: Path, text: str):
+def deploy_setup(tmp_path: Path, text: str, agents: int = 0):
     write_gcp_env(tmp_path, text)
     return run_bash(
-        PIPELINE_DEPLOY, ["read_setup"], "ENVIRONMENT=dev; read_setup", tmp_path,
-        ["PROJECT_ID", "REGION", "PIPELINE_BUCKET", "FEED_BUCKET", "IMAGE_REPO"],
+        DEPLOY, ["read_setup"], f"ENVIRONMENT=dev; AGENTS={agents}; read_setup", tmp_path,
+        ["PROJECT_ID", "REGION", "BUCKET_NAME", "PIPELINE_BUCKET", "IMAGE_REPO"],
     )
 
 
-def test_pipeline_deploy_reads_gcp_env(tmp_path):
-    result = pipeline_setup(tmp_path, VALID_GCP_ENV)
+def test_deploy_reads_gcp_env_and_composes_the_image_address(tmp_path):
+    result = deploy_setup(tmp_path, VALID_GCP_ENV)
     assert result.returncode == 0, result.stderr
     values = output_values(result)
     assert values["PROJECT_ID"] == "my-project-1"
-    assert values["FEED_BUCKET"] == "my-feed-bucket"
+    assert values["BUCKET_NAME"] == "my-feed-bucket"
     assert values["IMAGE_REPO"] == "europe-west1-docker.pkg.dev/my-project-1/linkcast"
 
 
@@ -581,6 +560,8 @@ def test_pipeline_deploy_reads_gcp_env(tmp_path):
     "text, named",
     [
         (VALID_GCP_ENV.replace("REGION=europe-west1\n", ""), "REGION"),
+        (VALID_GCP_ENV.replace("BUCKET_NAME=my-feed-bucket\n", ""), "BUCKET_NAME"),
+        (VALID_GCP_ENV.replace("europe-west1", "Europe West"), "line 2"),
         (VALID_GCP_ENV.replace("PROJECT_ID=my-project-1", "export PROJECT_ID=my-project-1"), "line 1"),
         (VALID_GCP_ENV.replace("PROJECT_ID=my-project-1", 'PROJECT_ID="my-project-1'), "line 1"),
         (VALID_GCP_ENV.replace("PROJECT_ID=my-project-1", 'PROJECT_ID="<PROJECT_ID>"'), "PROJECT_ID"),
@@ -589,26 +570,27 @@ def test_pipeline_deploy_reads_gcp_env(tmp_path):
         (VALID_GCP_ENV + "NOTION_TOKEN_VALUE=x\n", "NOTION_TOKEN_VALUE"),
     ],
 )
-def test_pipeline_deploy_stops_on_a_bad_gcp_env(text, named, tmp_path):
-    result = pipeline_setup(tmp_path, text)
+def test_deploy_stops_on_a_bad_gcp_env(text, named, tmp_path):
+    result = deploy_setup(tmp_path, text)
     assert result.returncode == 1
     assert named in result.stderr and "gcp.env" in result.stderr
 
 
-@pytest.mark.parametrize("setup", ["pipeline", "gcp"])
-def test_an_old_gcp_env_with_the_digest_reader_values_is_accepted(setup, tmp_path):
-    read_it = {"pipeline": pipeline_setup, "gcp": lambda path, text: gcp_setup(path, text)}[setup]
-    result = read_it(tmp_path, VALID_GCP_ENV + OLD_GCP_LINES)
+def test_an_old_gcp_env_with_the_digest_reader_values_is_accepted(tmp_path):
+    result = deploy_setup(tmp_path, VALID_GCP_ENV + OLD_GCP_LINES)
     assert result.returncode == 0, result.stderr
     assert output_values(result)["PROJECT_ID"] == "my-project-1"
 
 
-@pytest.mark.parametrize("setup", ["pipeline", "gcp"])
-def test_the_test_user_is_accepted_and_never_printed(setup, tmp_path):
-    read_it = {"pipeline": pipeline_setup, "gcp": lambda path, text: gcp_setup(path, text)}[setup]
-    result = read_it(tmp_path, VALID_GCP_ENV + 'TEST_USER="a+b%c@example.com"\n')
+def test_the_test_user_is_accepted_and_never_printed(tmp_path):
+    result = deploy_setup(tmp_path, VALID_GCP_ENV + 'TEST_USER="a+b%c@example.com"\n')
     assert result.returncode == 0, result.stderr
     assert "example.com" not in result.stdout + result.stderr
+
+
+def test_agents_mode_requires_the_pipeline_bucket(tmp_path):
+    result = deploy_setup(tmp_path, VALID_GCP_ENV.replace("PIPELINE_BUCKET=my-pipeline-bucket\n", ""), agents=1)
+    assert result.returncode == 1 and "PIPELINE_BUCKET" in result.stderr
 
 
 @pytest.mark.parametrize("path", [EXAMPLE, PROD_EXAMPLE], ids=ENVIRONMENTS)
@@ -620,7 +602,7 @@ def test_the_domains_are_empty_in_the_templates(path):
 def read_domains(tmp_path: Path, env: str, lines: str):
     write_gcp_env(tmp_path, VALID_GCP_ENV + lines, env)
     call = f'read_gcp_env "$PWD" {env} || die "$ENV_ERROR"'
-    return run_bash(PIPELINE_DEPLOY, [], call, tmp_path, DOMAIN_VARIABLES)
+    return run_bash(DEPLOY, [], call, tmp_path, DOMAIN_VARIABLES)
 
 
 @pytest.mark.parametrize("env", ENVIRONMENTS)
@@ -649,7 +631,7 @@ def test_the_reader_refuses_what_is_not_a_host_name(name, env, bad, tmp_path):
 def read_website(tmp_path: Path, lines: str):
     write_gcp_env(tmp_path, VALID_GCP_ENV + lines, "prod")
     call = 'read_gcp_env "$PWD" prod || die "$ENV_ERROR"'
-    return run_bash(PIPELINE_DEPLOY, [], call, tmp_path, WEBSITE_VARIABLES)
+    return run_bash(DEPLOY, [], call, tmp_path, WEBSITE_VARIABLES)
 
 
 @pytest.mark.parametrize(
@@ -687,82 +669,6 @@ def test_the_reader_refuses_a_bad_website_value(name, bad, tmp_path):
     assert bad not in result.stderr
 
 
-# --------------------------------------- gcp-deploy.sh reads the files
-
-
-def gcp_config(tmp_path: Path, env: str, text: str, extra_env=None):
-    (tmp_path / "config" / env).mkdir(parents=True, exist_ok=True)
-    (tmp_path / "config" / env / "app.env").write_text(text, encoding="utf-8")
-    return run_bash(
-        GCP_DEPLOY, ["read_config"], f"ENVIRONMENT={env}; read_config", tmp_path,
-        ["ENVIRONMENT", "SERVICE", "FEED_TITLE", "FEED_SA", "FEED_TOKEN_SECRET"], extra_env,
-    )
-
-
-@pytest.mark.parametrize("env", ENVIRONMENTS)
-def test_gcp_deploy_reads_the_title_without_quotes_and_the_two_names(env, tmp_path):
-    result = gcp_config(tmp_path, env, read(REPO_ROOT / "config" / env / "app.env"))
-    assert result.returncode == 0, result.stderr
-    values = output_values(result)
-    assert values["FEED_TITLE"] == {"dev": "LinkCast (dev)", "prod": "LinkCast Pro"}[env]
-    assert values["FEED_SA"] == f"linkcast-feed-{env}"
-    assert values["FEED_TOKEN_SECRET"] == f"feed-token-{env}"
-    assert values["SERVICE"] == f"linkcast-feed-{env}"
-
-
-def test_gcp_deploy_needs_only_the_feed_variables(tmp_path):
-    text = 'ENVIRONMENT=dev\nFEED_TITLE="LinkCast (dev)"\nFEED_SA=linkcast-feed-dev\nFEED_TOKEN_SECRET=feed-token-dev\n'
-    assert gcp_config(tmp_path, "dev", text).returncode == 0
-
-
-@pytest.mark.parametrize("name", ["FEED_TITLE", "FEED_SA", "FEED_TOKEN_SECRET"])
-def test_gcp_deploy_stops_when_a_variable_is_missing_or_invalid(name, tmp_path):
-    result = gcp_config(tmp_path, "dev", without_line("dev", name), {name: "inherited-value"})
-    assert result.returncode == 1
-    assert name in result.stderr and "config/dev/app.env" in result.stderr
-    bad = {"FEED_TITLE": 'FEED_TITLE="LinkCast (dev)', "FEED_SA": "FEED_SA=Feed_Account",
-           "FEED_TOKEN_SECRET": "FEED_TOKEN_SECRET=x"}[name]
-    result = gcp_config(tmp_path, "dev", without_line("dev", name) + bad + "\n")
-    # A line that is not NAME=value is named by its number, never shown.
-    assert result.returncode == 1 and (name in result.stderr or " is not NAME=value" in result.stderr)
-
-
-def gcp_setup(tmp_path: Path, text: str):
-    write_gcp_env(tmp_path, text)
-    return run_bash(
-        GCP_DEPLOY, ["read_setup"], "ENVIRONMENT=dev; read_setup", tmp_path,
-        ["PROJECT_ID", "REGION", "BUCKET_NAME", "IMAGE_REPO"],
-    )
-
-
-def test_gcp_deploy_reads_gcp_env_and_composes_the_image_address(tmp_path):
-    result = gcp_setup(tmp_path, VALID_GCP_ENV)
-    assert result.returncode == 0, result.stderr
-    values = output_values(result)
-    assert values["BUCKET_NAME"] == "my-feed-bucket"
-    assert values["IMAGE_REPO"] == "europe-west1-docker.pkg.dev/my-project-1/linkcast/linkcast"
-
-
-@pytest.mark.parametrize(
-    "text, named",
-    [
-        (VALID_GCP_ENV.replace("BUCKET_NAME=my-feed-bucket\n", ""), "BUCKET_NAME"),
-        (VALID_GCP_ENV.replace("PROJECT_ID=my-project-1", "export PROJECT_ID=my-project-1"), "line 1"),
-        (VALID_GCP_ENV.replace("europe-west1", "Europe West"), "line 2"),
-        (VALID_GCP_ENV + "SA=x\n", "SA"),
-    ],
-)
-def test_gcp_deploy_stops_on_a_bad_gcp_env(text, named, tmp_path):
-    result = gcp_setup(tmp_path, text)
-    assert result.returncode == 1
-    assert named in result.stderr and "gcp.env" in result.stderr
-
-
-def test_gcp_deploy_no_longer_requires_the_image_line():
-    text = read(GCP_DEPLOY)
-    assert "seen_image" not in text and "the IMAGE line" not in text
-
-
 # ------------------- the file of the requested environment, whatever the shell exports
 
 
@@ -776,44 +682,23 @@ def exported_by_the_other_environment(env: str) -> dict[str, str]:
 
 
 @pytest.mark.parametrize("env", ENVIRONMENTS)
-def test_pipeline_deploy_uses_the_file_of_its_argument_not_the_shell(env, tmp_path):
-    result = pipeline_config(
+def test_deploy_uses_the_file_of_its_argument_not_the_shell(env, tmp_path):
+    result = deploy_config(
         tmp_path, env, read(REPO_ROOT / "config" / env / "app.env"), exported_by_the_other_environment(env)
     )
     assert result.returncode == 0, result.stderr
     values = output_values(result)
     assert values["ENVIRONMENT"] == env
-    assert values["DAILY_EPISODE_LIMIT"] == config(env)["DAILY_EPISODE_LIMIT"]
-    assert values["TTS_VOICE"] == config(env)["TTS_VOICE"]
+    for name in ("DAILY_EPISODE_LIMIT", "TTS_VOICE", "FEED_TITLE", "COVER_FILE"):
+        assert values[name] == config(env)[name], name
     for name, pattern in NAMES.items():
         assert values[name] == pattern.format(env=env), name
 
 
 @pytest.mark.parametrize("env", ENVIRONMENTS)
-@pytest.mark.parametrize("name", ["ENTRY_SA", "API_SECRET_NAME", "TTS_VOICE", "ENVIRONMENT"])
-def test_pipeline_deploy_stops_when_the_file_lacks_what_the_shell_exports(env, name, tmp_path):
-    result = pipeline_config(tmp_path, env, without_line(env, name), exported_by_the_other_environment(env))
-    assert result.returncode == 1
-    assert name in result.stderr
-
-
-@pytest.mark.parametrize("env", ENVIRONMENTS)
-def test_gcp_deploy_uses_the_file_of_its_argument_not_the_shell(env, tmp_path):
-    result = gcp_config(
-        tmp_path, env, read(REPO_ROOT / "config" / env / "app.env"), exported_by_the_other_environment(env)
-    )
-    assert result.returncode == 0, result.stderr
-    values = output_values(result)
-    assert values["FEED_SA"] == f"linkcast-feed-{env}"
-    assert values["FEED_TOKEN_SECRET"] == f"feed-token-{env}"
-    assert values["FEED_TITLE"] == config(env)["FEED_TITLE"]
-    assert values["ENVIRONMENT"] == env
-
-
-@pytest.mark.parametrize("env", ENVIRONMENTS)
-@pytest.mark.parametrize("name", ["FEED_SA", "FEED_TOKEN_SECRET", "FEED_TITLE"])
-def test_gcp_deploy_stops_when_the_file_lacks_what_the_shell_exports(env, name, tmp_path):
-    result = gcp_config(tmp_path, env, without_line(env, name), exported_by_the_other_environment(env))
+@pytest.mark.parametrize("name", ["FEED_TOKEN_SECRET", "ENVIRONMENT"])
+def test_deploy_stops_when_the_file_lacks_what_the_shell_exports(env, name, tmp_path):
+    result = deploy_config(tmp_path, env, without_line(env, name), exported_by_the_other_environment(env))
     assert result.returncode == 1
     assert name in result.stderr
 
@@ -854,47 +739,11 @@ def test_the_account_column_and_the_docs_use_the_variables_not_the_names():
     assert "`FEED_SA`" in gcp and "`ENTRY_SA`" in gcp
 
 
-# ------------------------------------------------ --env of the deploy scripts (#288)
-
-DEPLOY_SCRIPTS = {
-    GCP_DEPLOY: (["parse_args"], []),
-    PIPELINE_DEPLOY: (["parse_parts", "parse_args"], ["workflow"]),
-}
+# ------------------------------------------------ --env of the deploy script (#288)
 
 
-def deploy_args(tmp_path: Path, script: Path, args: str, agents: int = 0):
-    functions, _ = DEPLOY_SCRIPTS[script]
-    return run_bash(script, functions, f"AGENTS={agents}; parse_args {args}", tmp_path, ["ENVIRONMENT"])
-
-
-@pytest.mark.parametrize("script", DEPLOY_SCRIPTS, ids=lambda p: p.name)
-@pytest.mark.parametrize("env", ENVIRONMENTS)
-def test_deploy_scripts_take_the_environment_from_env(script, env, tmp_path):
-    args = " ".join(["--env", env, *DEPLOY_SCRIPTS[script][1]])
-    result = deploy_args(tmp_path, script, args)
-    assert result.returncode == 0, result.stderr
-    assert output_values(result)["ENVIRONMENT"] == env
-
-
-@pytest.mark.parametrize("script", DEPLOY_SCRIPTS, ids=lambda p: p.name)
-@pytest.mark.parametrize("args", ["", "dev", "prod", "--env", "--env staging", "dev --env"])
-def test_deploy_scripts_refuse_a_missing_or_unknown_env_and_the_old_form(script, args, tmp_path):
-    rest = " ".join(DEPLOY_SCRIPTS[script][1])
-    result = deploy_args(tmp_path, script, f"{args} {rest}")
-    assert result.returncode == 1
-    assert "usage: ./" in result.stderr and "--env dev|prod" in result.stderr
-
-
-@pytest.mark.parametrize("script", DEPLOY_SCRIPTS, ids=lambda p: p.name)
-def test_agents_mode_refuses_env_prod(script, tmp_path):
-    args = " ".join(["--env", "prod", *DEPLOY_SCRIPTS[script][1]])
-    result = deploy_args(tmp_path, script, args, agents=1)
-    assert result.returncode == 1 and "dev only" in result.stderr
-
-
-@pytest.mark.parametrize("script", DEPLOY_SCRIPTS, ids=lambda p: p.name)
 @pytest.mark.parametrize("env,other", [("dev", "prod"), ("prod", "dev")])
-def test_deploy_scripts_use_only_the_files_of_env(script, env, other, tmp_path):
+def test_deploy_uses_only_the_files_of_env(env, other, tmp_path):
     for name in ENVIRONMENTS:
         write_gcp_env(tmp_path, VALID_GCP_ENV.replace("PROJECT_ID=", f"PROJECT_ID={name}-"), name)
         (tmp_path / "config" / name / "app.env").write_text(
@@ -905,7 +754,8 @@ def test_deploy_scripts_use_only_the_files_of_env(script, env, other, tmp_path):
         **{name: value for name, value in config(other).items()},
     }
     result = run_bash(
-        script, ["read_config", "read_setup"], f"ENVIRONMENT={env}; read_config; read_setup", tmp_path,
+        DEPLOY, ["selected", "read_config", "read_setup"],
+        f"ENVIRONMENT={env}; SEL=feed; read_config; read_setup", tmp_path,
         ["PROJECT_ID", "REGION", "FEED_TITLE", "FEED_SA"], exported,
     )
     assert result.returncode == 0, result.stderr
@@ -915,19 +765,20 @@ def test_deploy_scripts_use_only_the_files_of_env(script, env, other, tmp_path):
     assert values["FEED_TITLE"] == config(env)["FEED_TITLE"]
 
 
-@pytest.mark.parametrize("script", DEPLOY_SCRIPTS, ids=lambda p: p.name)
-def test_deploy_scripts_stop_when_the_files_of_env_are_missing(script, tmp_path):
+def test_deploy_stops_when_the_files_of_env_are_missing(tmp_path):
     # The files of the other environment are there, and are not used.
     write_gcp_env(tmp_path, VALID_GCP_ENV, "dev")
     for call, named in (("read_config", "config/prod/app.env"), ("read_setup", "config/prod/gcp.env")):
-        result = run_bash(script, [call], f"ENVIRONMENT=prod; {call}", tmp_path, [], {"PROJECT_ID": "shell"})
+        result = run_bash(
+            DEPLOY, ["selected", call], f"ENVIRONMENT=prod; SEL=feed; {call}", tmp_path, [], {"PROJECT_ID": "shell"}
+        )
         assert result.returncode == 1 and named in result.stderr, result.stderr
 
 
 def test_the_reader_accepts_the_billing_account_and_a_last_line_with_no_newline(tmp_path):
     write_gcp_env(tmp_path, 'PROJECT_ID="test-project"\nBILLING_ACCOUNT="x"\nREGION="europe-west1"', "prod")
     result = run_bash(
-        PIPELINE_DEPLOY, [], 'read_gcp_env "$PWD" prod || die "$ENV_ERROR"', tmp_path, ["BILLING_ACCOUNT", "REGION"]
+        DEPLOY, [], 'read_gcp_env "$PWD" prod || die "$ENV_ERROR"', tmp_path, ["BILLING_ACCOUNT", "REGION"]
     )
     assert result.returncode == 0, result.stderr
     assert output_values(result) == {"BILLING_ACCOUNT": "x", "REGION": "europe-west1"}

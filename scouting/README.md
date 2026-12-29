@@ -29,12 +29,12 @@ Decided by the maintainer on 2026-11-29. This is an exception, for scouting only
 - The key is never pasted into the chat, an issue, a PR or a file in the repository. A session that sees the key stops and asks the maintainer to replace it.
 - The key is for scouting branches only; the feed service and the code on `main` never use it.
 - Paid calls are agreed with the maintainer: the README of the investigation folder (`scouting/<N>-<topic>/README.md`) states which calls a script makes, and a session asks before a run larger than that.
-- Calls that need an identity with access to a bucket, such as Long Audio Synthesis, are not covered: they would need a service account, which is an IAM change. The maintainer runs those scripts with their own Google Cloud login, revoked right after, as for `gcp-deploy.sh`.
+- Calls that need an identity with access to a bucket, such as Long Audio Synthesis, are not covered: they would need a service account, which is an IAM change. The maintainer runs those scripts with their own Google Cloud login, revoked right after, as for `deploy.sh`.
 - If the key leaks, the maintainer deletes it in the console and creates a new one.
 
 ## Other credentials of `voice-compare`
 
 `voice-compare` does not use the scouting key above, which stays for scouting branches only. It adds two ways in, both run by the maintainer by hand:
 
-- The maintainer's own `gcloud` login (`--auth gcloud`) for the Google models, revoked right after the run, as for `gcp-deploy.sh`. No token is printed, put in a URL or written to a file.
+- The maintainer's own `gcloud` login (`--auth gcloud`) for the Google models, revoked right after the run, as for `deploy.sh`. No token is printed, put in a URL or written to a file.
 - An ElevenLabs key, which does not exist today (the ElevenLabs samples of #166 were made through the connector). If one is created, the maintainer restricts it to text to speech with a credit limit and saves it in `~/.config/linkcast/elevenlabs.env`, as `ELEVENLABS_API_KEY=...`, outside the repository, with `chmod 600`; it is not an environment variable, which every Claude session started from that shell would inherit. The script sends it only in the `xi-api-key` header. A session never opens, reads or prints that file, and the key is never pasted into the chat, an issue, a PR or a file. If it leaks, the maintainer deletes it on ElevenLabs and creates a new one.

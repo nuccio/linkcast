@@ -83,4 +83,5 @@ module "foundations" {
   bucket_name     = var.BUCKET_NAME
   pipeline_bucket = var.PIPELINE_BUCKET
   billing_account = var.BILLING_ACCOUNT
+  images_kept     = 2
 }

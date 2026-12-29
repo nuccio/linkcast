@@ -2,7 +2,7 @@
 
 One click on the LinkCast icon sends the address of the current tab to `POST /links` of `linkcast-entry-<env>`, with your sending token, as [send-link.sh](digest-sender.md) does with no brief. The code is in [chrome-extension/](../chrome-extension/manifest.json). **The maintainer runs this runbook by hand** on the Mac. Sessions never run it.
 
-The commands are for `dev`. For `prod`, follow [prod-deploy.md](prod-deploy.md), step 16: it needs no command.
+The commands are for `dev`. For `prod`, follow [prod-deploy.md](prod-deploy.md), step 14: it needs no command.
 
 ## Extension 1: Install
 

@@ -331,14 +331,14 @@ def test_security_md_has_the_threat_model():
     assert "not blocking" in text
 
 
-# Since #233 a worker runs the deploy scripts for dev only, in agents' mode.
+# Since #233 a worker runs the deploy script for dev only, in agents' mode.
 DEPLOY_RULES = {
     "maintainer-agent-workflow.md": (
-        "workers run the deploy scripts only as [GCP access of the sessions](#gcp-access-of-the-sessions) allows "
-        "and no session runs them for `prod`, and sessions never read or write `setup.sh`"
+        "workers run `deploy.sh` only as [GCP access of the sessions](#gcp-access-of-the-sessions) allows "
+        "and no session runs it for `prod`, and sessions never read or write `setup.sh`"
     ),
     "CLAUDE.md": (
-        "A worker session runs them only for `dev`, in agents' mode, from `origin/main` or, with `--branch`, from the "
+        "A worker session runs it only for `dev`, in agents' mode, from `origin/main` or, with `--branch`, from the "
         "branch of a reviewed PR. Rule: sessions never read or write `setup.sh`"
     ),
 }
@@ -348,7 +348,7 @@ def test_sessions_run_the_deploy_scripts_for_dev_only_in_both_files():
     for path in (WORKFLOW_DOC, CLAUDE_MD):
         text = path.read_text(encoding="utf-8")
         assert DEPLOY_RULES[path.name] in text, f"{path.name} does not state the deploy rule"
-        assert "never run `gcp-deploy.sh`" not in text and "never run `pipeline-deploy.sh`" not in text
+        assert "never run `deploy.sh`" not in text
         # The rule covers gcp.env, which replaced setup.sh (#179), and keeps covering setup.sh.
         assert "`gcp.env`" in text, f"{path.name} does not name gcp.env"
 
@@ -365,7 +365,7 @@ def test_owners_setup_keeps_the_gcloud_login_in_a_separate_directory():
     for required in (
         "`CLOUDSDK_CONFIG`",
         '[ -z "$AGENT_ROLE" ] && export CLOUDSDK_CONFIG=',
-        "`pipeline-deploy.sh`",
+        "`deploy.sh` and `terraform.sh`",
         "never log in or out",
         "In the owner's terminal `linkcast-ctl` uses that same `gcloud` login, so the owner creates no application default credentials.",
     ):
@@ -385,7 +385,7 @@ def test_check_after_setup_keeps_the_google_cloud_line():
 def test_deploy_script_paths_are_protected_paths():
     text = WORKFLOW_DOC.read_text(encoding="utf-8")
     paths = text.split("## Protected paths", 1)[1].split("Second group", 1)[0]
-    assert "`gcp-deploy.sh`, `tests/test_gcp_deploy.py`, `pipeline-deploy.sh`" in paths
+    assert "`deploy.sh`, `tests/test_deploy.py`, `terraform.sh`" in paths
 
 
 def test_security_md_row_names_the_separate_login():
@@ -475,7 +475,7 @@ def test_workflow_doc_has_the_gcp_access_section_after_the_protected_paths():
     settings = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
     assert "Read(~/.config/gcloud-agents/**)" in settings["permissions"]["deny"]
     assert "Bash(*linkcast-ctl.sh reset*)" in settings["permissions"]["ask"]
-    assert not [entry for entry in settings["permissions"]["deny"] if "gcp-deploy.sh" in entry]
+    assert not [entry for entry in settings["permissions"]["deny"] if "deploy.sh" in entry]
 
 
 def test_both_files_state_the_verify_rules():
@@ -538,14 +538,15 @@ def test_the_three_files_state_the_rules_for_a_branch_in_dev():
         assert required in after, f"the After the merge paragraph does not state {required!r}"
     check = workflow.split("- **Branch deploy.**", 1)[1].split("\n", 1)[0]
     assert (
-        "It is `no` when the PR changes a deploy script, IAM, the account a service runs as, the daily episode limit, "
+        "It is `no` when the PR changes a deploy script, a setting of a service (`config/<env>/app.env`, "
+        "`infra/terraform/services*`), IAM, the account a service runs as, the daily episode limit, "
         "the shape of the stored data or the code that deletes it, adds a service, needs a manual step in the GCP "
         "project first, or changes nothing that is deployed."
     ) in check
     access = workflow.split("## GCP access of the sessions", 1)[1].split("\n## ", 1)[0]
     for required in (
-        "| `./gcp-deploy.sh --env dev [--branch <name>]`, `./pipeline-deploy.sh --env dev [--branch <name>] [workflow] "
-        "[entry] [ui-api] [ui] [step:<name>]`, with the checkout at `origin/main` or, with `--branch`, at the pushed "
+        "| `./deploy.sh --env dev [--branch <name> \\| --tag <tag>] [feed] [entry] [ui-api] [ui] [workflow] "
+        "[step:<name>]`, with the checkout at `origin/main` or, with `--branch`, at the pushed "
         "commit of a reviewed PR (**Branch in `dev`** in [The flow](#the-flow)) | no stop, except the first deploy of "
         "a service that does not exist yet: it creates a resource, so it is a hard stop unless the approved design "
         "names it, and it is never made from a branch |",
@@ -559,15 +560,11 @@ def test_the_three_files_state_the_rules_for_a_branch_in_dev():
     claude = CLAUDE_MD.read_text(encoding="utf-8")
     after_merge = claude.split("- After the merge:", 1)[1].split("\n", 1)[0]
     assert "`main` is deployed to `dev` and verified only if its git tree differs from the tested one" in after_merge
-    assert (
-        "runs only the functions that read the arguments and the files, the checks of the checkout, "
-        "the confirmation and the exit"
-    ) in claude
     security = (REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
     assert (
         "read all logs. Code that an agent reviewed and the maintainer has not yet approved runs in `dev` before the "
         "merge (#327), as a normal step of every issue (#277), with the runtime accounts: it reaches the paid APIs, the tokens in the requests and the data of the users of "
-        "`dev`. The deploy scripts give `prod` only the code of `main`."
+        "`dev`. `deploy.sh` gives `prod` only the code of `main`."
     ) in security
 
 

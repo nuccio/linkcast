@@ -1,6 +1,107 @@
 # Runbook: the `dev` project with Terraform
 
-**Only the maintainer runs it**, from their own terminal, in a new Terminal window, logged in with `gcloud` as the owner of the project. Never paste an id, a saved plan or the output of `plan` and `apply` on GitHub or in a session. The module, the state and `prod` are in [terraform.md](terraform.md).
+**Only the maintainer runs it**, from their own terminal, in a new Terminal window, logged in with `gcloud` as the owner of the project. Never paste an id or the output of `plan` and `apply` on GitHub or in a session. `./terraform.sh` reads the values of `dev` itself. The modules, the two states, who owns what and `prod` are in [terraform.md](terraform.md).
+
+## `dev`: import the services, once
+
+For #350. Terraform takes over the settings of the 9 services and of the workflow, and who may call each service ([who owns what](terraform.md#who-owns-what)). It imports what exists: no code, data, address or token changes. `config/dev/gcp.env` must hold `PIPELINE_BUCKET`, and the `UI_DOMAIN`, `FEED_DOMAIN` and `ENTRY_DOMAIN` that the services use today.
+
+### a. Before the merge: the plan
+
+From the branch of the PR. `plan` only reads.
+
+```bash
+cd ~/Dev/LinkCast
+git fetch origin && git switch --detach origin/issue/350/impl-1
+./terraform.sh --env dev services plan
+git switch main
+```
+
+Expected: `10 to import, 9 to add, 0 to destroy`, and some changes in place. The 9 additions are grants of `roles/run.invoker`; a grant that exists does not change. The changes we expect:
+
+| Change | Why it is harmless |
+|---|---|
+| `deletion_protection` turned on | It only refuses a deletion |
+| `build_config` removed from `linkcast-entry-dev` | A leftover of the deploy from source |
+| `PAGE_URL` of `linkcast-ui-api-dev`, from the old address of the page to the predictable one of Cloud Run | Both reach the page |
+| `cpu` written `1000m` or `1` | The same value |
+| Variables shown as removed and added | Only if the order changes: compare the names |
+
+`COVER_FILE` keeps its value, now written in `config/dev/app.env`. Images, the source of the workflow and the `client` fields are ignored, so they do not appear.
+
+**Stop** if anything is destroyed or replaced, `iap_enabled` turns false, an environment variable disappears, an account changes, or a change is not in the table.
+
+Report the `Plan:` line and, for each changed resource, its address and the names of the attributes, with no value and no id. This prints the line and the addresses only:
+
+```bash
+cd ~/Dev/LinkCast
+git switch --detach origin/issue/350/impl-1
+./terraform.sh --env dev services plan | grep -E 'Plan:|will be|must be'
+git switch main
+```
+
+### b. After the merge: apply
+
+```bash
+cd ~/Dev/LinkCast
+git switch main && git pull --ff-only
+./terraform.sh --env dev services apply
+```
+
+It shows the plan again: compare it, then type `dev`. Expected: `10 imported, 9 added, 0 destroyed`. Then:
+
+```bash
+cd ~/Dev/LinkCast && ./terraform.sh --env dev services plan
+```
+
+Expected: `No changes.`
+
+Then tell the session. It deploys everything with `deploy.sh`, runs `linkcast-ctl verify --env dev`, deploys the first `prod-` tag, deploys `main` again, runs `verify` again and closes the public services with `linkcast-ctl stop`. After that:
+
+```bash
+cd ~/Dev/LinkCast && ./terraform.sh --env dev services plan
+```
+
+Expected: `No changes.`, with the services closed. The session opens them again.
+
+### c. Going back
+
+- **Before the `apply`:** nothing changed.
+- **If the `apply` stops halfway:** a new `plan` holds only what is missing ([messages](terraform.md#if-the-apply-stops)).
+- **A wrong setting:** apply from an earlier commit of `main`, then correct it with a PR.
+
+  ```bash
+  cd ~/Dev/LinkCast
+  printf 'Commit of main: '; read -r COMMIT; git switch --detach "$COMMIT"
+  ./terraform.sh --env dev services apply
+  git switch main
+  ```
+
+- **The first `apply`**, which has no earlier commit: move the traffic of the service to its previous revision.
+
+  ```bash
+  (
+    set -eu
+    set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
+    printf 'Service: '; read -r SERVICE
+    gcloud run revisions list --service "$SERVICE" --project "$PROJECT_ID" --region "$REGION"
+    printf 'Revision: '; read -r REVISION
+    gcloud run services update-traffic "$SERVICE" --to-revisions="$REVISION=100" --project "$PROJECT_ID" --region "$REGION"
+  )
+  ```
+
+  A later deploy does not move the traffic back. The next `apply` does, or this:
+
+  ```bash
+  (
+    set -eu
+    set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
+    printf 'Service: '; read -r SERVICE
+    gcloud run services update-traffic "$SERVICE" --to-latest --project "$PROJECT_ID" --region "$REGION"
+  )
+  ```
+
+- **To leave Terraform:** in the console, delete the folder `linkcast-services` of the bucket `<project id>-tfstate`. The services stay. **Never run `terraform destroy`.**
 
 ## `dev`: import what exists
 
@@ -126,25 +227,15 @@ The grants of `AGENT_SA` on the buckets are expected: they belong to [agents-acc
 
 ### 7. Read the plan
 
-`plan` only reads. First load the values:
+`plan` only reads.
 
 ```bash
 cd ~/Dev/LinkCast
 git switch main && git pull --ff-only
-git status --short
-set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
-echo "$PROJECT_ID"
+./terraform.sh --env dev foundations plan
 ```
 
-Expected: `git status --short` prints nothing, then the id of `dev`. **If it is another id, or empty, stop.** Only then:
-
-```bash
-cd infra/terraform/dev
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform init -backend-config="bucket=${PROJECT_ID}-tfstate"
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=../../../config/dev/gcp.env -out=dev.tfplan
-```
-
-Expected: `Plan: 16 to import, 29 to add, 10 to change, 0 to destroy.` These are the 10 changes, all in place:
+Expected: first the id of `dev`. **If it is another project, stop.** Then `Plan: 16 to import, 29 to add, 10 to change, 0 to destroy.` These are the 10 changes, all in place:
 
 - [ ] `display_name` of five service accounts: `entry`, `feed`, `step`, `ui`, `ui_api`. Only a label.
 - [ ] `filter` of the two log exclusions. The request log one then names only `linkcast-feed-dev`.
@@ -153,50 +244,25 @@ Expected: `Plan: 16 to import, 29 to add, 10 to change, 0 to destroy.` These are
 
 After an `apply` that stopped halfway, the numbers are lower, because the plan holds only what is missing.
 
-**Stop** on anything else. Go back: `rm dev.tfplan`.
-
-This lists the changes, with their names only:
-
-```bash
-terraform show -json dev.tfplan | jq -r '.resource_changes[] | select(.change.actions != ["no-op"] and .change.actions != ["create"] and .change.actions != ["read"]) | .address + " " + (.change.actions | join(",")) + ": " + (.change | [((.before // {} | to_entries) - (.after // {} | to_entries))[].key, ((.after // {} | to_entries) - (.before // {} | to_entries))[].key] | unique | join(" "))'
-```
+**Stop** on anything else.
 
 ### 8. Apply
 
-It applies the plan you read, and asks no further question.
-
 ```bash
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform apply dev.tfplan
+cd ~/Dev/LinkCast && ./terraform.sh --env dev foundations apply
 ```
 
-Expected: `Apply complete! Resources: 16 imported, 29 added, 10 changed, 0 destroyed.` If it stops, look up the message in [If the `apply` stops](terraform.md#if-the-apply-stops), then repeat steps 7 and 8.
+It shows the plan again and asks you to type `dev`. Expected: `Apply complete! Resources: 16 imported, 29 added, 10 changed, 0 destroyed.` If it stops, look up the message in [If the `apply` stops](terraform.md#if-the-apply-stops), then repeat steps 7 and 8. Then:
 
 ```bash
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=../../../config/dev/gcp.env
-rm -f dev.tfplan
+cd ~/Dev/LinkCast && ./terraform.sh --env dev foundations plan
 ```
 
-Expected: `No changes. Your infrastructure matches the configuration.` Close the window.
+Expected: `No changes. Your infrastructure matches the configuration.`
 
 ### 9. Check `prod`
 
-In a new window:
-
-```bash
-cd ~/Dev/LinkCast
-set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
-echo "$PROJECT_ID"
-```
-
-Expected: the id of `prod`. **If it is another id, or empty, stop.** Only then:
-
-```bash
-cd infra/terraform/prod
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform init -backend-config="bucket=${PROJECT_ID}-tfstate"
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=../../../config/prod/gcp.env
-```
-
-Expected: `No changes.` Close the window.
+The import of `dev` changes nothing in `prod`: a later `plan` of `prod` says `No changes` ([terraform.md](terraform.md#changing-the-foundations)).
 
 ### 10. Delete the old budget
 
@@ -206,9 +272,9 @@ Then tell the session, which runs `./linkcast-ctl.sh verify --env dev`.
 
 ## Going back in `dev`
 
-- **Before the `apply`:** `rm dev.tfplan`. Only the APIs of step 3 and the state bucket were added.
+- **Before the `apply`:** only the APIs of step 3 and the state bucket were added.
 - **If the `apply` stops halfway:** what was done stays in the state. A new `plan` holds only what is missing.
-- **After the `apply`:** a PR corrects the code, then `plan` and `apply`. To undo at once, use a new Terminal window and load the values of `dev`. **Terraform sets them again at the next `apply`**, so the PR is still needed.
+- **After the `apply`:** a PR corrects the code, then `./terraform.sh --env dev foundations apply`. To undo at once, use a new Terminal window and load the values of `dev`. **Terraform sets them again at the next `apply`**, so the PR is still needed.
 
   ```bash
   cd ~/Dev/LinkCast
@@ -224,11 +290,11 @@ Then tell the session, which runs `./linkcast-ctl.sh verify --env dev`.
   gcloud logging sinks update _Default --project "$PROJECT_ID" --update-exclusion="name=linkcast-ui-address,filter=resource.type=\"cloud_run_revision\" resource.labels.service_name=\"linkcast-ui-dev\" logName=\"projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests\" httpRequest.requestUrl=~\"url(=|%3D)\""
   ```
 
-- **To leave Terraform:** stop using it, and delete the state objects in `<project id>-tfstate`. The resources stay. **Never run `terraform destroy`.**
+- **To leave Terraform:** stop using it, and delete the folder `linkcast` of the bucket `<project id>-tfstate`. The resources stay. **Never run `terraform destroy`.**
 - The buckets and Firestore refuse to be deleted.
 
 ## A new `dev` project
 
-A new project has nothing to import. **Remove `infra/terraform/dev/imports.tf` first**, or the `plan` stops. Remove it with a PR, which also changes its test in `tests/test_terraform.py`: a local removal leaves the checkout dirty, and the deploy scripts refuse it.
+A new project has nothing to import. **Remove `infra/terraform/dev/imports.tf` and `infra/terraform/services-dev/imports.tf` first**, or the `plan` stops. Remove them with a PR, which also changes their tests: a local removal leaves the checkout dirty, and `apply` and `deploy.sh` refuse it.
 
-There are no steps for this yet: open an issue first, which writes them here. Do not use the blocks of [terraform.md](terraform.md), because they act on `prod`. Afterwards, do what Terraform does not: [setup.md](setup.md), [pipeline.md](pipeline.md), [ui.md](ui.md) and [agents-access.md](agents-access.md).
+There are no steps for the foundations yet: open an issue first, which writes them here. Do not use the blocks of [terraform.md](terraform.md), because they act on `prod`. The services follow the foundations: [setup.md](setup.md#step-10-create-the-services). Then do what Terraform does not: [setup.md](setup.md), [pipeline.md](pipeline.md), [ui.md](ui.md) and [agents-access.md](agents-access.md).

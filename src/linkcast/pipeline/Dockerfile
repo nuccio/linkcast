@@ -20,6 +20,6 @@ ENV PYTHONPATH=/app/src
 RUN useradd --system --no-create-home linkcast
 USER linkcast
 
-# Cloud Run sets PORT and pipeline-deploy.sh sets STEP. Each step module says in its
+# Cloud Run sets PORT and Terraform sets STEP. Each step module says in its
 # error message which variables it is missing at start.
 CMD exec gunicorn --log-level info --no-control-socket --bind "0.0.0.0:${PORT:-8080}" --workers 1 --threads 8 --timeout 600 "linkcast.pipeline.${STEP:?STEP is not set}:create_app()"

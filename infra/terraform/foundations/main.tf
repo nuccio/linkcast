@@ -26,6 +26,12 @@ variable "billing_account" {
   type = string
 }
 
+# The newest images kept for each name: what a release can go back to without a
+# new build (#350).
+variable "images_kept" {
+  type = number
+}
+
 locals {
   # The names of the service accounts and of the secrets are written only in
   # config/<environment>/app.env: its NAME=value lines are read here.

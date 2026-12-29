@@ -2,7 +2,7 @@
 
 This runbook sets up the LinkCast infrastructure of issue #1 and proves that the privacy model (feed token in the address, private bucket) works in Castamatic. **The maintainer runs it by hand**, from the Google Cloud console and from a shell. Sessions never run any of it.
 
-**Where the commands run.** In a shell logged in with `gcloud` as the owner of the project: Cloud Shell, or the owner's own terminal (one where `AGENT_ROLE` is empty). It needs the Google Cloud SDK with `gcloud` (its `gcloud storage` commands replace `gsutil`) and `bq`, plus `jq`, and the variables of `config/dev/gcp.env` and `config/dev/app.env` loaded (see "Loading the variables"); step 9 also uses Docker. Cloud Shell has all of these tools.
+**Where the commands run.** In a shell logged in with `gcloud` as the owner of the project: Cloud Shell, or the owner's own terminal (one where `AGENT_ROLE` is empty). It needs the Google Cloud SDK with `gcloud` (its `gcloud storage` commands replace `gsutil`) and `bq`, plus `jq`, and the variables of `config/dev/gcp.env` and `config/dev/app.env` loaded (see "Loading the variables"). Cloud Shell has all of these tools. `terraform.sh` and `deploy.sh` need the checkout and run in Terminal.app on the Mac.
 
 ![Architecture of #1](../docs/diagrams/issue-1-architecture.svg)
 
@@ -31,7 +31,7 @@ The variables of `config/dev/gcp.env`:
 | `TEST_USER` | The address of the test user of [`linkcast-ctl verify`](ctl.md#verifying-dev): it belongs to nobody, for example one at `example.com`. Add it only once that command is on `main` |
 | `UI_DOMAIN`, `FEED_DOMAIN`, `ENTRY_DOMAIN` | Optional, in both environments: the [custom domains](ui.md#custom-domains-the-maintainer) of the page, the feed and the entry |
 
-Two more values are read from GCP into the shell and are never written in a file: `FEED_TOKEN` and `SERVICE_URL` (both in step 10). The image of step 9 has no variable: its address is `${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1`.
+Two more values are read from GCP into the shell and are never written in a file: `FEED_TOKEN` and `SERVICE_URL` (both in step 10).
 
 ### Loading the variables
 
@@ -44,7 +44,7 @@ set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
 
 It exports the variables of both files to the commands started from the shell. For the production environment the line is `set -a; source config/prod/gcp.env; source config/prod/app.env; set +a`. **Run the line again every time you change environment**, in the same session or in a new one: the names of the secrets and of the accounts come from the file of the environment, and the ones of the other environment stay in the shell otherwise. Our scripts need no line: each reads the files of the environment given with `--env`, and ignores these variables.
 
-The only angle-bracket placeholders left are in prose, where a value is described in words (step 1: the project of the budget; step 9: the name `<project id>_cloudbuild` of the Cloud Build bucket; step 12: the full feed address). They are never in a command.
+The only angle-bracket placeholders left are in prose, where a value is described in words (step 1: the project of the budget; [Updating the service](#updating-the-service): the names of the Cloud Build buckets; step 12: the full feed address). They are never in a command.
 
 ## Environments
 
@@ -56,8 +56,8 @@ Every deployed resource of an environment ends in `-dev` or `-prod`, and its fil
 - Budget: **10 per month**, in the currency of the billing account, with alerts at 50%, 90% and 100% of actual spending and at 100% of forecast spending.
 - One service account for the feed service of each environment, `FEED_SA` in `config/<env>/app.env`. It reads Firestore with the read-only `roles/datastore.viewer`: the users and the links (#260).
 - Every user has a feed token of their own, stored as a hash in Firestore ([users.md](users.md)). The secret `FEED_TOKEN_SECRET` holds only the maintainer's service token, which the service does not read.
-- Cloud Run: minimum 0 and maximum 1 instance, 512 MiB, 1 vCPU, CPU only during requests.
-- Cloud Build is a fallback of step 9 for the first setup, used when Docker cannot push the image, and the build of every run of `gcp-deploy.sh` ("Updating the service"). Only the resources and IAM roles of the foundations ([terraform-dev.md](terraform-dev.md)), and those named here and in [agents-access.md](agents-access.md), are created, with one temporary exception: the bucket of Cloud Build, removed again within step 9 or within each run of the script by the maintainer. The Cloud Build API stays enabled once [agents-access.md](agents-access.md) has been run (its step 3). No service account key is ever created.
+- Cloud Run: minimum 0 and maximum 1 instance, 512 MiB, 1 vCPU, CPU only during requests. Terraform sets these ([who owns what](terraform.md#who-owns-what)).
+- Cloud Build builds the images, in every run of `deploy.sh` that needs one. Its buckets are temporary: the maintainer's run deletes them at the end. The Cloud Build API stays enabled. No service account key is ever created.
 
 ## Before you start
 
@@ -130,91 +130,32 @@ Expected: a `Copying file://infra/test-episode.mp3 to ...` line with the destina
 Then upload the cover, from the checkout:
 
 ```bash
-gcloud storage cp assets/cover-art/linkcast-cover-3000.png "gs://$BUCKET_NAME/dev/linkcast-cover-v1.png"
+gcloud storage cp assets/cover-art/linkcast-cover-3000.png "gs://$BUCKET_NAME/dev/$COVER_FILE"
 ```
 
-Expected: a `Copying file://assets/cover-art/linkcast-cover-3000.png to ...` line with the destination in your bucket, and a completion line. The name must be the one the feed uses: the setting `COVER_FILE`, which defaults to `linkcast-cover-v1.png`. The deploy command of step 10 does not set it, so the default applies.
+Expected: a `Copying file://assets/cover-art/linkcast-cover-3000.png to ...` line with the destination in your bucket, and a completion line. `COVER_FILE`, of `config/dev/app.env`, is the name the feed uses.
 
 ## Step 9: Artifact Registry and image
 
-Terraform creates the repository `linkcast` with a cleanup policy that keeps the last 2 images ([terraform-dev.md](terraform-dev.md)). Build and push the image with Docker in the shell (it uses your own login and adds no IAM):
+Terraform creates the repository `linkcast`, which keeps the last 2 images of each name in `dev` and 10 in `prod` ([terraform-dev.md](terraform-dev.md)). Nothing to do here: `deploy.sh` builds the images with Cloud Build (step 10).
+
+## Step 10: Create the services
+
+First set up what the other services need: [pipeline.md](pipeline.md), sections 1 to 5. On a new project, first remove `infra/terraform/services-dev/imports.tf` with a PR ([terraform-dev.md](terraform-dev.md#a-new-dev-project)). Then Terraform creates the services, with a sample image:
 
 ```bash
-gcloud auth configure-docker "${REGION}-docker.pkg.dev"
-docker build -t "${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1" .
-docker push "${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1"
+cd ~/Dev/LinkCast && ./terraform.sh --env dev services apply
 ```
 
-Expected: the build ends with `Successfully tagged ...` and the push with a `digest: sha256:...` line.
-
-### If the push fails
-
-On 2026-11-28 the push ended with a connection refused error, while `curl` to the registry worked. If the same happens, build the image with Cloud Build instead. This is a temporary exception to "only the resources named here": it enables one extra API and creates one bucket, and you remove both at the end of this step. Run it from the checkout.
-
-1. Note the APIs that are enabled now:
-
-   ```bash
-   gcloud services list --enabled --format='value(config.name)' | sort > ~/apis-before.txt
-   ```
-
-2. Build and push:
-
-   ```bash
-   gcloud builds submit --tag "${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1" --region="$REGION" .
-   ```
-
-   It asks to enable the Cloud Build API: answering yes is your choice at run time. Right after the API is enabled a `PERMISSION_DENIED` can appear: wait a few minutes and retry. If it persists, stop. Do not grant roles to any account: that is an IAM change, which needs its own issue.
-
-   The command creates a bucket named `<project id>_cloudbuild`, uploads the checkout to it (filtered by `.gitignore`, because the repository has no `.gcloudignore`, so the local `gcp.env` files are not uploaded) and runs the build as a Google-managed service account, not as an account of LinkCast.
-
-3. Check that the image is there (the `v1` tag is listed):
-
-   ```bash
-   gcloud artifacts docker images list "${REGION}-docker.pkg.dev/$PROJECT_ID/linkcast" --include-tags
-   ```
-
-4. Remove what the fallback added:
-
-   ```bash
-   gcloud storage rm --recursive "gs://${PROJECT_ID:?}_cloudbuild"
-   gcloud storage ls | grep _cloudbuild
-   ```
-
-   The Cloud Build API stays enabled ([agents-access.md](agents-access.md), step 3). The `grep` at the end should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too.
-
-## Step 10: Deploy the service
+Type `dev`. If it stops because the account of IAP (`gcp-sa-iap`) does not exist, turn IAP on for `linkcast-ui-dev` in the console ([ui.md](ui.md#round-2-the-maintainer)) and run it again. Then put the code in:
 
 ```bash
-gcloud run deploy linkcast-feed-dev \
-  --image="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast/linkcast:v1" \
-  --region="$REGION" \
-  --service-account="${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --set-env-vars="AUDIO_BUCKET=$BUCKET_NAME,AUDIO_PREFIX=dev/,FEED_TITLE=LinkCast (dev)" \
-  --min-instances=0 --max-instances=1 --max=1 \
-  --memory=512Mi --cpu=1 --cpu-throttling \
-  --allow-unauthenticated
+cd ~/Dev/LinkCast && ./deploy.sh --env dev
 ```
 
-Expected: `Service [linkcast-feed-dev] revision [linkcast-feed-dev-00001-...] has been deployed and is serving 100 percent of traffic.` and a line `Service URL: ...`. Public access (`roles/run.invoker` for `allUsers` on this service only) is needed because a podcast app cannot log in; the token of the user is the protection. If the command asks to enable an API or to create a repository, answer no and stop: it means a step above was missed.
+Type `deploy`. Expected: `check ok` for each check, and the image tag. Public access is on the feed and on the entry only, because a podcast app cannot log in; the token of the user is the protection. Go back: `./linkcast-ctl.sh stop --env dev` closes the two public services.
 
-**`--max-instances=1` and `--max=1` must be in the command.** Without them Cloud Run applies its own default maximum (the first setup ended up with 20), and the cost ceiling of the design is lost. `--max-instances` is the maximum of the revision; `--max` is the maximum of the service, which would apply if several revisions served traffic at once. Check both values of the live service; the expected output is `1` for each:
-
-```bash
-gcloud run services describe linkcast-feed-dev --region="$REGION" \
-  --format='value(spec.template.metadata.annotations."autoscaling.knative.dev/maxScale")'
-gcloud run services describe linkcast-feed-dev --region="$REGION" \
-  --format='value(metadata.annotations."run.googleapis.com/maxScale")'
-```
-
-If both print `1`, you are done. If one prints another value, run this fix:
-
-```bash
-gcloud run services update linkcast-feed-dev --region="$REGION" --max-instances=1 --max=1
-```
-
-A second way to read the values is the console: Cloud Run, the service `linkcast-feed-dev`, Revisions for the revision and the "Service scaling" tab for the service. The `--format` paths above are verified on the first run; if one prints nothing, read the value in the console and, if it is not 1, run the fix above.
-
-Keep the address in a shell variable of the same session:
+Keep the address of the feed in a shell variable:
 
 ```bash
 SERVICE_URL=$(gcloud run services describe linkcast-feed-dev --region="$REGION" --format='value(status.url)')
@@ -308,47 +249,41 @@ PA16 outcome
 
 For a maintainer who has a local `setup.sh` from before #179. No session reads or converts that file; you do it by hand, in this order:
 
-1. In the checkout, run `git pull --ff-only` on `main` first, and only then create `config/dev/gcp.env`. On an older `main` git does not ignore it, so the working tree would not be clean and the deploy scripts would refuse to run.
+1. In the checkout, run `git pull --ff-only` on `main` first, and only then create `config/dev/gcp.env`. On an older `main` git does not ignore it, so the working tree would not be clean and `deploy.sh` would refuse to run.
 2. Copy the template and fill it in: `cp config/dev/gcp.example.env config/dev/gcp.env`, then type into it the values of `PROJECT_ID`, `REGION`, `BUCKET_NAME` and `PIPELINE_BUCKET` from the old file. These lines stay; `export` goes, because it is a plain `NAME=value` list.
 3. These lines do not move: `SA` (the name of the service account is `FEED_SA` in `config/<env>/app.env`), `IMAGE` (the commands and the scripts compose the address from `REGION` and `PROJECT_ID`) and `NOTION_TOKEN_VALUE`, `DIGEST_PARENT_PAGE_ID` and `DIGEST_TITLE_PREFIX` (values of the digest reader, removed by #252).
-4. Run `git status --short`, which must print nothing. Then run `./gcp-deploy.sh --env dev` and `./pipeline-deploy.sh --env dev`: a line that is not `NAME=value` stops them with its number, before anything changes.
-5. When both ran, delete the old file with `rm setup.sh`.
+4. Run `git status --short`, which must print nothing. Then run `./deploy.sh --env dev`: a line that is not `NAME=value` stops it with its number, before anything changes.
+5. When it ran, delete the old file with `rm setup.sh`.
 
 ## Updating the service
 
-After a merge to `main`, `gcp-deploy.sh` rebuilds the image with Cloud Build, redeploys the service and runs the checks of step 11, in one command. You run it yourself, in Terminal.app on the Mac, from the checkout. Worker sessions run it for `dev` only, in agents' mode, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; the rest of this section describes your own run. Your `gcloud` login is the one of your own terminal, kept in a separate configuration directory (set-up item 6 of [the workflow document](../docs/maintainer-agent-workflow.md)).
-
-Run it from your own terminal, logged in with `gcloud` there. The script never logs in or out:
+After a merge to `main`, `deploy.sh` puts the code into every service and the workflow of `dev`, and runs the checks. You run it in Terminal.app, from the checkout. For `prod`, see [prod-deploy.md](prod-deploy.md). Worker sessions run it for `dev` only, in agents' mode ([Deploying a branch](agents-access.md#deploying-a-branch)).
 
 ```bash
-./gcp-deploy.sh --env dev
+cd ~/Dev/LinkCast && ./deploy.sh --env dev
 ```
 
-`--env` takes `dev` or `prod`, with no default; anything else is refused. For `prod`, see [prod-deploy.md](prod-deploy.md). The script deploys `linkcast-feed-<env>` with `AUDIO_PREFIX=<env>/`, the `FEED_TITLE` of `config/<env>/app.env`, the account `FEED_SA` of `config/<env>/app.env` and no secret, and its checks read `<env>/test-episode.mp3`, so that file and the cover must be in the folder: your run uploads each if missing, never over an existing one, and deploys the service public. The checks with the feed token run only when that secret has an enabled version.
-
-What it needs:
-
-- The Google Cloud CLI (`gcloud`), `git` and `curl` installed on the Mac. Installing the CLI is not a login.
-- `config/<env>/gcp.env`, with the same values as for the steps above (the script reads it and `config/<env>/app.env` as data and never runs them; it stops with the number of a line that is not `NAME=value`).
-- A clean checkout: the script brings it to the latest `main` and refuses to run with local changes.
-- An active gcloud account in your own terminal, and no application default credentials in the default configuration `~/.config/gcloud`. `linkcast-ctl` uses the same login and needs none.
-
-What it does and prints: the steps run in this order: `terminal` (refuses to run in a session or without a terminal), `checkout` (clean tree, then the pull of `main`), `config`, `confirm`, `variables`, `account`, `build`, `deploy`, `files`, `checks`, `result` and `cleanup`. The `confirm` step comes after the pull: it prints what the run will do and asks you to type `deploy`. After a wrong word it says that nothing has changed and asks again. Enter cancels, with a non-zero exit code and no `FAILED` line. The script does not print a line for each step: it prints `check ok` or `check FAILED` for each check of step 11, and on a failure `FAILED at step: <name>`. The image is tagged with the commit. The service is deployed with a maximum of one instance, and the checks of step 11 must pass. At the end it prints the revision name and the image tag. The feed token, the service address and the project id are never printed. The cleanup deletes the Cloud Build bucket; the Cloud Build API stays enabled. In agents' mode the script asks for no `deploy`, deploys only a clean checkout at `origin/main` (or, with `--branch <name>`, at the pushed commit of a reviewed branch: [Deploying a branch](agents-access.md#deploying-a-branch)) and only to `dev`, refuses unless `gcloud` impersonates `AGENT_SA`, builds as `AGENT_SA` with its source and logs under `dev/build/` of the pipeline bucket, never enables or lists APIs, and never reads the feed token: it runs the checks that need no token and says it skipped the others.
+- It needs `gcloud`, `git` and `curl`, `config/dev/gcp.env`, a clean checkout (it pulls `main`), an active `gcloud` account in your own terminal and no application default credentials in `~/.config/gcloud`. It never logs in or out.
+- It asks you to type `deploy`. It builds only the images that the registry lacks, uploads the cover `linkcast-cover-v1.png` and the test episode if missing, and deletes the Cloud Build buckets after a build. It names parts to deploy only some: `feed`, `entry`, `ui-api`, `ui`, `workflow`, `step:<name>`.
+- It changes no setting, grant, IAP or ingress: those are [Terraform's](terraform.md#changing-a-setting) and `linkcast-ctl`'s. Its checks call the public services, so run `./linkcast-ctl.sh start --env dev` first if they are closed.
+- `--tag` deploys the code of a `prod-` release.
 
 If it fails:
 
-- It names the step that failed. After the `account` step, on every failure it keeps a log folder outside the repository and prints its path (the last lines). Read the log, then delete the folder: it can contain the project id and the service address.
-- If the `cleanup` step failed, finish it by hand on the Mac, in the same terminal, because the commands need the login. The commands of step 9 do not fit here as written (they rely on the project set in the shell and on the API list of that step), so use these. Load the variables, then delete the Cloud Build bucket. Of the two `gcloud storage rm` commands one prints an error, because only one of the two bucket name forms exists; that is fine:
+- It names the step that failed and keeps a log folder outside the repository. Read the log, then delete the folder: it can contain the project id and the service address.
+- A `PERMISSION_DENIED` that persists after the retries is not fixed by granting roles: stop and open an issue.
+- If the `cleanup` step failed, delete the three buckets by hand. A command for a bucket that does not exist prints an error, which is fine. Expected at the end: nothing listed. For `prod`, use [its block](prod-deploy.md#if-the-cleanup-fails).
 
   ```bash
-  set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
-  gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID:?}_cloudbuild"
-  gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID:?}_${REGION:?}_cloudbuild"
-  gcloud storage ls --project "$PROJECT_ID" | grep _cloudbuild
+  (
+    set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
+    NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
+    gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID:?}_cloudbuild"
+    gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${PROJECT_ID:?}_${REGION:?}_cloudbuild"
+    gcloud storage rm --recursive --project "$PROJECT_ID" "gs://${NUMBER:?}-${REGION:?}-cloudbuild-logs"
+    gcloud storage ls --project "$PROJECT_ID" | grep cloudbuild
+  )
   ```
-
-  The `grep` should print nothing.
-- A `PERMISSION_DENIED` that persists after the retries is not fixed by granting roles: stop and open an issue.
 
 ## The feed URL
 
@@ -383,18 +318,23 @@ FEED_TOKEN=$(gcloud secrets versions access latest --secret="$FEED_TOKEN_SECRET"
 
 ## Changing the cover
 
-A new cover always gets a new name, so that apps fetch the new image instead of keeping the old one (the service tells them to cache it for a year). Upload the new PNG under the next number, point the service at it, and check it:
+A new cover always gets a new name, so that apps fetch the new image (the service tells them to cache it for a year). Upload the PNG under the next number:
 
 ```bash
-gcloud storage cp assets/cover-art/linkcast-cover-3000.png "gs://$BUCKET_NAME/dev/linkcast-cover-v2.png"
-
-gcloud run services update linkcast-feed-dev --region="$REGION" \
-  --update-env-vars=COVER_FILE=linkcast-cover-v2.png
+(
+  set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
+  printf 'New cover name: '; read -r NEW_COVER
+  gcloud storage cp assets/cover-art/linkcast-cover-3000.png "gs://$BUCKET_NAME/dev/$NEW_COVER" --project "$PROJECT_ID"
+)
 ```
 
-Expected: a completion line for the upload, then a new revision serving 100 percent of traffic. Run the cover check of step 11 again with the new name (read the token into the shell variable first if the session is new); it must print `200 image/png`. Refresh the show in the podcast app. The old object can be deleted once the app shows the new cover.
+Then change `COVER_FILE` in `config/dev/app.env` with a PR. After the merge:
 
-**For a project that already exists** (set up before the cover), run in this order: the cover upload command of step 8, set `COVER_FILE` as above, then run `./gcp-deploy.sh --env dev` as described in [Updating the service](#updating-the-service) instead of steps 9 to 11 (new image, deploy, checks), then refresh the show in the podcast app.
+```bash
+cd ~/Dev/LinkCast && git switch main && git pull --ff-only && ./terraform.sh --env dev services apply
+```
+
+Expected: one variable of `linkcast-feed-dev` changes. Run the cover check of step 11 with the new name; it must print `200 image/png`. Refresh the show in the podcast app. To go back, the same with the old name. `prod` has [its own](prod-deploy.md#changing-the-cover).
 
 ## Teardown
 
@@ -409,7 +349,7 @@ gcloud storage ls | grep _cloudbuild
 
 The `grep` should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too. If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
 
-Terraform manages the bucket, Firestore, the secret, the repository, the account, the grants, the exclusions and the budget. **Leave Terraform first** ("Going back in `dev`" in [terraform-dev.md](terraform-dev.md)), or the next `apply` creates them again.
+Terraform manages the bucket, Firestore, the secret, the repository, the account, the grants, the exclusions, the budget and the services. **Leave Terraform first, both states** ("Going back" in [terraform-dev.md](terraform-dev.md#c-going-back)), or the next `apply` creates them again.
 
 Then, in this order (these lines are for `dev`; for `prod`, see "Going back" in [terraform.md](terraform.md); remove the [pipeline](pipeline.md#pipeline-teardown) first if it was set up):
 
