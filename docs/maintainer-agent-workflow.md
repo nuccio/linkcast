@@ -25,6 +25,8 @@ gh api user --jq .login
 
 It must print `$AGENT_GH_LOGIN` (in a cloud session without `gh`, `get_me` of the GitHub MCP tools). A session without these variables, or where they do not match, has no role: it does not push, approve or merge.
 
+At the start of an issue the session also checks its commit: `git fetch origin && git merge-base --is-ancestor origin/main HEAD` must succeed. If it fails, the session stops before the design and asks the maintainer to update the local `main` and to start a new session (risk: a session that follows old rules without knowing it).
+
 ## The flow
 
 The maintainer takes part at the start, up to the yes to the design, and at the end, when everything is verified. In between the session works alone, except at the [stops](#approvals-merges-and-stops).
@@ -162,7 +164,7 @@ Worker sessions whose preset sets `CLOUDSDK_CONFIG` to the agents' gcloud config
 | Overwriting or deleting an existing object, a Firestore document or a BigQuery row | hard stop (stored data), except through `linkcast-ctl verify --env dev` and `linkcast-ctl settings set … --env dev` |
 | `gcloud workflows run`, or an execution started by hand | hard stop (cloud costs, outside the daily limit) |
 | `linkcast-ctl status`, `start`, `stop`, `settings show`, `watch`, `verify`, all with `--env dev` | no stop. `verify` creates the test user `TEST_USER`, sends one article within the daily limit, sends the first and the last 10 seconds of its episode to Speech-to-Text, and deletes that user and what they produced. A session calls Speech-to-Text in no other way. It deletes only a user with the mark `test_user`. A session never sets that mark or deletes that data in another way |
-| `linkcast-ctl settings set … --env dev` | no stop; named in the PR or the report |
+| `linkcast-ctl settings set … --env dev` | no stop; named in the PR |
 | `linkcast-ctl reset …` (any part, `--dry-run` included) | hard stop (drops stored data); under `ask` |
 | `linkcast-ctl … --env prod` and `linkcast-ctl user …` (`add`, `limit`, `remove`, `reopen`; `--dry-run` too), for `dev` too | refused by the tool when `AGENT_ROLE` is set |
 | A new resource, a new API, a change of quota, budget or the daily limit; any IAM change; reading or writing a secret | hard stop |
