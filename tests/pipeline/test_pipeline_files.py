@@ -458,68 +458,45 @@ def test_deploy_uses_the_accounts_of_the_environment():
     assert "FEED_PREFIX" not in code
 
 
-STORAGE_ROLE = re.compile(r"roles/storage\.object(?:User|Viewer)")
-
-
-def storage_grants(body: str) -> list[str]:
-    """Every command of the runbook that grants a storage role on a bucket."""
-    joined = "\n".join(runbook.bash_blocks(body))
-    joined = re.sub(r"\\\n\s*", " ", joined)
-    return [
-        line for line in joined.splitlines()
-        if "buckets add-iam-policy-binding" in line and STORAGE_ROLE.search(line)
-    ]
-
-
 def test_storage_grants_are_conditioned_on_the_folder_of_the_account():
-    grants = storage_grants(RUNBOOK.read_text(encoding="utf-8"))
-    assert grants
-    for grant in grants:
-        account = re.search(r"serviceAccount:\$\{(STEP|WORKFLOW|FEED)_SA\}@", grant)
-        kind = account.group(1)
-        env = re.search(r"/objects/(dev|prod)/", grant).group(1)
-        if kind == "FEED":
-            continue  # the next test: it also lists
-        bucket = re.search(r'"gs://(\$[A-Z_]+)"', grant).group(1)
-        # Exactly the folder of the account: no bucket branch, so no listing.
-        expected = f"expression=resource.name.startsWith('projects/_/buckets/{bucket}/objects/{env}/')\""
-        assert expected in grant, grant
+    grants = {
+        (g["account"], g["bucket"]): g for g in runbook.bucket_grants().values() if g["account"] in ("step", "workflow")
+    }
+    assert set(grants) == {("workflow", "pipeline"), ("step", "pipeline"), ("step", "feed")}
+    for (_, bucket), grant in grants.items():
+        # Exactly the folder of the environment: no bucket branch, so no listing.
+        assert grant["role"] == "roles/storage.objectUser"
+        assert grant["expression"] == f"local.{bucket}_objects"
 
 
 def test_feed_account_may_list_the_bucket_but_read_only_its_folder():
-    # The feed account is the one of setup.md; the pipeline runbook grants it nothing.
-    assert not [
-        grant for grant in storage_grants(RUNBOOK.read_text(encoding="utf-8")) if "${FEED_SA}" in grant
-    ]
-    grants = [
-        grant for grant in storage_grants(runbook.RUNBOOK.read_text(encoding="utf-8"))
-        if "${FEED_SA}" in grant
-    ]
-    assert len(grants) == 1
-    assert "serviceAccount:${FEED_SA}@" in grants[0]
-    assert "roles/storage.objectViewer" in grants[0]
-    assert (
-        "expression=resource.type == 'storage.googleapis.com/Bucket' || "
-        "resource.name.startsWith('projects/_/buckets/$BUCKET_NAME/objects/dev/')\""
-    ) in grants[0]
+    grants = [g for g in runbook.bucket_grants().values() if g["account"] == "feed"]
+    assert grants == [{
+        "account": "feed", "bucket": "feed", "role": "roles/storage.objectViewer",
+        "expression": '"${local.list_bucket}${local.feed_objects}"',
+    }]
 
 
-EXCLUSION = 'resource.labels.service_name=("linkcast" OR "linkcast-feed-dev" OR "linkcast-feed-prod")'
+def exclusion(name: str) -> str:
+    body = runbook.foundations("logs.tf")
+    return body.split(f'resource "google_logging_project_exclusion" "{name}"')[1].split("\nresource ")[0]
 
 
-def test_exclusion_matches_the_old_and_the_new_feed_services():
-    setup = runbook.RUNBOOK.read_text(encoding="utf-8")
-    step3 = setup[setup.index("## Step 3:") : setup.index("## Step 4:")]
-    assert step3.count(EXCLUSION) == 2  # the filter and the line that prints it
-    assert 'service_name="linkcast"\n' not in setup
+def test_exclusion_matches_the_feed_service_of_the_environment():
+    body = exclusion("request_log")
+    assert 'name    = "linkcast-request-log"' in body
+    assert 'resource.labels.service_name="linkcast-feed-${var.environment}"' in body
+    assert 'log_id("run.googleapis.com/requests")' in body
 
 
 def test_a_second_exclusion_covers_the_addresses_sent_to_the_web_page():
+    body = exclusion("ui_address")
+    for line in ('resource.labels.service_name="linkcast-ui-${var.environment}"', 'httpRequest.requestUrl=~"url(=|%3D)"'):
+        assert line in body
     setup = runbook.RUNBOOK.read_text(encoding="utf-8")
     step3 = setup[setup.index("## Step 3:") : setup.index("## Step 4:")]
-    for line in ('resource.labels.service_name="linkcast-ui-dev"', 'httpRequest.requestUrl=~"url(=|%3D)"'):
-        assert step3.count(line) == 2  # the filter and the line that prints it
     removal = setup[setup.index("Then in the console: delete the Logging exclusion") :]
+    assert "`linkcast-request-log`" in step3
     assert "`linkcast-ui-address`" in step3 and "`linkcast-ui-address`" in removal
 
 

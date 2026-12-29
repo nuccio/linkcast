@@ -23,7 +23,7 @@ Firestore roles cannot be limited to one collection: every account that reads Fi
 
 ## The Terraform state
 
-Only the maintainer runs Terraform (#276). Its state is in a private bucket of the project of `prod`, with versioning. It holds no secret value: Terraform creates the secrets and no version of them. It does hold the project id, the billing account, the bucket names and the addresses of the accounts, as do a saved plan and the output of `plan` and `apply`: none of them goes on GitHub or into a session. The login is a token that lasts one hour and is written in no file.
+Only the maintainer runs Terraform (#276). Each environment has its state, in a private bucket of its own project, with versioning. It holds no secret value: Terraform creates the secrets and no version of them. It does hold the project id, the billing account, the bucket names and the addresses of the accounts, as do a saved plan and the output of `plan` and `apply`: none of them goes on GitHub or into a session. The login is a token that lasts one hour and is written in no file.
 
 ## The web page
 
@@ -46,7 +46,7 @@ Only the maintainer removes a user, with `linkcast-ctl user remove` (#263); work
 
 ## Logs
 
-- Cloud Run's automatic request log records the full address, so the token. The runbook adds a Logging exclusion for that log of the service **before the first deploy**. If the exclusion was missed, replace the tokens. A sending token travels in a header, which that log does not hold.
+- Cloud Run's automatic request log records the full address, so the token. Terraform creates a Logging exclusion for that log of the service **before the first deploy**. If the exclusion was missed, replace the tokens. A sending token travels in a header, which that log does not hold.
 - The service writes its own log: route name, status, size and user agent, never the path or the token. The error logs of the application never contain the path (only the route name and the exception type), the error log of gunicorn has the segment after `/feed/` replaced, and the container runs without an access log.
 - No service logs an address or a token. Tests check it.
 
@@ -59,7 +59,7 @@ The project defends against a Claude session doing something the maintainer did 
 | Control | What it covers |
 |---|---|
 | `.gitignore` for `.env`, `client_secret*.json`, `credentials.json`, service account keys, the local `gcp.env` files of `dev` and of `prod` (the real values of the runbook variables), the old `setup.sh`, and the files Terraform writes (`.terraform/`, state, saved plan) | accidental commits of credentials and identifiers |
-| Terraform: only the maintainer runs `plan` and `apply`; `apply`, `destroy`, `import` and `state` are under `deny`, and sessions have no login for `prod` | changes to the project of `prod` |
+| Terraform: only the maintainer runs `plan` and `apply`; `apply`, `destroy`, `import` and `state` are under `deny`, and sessions have no login for `prod` and no access to the state | changes to the projects of `dev` and `prod` |
 | Terraform, the provider (lock file) and the download in CI (SHA-256) pinned to one version, updated by hand | a changed tool or provider |
 | Dependabot with a 7-day cooldown | outdated dependencies, grouped in few pull requests |
 | Actions pinned to commit SHAs | the workflows that test the code |
