@@ -1,5 +1,7 @@
-# The services and the workflow that the deploy scripts created, before Terraform
-# (#350).
+# The services that the deploy scripts created, before Terraform (#350).
+#
+# The workflow is not here: the provider cannot import one. The maintainer deletes
+# it and the first apply creates it again (#350).
 #
 # The grants are not here: adding one that exists changes nothing, while
 # importing a missing one stops the plan.
@@ -24,9 +26,4 @@ import {
 import {
   to = module.services.google_cloud_run_v2_service.ui
   id = "projects/${var.PROJECT_ID}/locations/${var.REGION}/services/${module.services.ui}"
-}
-
-import {
-  to = module.services.google_workflows_workflow.episode
-  id = "projects/${var.PROJECT_ID}/locations/${var.REGION}/workflows/${module.services.workflow}"
 }

@@ -4,7 +4,7 @@
 
 ## `dev`: import the services, once
 
-For #350. Terraform takes over the settings of the 9 services and of the workflow, and who may call each service ([who owns what](terraform.md#who-owns-what)). It imports what exists: no code, data, address or token changes. `config/dev/gcp.env` must hold `PIPELINE_BUCKET`, and the `UI_DOMAIN`, `FEED_DOMAIN` and `ENTRY_DOMAIN` that the services use today.
+For #350. Terraform takes over the settings of the 9 services and of the workflow, and who may call each service ([who owns what](terraform.md#who-owns-what)). It imports the services that exist and creates the workflow again: no code, data, address or token changes. `config/dev/gcp.env` must hold `PIPELINE_BUCKET`, and the `UI_DOMAIN`, `FEED_DOMAIN` and `ENTRY_DOMAIN` that the services use today.
 
 ### a. Before the merge: the plan
 
@@ -17,7 +17,7 @@ git fetch origin && git switch --detach origin/issue/350/impl-1
 git switch main
 ```
 
-Expected: `10 to import, 9 to add, 0 to destroy`, and some changes in place. The 9 additions are grants of `roles/run.invoker`; a grant that exists does not change. The changes we expect:
+Expected: `9 to import, 10 to add, 0 to destroy`, and some changes in place. The 10 additions are 9 grants of `roles/run.invoker` (a grant that exists does not change) and the workflow, which shows `will be created` although it exists: it is only a plan. The changes we expect:
 
 | Change | Why it is harmless |
 |---|---|
@@ -42,13 +42,71 @@ git switch main
 
 ### b. After the merge: apply
 
+**The provider cannot import a workflow**, so `linkcast-episode-dev` is deleted and the `apply` creates it again. For some minutes no article can be sent and the feed does not answer. Delete it only when the `plan` has been read and is right, then go straight on to the `apply`.
+
+Read the plan again, from `main`:
+
 ```bash
 cd ~/Dev/LinkCast
 git switch main && git pull --ff-only
-./terraform.sh --env dev services apply
+./terraform.sh --env dev services plan
 ```
 
-It shows the plan again: compare it, then type `dev`. Expected: `10 imported, 9 added, 0 destroyed`. Then:
+Expected: the same as in a. If not, stop here: nothing has changed.
+
+Close the two public services (type `dev`):
+
+```bash
+cd ~/Dev/LinkCast && ./linkcast-ctl.sh stop --env dev
+```
+
+Expected: `linkcast-entry-dev: ingress internal` and `linkcast-feed-dev: ingress internal`.
+
+Look for running executions:
+
+```bash
+cd ~/Dev/LinkCast
+(
+  set -eu
+  set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
+  gcloud workflows executions list linkcast-episode-dev --filter="state=ACTIVE" --project "$PROJECT_ID" --location "$REGION"
+)
+```
+
+Expected: `Listed 0 items.` If an execution is listed, wait and run it again.
+
+Delete the workflow. **It cannot be undone.** Only its execution history in the Workflows console is lost, which Google keeps 90 days; episodes, links, users and the history in BigQuery stay. Compare the id printed first before you answer: Enter confirms, `n` keeps the workflow.
+
+```bash
+cd ~/Dev/LinkCast
+(
+  set -eu
+  set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
+  echo "$PROJECT_ID"
+  gcloud workflows delete linkcast-episode-dev --project "$PROJECT_ID" --location "$REGION"
+)
+```
+
+Expected: the id of `dev`, the question, then the workflow is deleted.
+
+Apply:
+
+```bash
+cd ~/Dev/LinkCast && ./terraform.sh --env dev services apply
+```
+
+It shows the plan again: compare it, then type `dev`. Expected: `9 imported, 10 added, 0 destroyed`.
+
+- If it says that the workflow already exists (`409`), it was not deleted: delete it and apply again.
+- If it fails after the deletion, the workflow is missing and no episode can be produced until an `apply` succeeds. Correct the cause and repeat it; the services stay closed.
+
+Open the services:
+
+```bash
+cd ~/Dev/LinkCast && ./linkcast-ctl.sh start --env dev
+```
+
+Expected: `linkcast-entry-dev: ingress all` and `linkcast-feed-dev: ingress all`.
 
 ```bash
 cd ~/Dev/LinkCast && ./terraform.sh --env dev services plan
@@ -66,7 +124,8 @@ Expected: `No changes.`, with the services closed. The session opens them again.
 
 ### c. Going back
 
-- **Before the `apply`:** nothing changed.
+- **Before the deletion of the workflow:** nothing changed; open the services with `./linkcast-ctl.sh start --env dev`.
+- **After the deletion:** there is no old workflow to go back to, only a new `apply`.
 - **If the `apply` stops halfway:** a new `plan` holds only what is missing ([messages](terraform.md#if-the-apply-stops)).
 - **A wrong setting:** apply from an earlier commit of `main`, then correct it with a PR.
 
@@ -77,7 +136,7 @@ Expected: `No changes.`, with the services closed. The session opens them again.
   git switch main
   ```
 
-- **The first `apply`**, which has no earlier commit: move the traffic of the service to its previous revision.
+- **A service after the first `apply`**, which has no earlier commit: move the traffic of the service to its previous revision.
 
   ```bash
   (

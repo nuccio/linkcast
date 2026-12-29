@@ -1,5 +1,5 @@
-# The settings of the workflow. Its source is put by deploy.sh, with the label
-# "commit": the one below only creates a workflow that does not exist yet.
+# The settings of the workflow. The source in the checkout creates it; deploy.sh
+# then puts the source of a commit and its label "commit".
 
 resource "google_workflows_workflow" "episode" {
   project             = var.project_id

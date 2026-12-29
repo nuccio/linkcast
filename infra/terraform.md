@@ -67,7 +67,7 @@ A `main` that holds a setting not yet applied in `dev`: the session asks the mai
 
 ## `prod`: import the services, once
 
-For #350, after the same in `dev` ([terraform-dev.md](terraform-dev.md)). `config/prod/gcp.env` must hold the custom domains that the services use today.
+For #350, only after the same has worked in `dev` ([terraform-dev.md](terraform-dev.md)). `config/prod/gcp.env` must hold the custom domains that the services use today.
 
 First the foundations, which keep 10 images of each name in `prod`:
 
@@ -83,19 +83,75 @@ Expected: `1 to change`, the cleanup policy of the repository, and nothing else.
 cd ~/Dev/LinkCast && ./terraform.sh --env prod services plan
 ```
 
-Expected: `10 to import, 9 to add, 0 to destroy`, and no kind of change that `dev` did not show. **Stop** if anything is destroyed or replaced, `iap_enabled` turns false, an environment variable disappears or an account changes. **Stop** also if `PAGE_URL`, `FEED_URL` or `ENTRY_URL` changes: a `*_DOMAIN` line is missing in `config/prod/gcp.env`. Then:
+Expected: `9 to import, 10 to add, 0 to destroy` (9 grants and the workflow, which shows `will be created` although it exists: it is only a plan), and no kind of change that `dev` did not show. **Stop** if anything is destroyed or replaced, `iap_enabled` turns false, an environment variable disappears or an account changes. **Stop** also if `PAGE_URL`, `FEED_URL` or `ENTRY_URL` changes: a `*_DOMAIN` line is missing in `config/prod/gcp.env`.
+
+**The provider cannot import a workflow**, so `linkcast-episode-prod` is deleted and the `apply` creates it again. For some minutes no article can be sent and the feed does not answer. Delete it only when the `plan` has been read and is right, then go straight on to the `apply`.
+
+Close the two public services (type `prod`):
+
+```bash
+cd ~/Dev/LinkCast
+git switch main && git pull --ff-only
+./linkcast-ctl.sh stop --env prod
+```
+
+Expected: `linkcast-entry-prod: ingress internal` and `linkcast-feed-prod: ingress internal`.
+
+Look for running executions:
+
+```bash
+cd ~/Dev/LinkCast
+(
+  set -eu
+  set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
+  gcloud workflows executions list linkcast-episode-prod --filter="state=ACTIVE" --project "$PROJECT_ID" --location "$REGION"
+)
+```
+
+Expected: `Listed 0 items.` If an execution is listed, wait and run it again.
+
+Delete the workflow. **It cannot be undone.** Only its execution history in the Workflows console is lost, which Google keeps 90 days; episodes, links, users and the history in BigQuery stay. Compare the id printed first before you answer: Enter confirms, `n` keeps the workflow.
+
+```bash
+cd ~/Dev/LinkCast
+(
+  set -eu
+  set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
+  echo "$PROJECT_ID"
+  gcloud workflows delete linkcast-episode-prod --project "$PROJECT_ID" --location "$REGION"
+)
+```
+
+Expected: the id of `prod`, the question, then the workflow is deleted.
+
+Apply:
 
 ```bash
 cd ~/Dev/LinkCast && ./terraform.sh --env prod services apply
 ```
 
+It shows the plan again: compare it, then type `prod`. Expected: `9 imported, 10 added, 0 destroyed`.
+
+- If it says that the workflow already exists (`409`), it was not deleted: delete it and apply again.
+- If it fails after the deletion, the workflow is missing and no episode can be produced until an `apply` succeeds. Correct the cause and repeat it; the services stay closed.
+
+Open the services:
+
+```bash
+cd ~/Dev/LinkCast && ./linkcast-ctl.sh start --env prod
+```
+
+Expected: `linkcast-entry-prod: ingress all` and `linkcast-feed-prod: ingress all`.
+
 ```bash
 cd ~/Dev/LinkCast && ./terraform.sh --env prod services plan
 ```
 
-Expected: `No changes.` Then release as in [prod-deploy.md](prod-deploy.md#every-release).
+Expected: `No changes.`
 
-**Going back**, for this first `apply` only: move the traffic of a service to its previous revision. A later deploy does not move it back; the next `apply` does.
+Then release as in [prod-deploy.md](prod-deploy.md#every-release).
+
+**Going back.** Before the deletion of the workflow nothing changed: open the services with `./linkcast-ctl.sh start --env prod`. After it there is no old workflow to go back to, only a new `apply`. A service, after this first `apply` only: move its traffic to the previous revision. A later deploy does not move it back; the next `apply` does.
 
 ```bash
 (

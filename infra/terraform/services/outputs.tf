@@ -14,7 +14,3 @@ output "internal" {
 output "ui" {
   value = "linkcast-ui-${var.environment}"
 }
-
-output "workflow" {
-  value = local.workflow_name
-}

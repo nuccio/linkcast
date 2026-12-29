@@ -400,10 +400,36 @@ def test_the_import_of_the_services_plans_from_the_branch_and_applies_from_main(
     before, after = services_import().split("### b. After the merge")
     assert "git switch --detach origin/issue/350/impl-1" in before
     assert "./terraform.sh --env dev services plan" in before and "services apply" not in before
-    assert "10 to import, 9 to add" in before and "**Stop**" in before
+    assert "9 to import, 10 to add" in before and "**Stop**" in before
+    assert "will be created" in before
     after = after.split("### c. Going back")[0]
     assert after.index("git switch main && git pull --ff-only") < after.index("services apply")
-    assert after.index("services apply") < after.index("services plan")
+    assert_recreates_the_workflow(after, "dev")
+
+
+def test_the_import_of_the_services_of_prod_recreates_the_workflow_after_the_foundations():
+    part = text(TERRAFORM_RUNBOOK).split("## `prod`: import the services, once")[1].split("\n## ")[0]
+    assert "9 to import, 10 to add" in part and "will be created" in part
+    assert part.index("foundations apply") < part.index("services plan") < part.index("linkcast-ctl.sh stop")
+    assert_recreates_the_workflow(part, "prod")
+
+
+def assert_recreates_the_workflow(section: str, env: str) -> None:
+    commands = "\n".join(bash_blocks(section))
+    order = (
+        f"linkcast-ctl.sh stop --env {env}",
+        f"gcloud workflows executions list linkcast-episode-{env}",
+        f"gcloud workflows delete linkcast-episode-{env}",
+        f"./terraform.sh --env {env} services apply",
+        f"linkcast-ctl.sh start --env {env}",
+        f"./terraform.sh --env {env} services plan",
+    )
+    places = [commands.rindex(command) for command in order]
+    assert places == sorted(places), places
+    assert "--quiet" not in commands and " -q " not in commands
+    assert "9 imported, 10 added, 0 destroyed" in section and "`409`" in section
+    other = "prod" if env == "dev" else "dev"
+    assert not re.search(rf"--env {other}\b|config/{other}/|linkcast-[\w-]+-{other}\b", commands)
 
 
 def test_dev_enables_the_apis_of_the_module_and_the_two_to_start():

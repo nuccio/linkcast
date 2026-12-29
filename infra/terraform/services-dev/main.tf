@@ -24,6 +24,9 @@ provider "google" {
   region                = var.REGION
   billing_project       = var.PROJECT_ID
   user_project_override = true
+  # deploy.sh replaces the labels of the workflow: a label added by the provider
+  # would show as a change at the next plan.
+  add_terraform_attribution_label = false
 }
 
 # The names of the lines of config/dev/gcp.env (see config/dev/gcp.example.env)

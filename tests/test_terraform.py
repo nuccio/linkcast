@@ -383,7 +383,7 @@ def test_the_module_has_these_services_and_grants_and_no_other_resource():
 
 
 @pytest.mark.parametrize("env", ENVIRONMENTS)
-def test_the_ten_imports_are_the_services_and_the_workflow_and_no_grant(env):
+def test_the_nine_imports_are_the_services_and_no_workflow_or_grant(env):
     found = []
     for body in re.findall(r"^import \{\n(.*?)^\}", code(TERRAFORM_DIR / f"services-{env}"), flags=re.MULTILINE | re.DOTALL):
         fields = dict(re.findall(r'^\s*(\w+)\s*=\s*"?(.*?)"?$', body, flags=re.MULTILINE))
@@ -394,16 +394,22 @@ def test_the_ten_imports_are_the_services_and_the_workflow_and_no_grant(env):
         (f"{service}.internal[each.key]", "module.services.internal", f"{location}/services/${{each.value}}"),
         (f"{service}.public[each.key]", "module.services.public", f"{location}/services/${{each.value}}"),
         (f"{service}.ui", None, f"{location}/services/${{module.services.ui}}"),
-        ("google_workflows_workflow.episode", None, f"{location}/workflows/${{module.services.workflow}}"),
     ]
     # The two blocks with for_each stand for the feed and the entry (2), the five
-    # steps and the backend (6): with the page and the workflow, 10.
+    # steps and the backend (6): with the page, 9. The provider cannot import a
+    # workflow: it is deleted and created again.
     steps = re.search(r"^\s*steps\s*=\s*\[(.*)\]$", code(SERVICES), flags=re.MULTILINE).group(1)
     assert re.findall(r'"(\w+)"', steps) == list(STEPS)
     assert list(entries("internal_services")) == ["step", "ui_api"]
-    assert len(entries("public_services")) + len(STEPS) + 1 + 2 == 10
+    assert len(entries("public_services")) + len(STEPS) + 1 + 1 == 9
     outputs = code_of(SERVICES / "outputs.tf")
     assert re.search(r"for step in local\.steps :", outputs) and "ui_api" in outputs
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+def test_the_provider_of_the_services_adds_no_label(env):
+    # deploy.sh replaces the labels of the workflow: the next plan would differ.
+    assert re.search(r"^\s*add_terraform_attribution_label\s*=\s*false$", code(TERRAFORM_DIR / f"services-{env}"), re.MULTILINE)
 
 
 @pytest.mark.parametrize("env, kept", [("dev", 2), ("prod", 10)])
