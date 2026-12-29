@@ -2,7 +2,7 @@
 
 Worker sessions deploy `dev` with the two deploy scripts, read logs and debug, as the service account `AGENT_SA` (`config/dev/app.env`, #233). This runbook creates that account, its roles and the agents' gcloud configuration, and takes them away again. **The maintainer runs it by hand**, from the owner's terminal. Sessions never run it, except [Deploying a branch](agents-access.md#deploying-a-branch), which a worker session runs. What a session may run without a stop, and the worst it can do, is in "GCP access of the sessions" of [maintainer-agent-workflow.md](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions); the roles are in [gcp-project.md](../docs/gcp-project.md#the-agents-account).
 
-How it works. A separate Google account, used for nothing else (the agents' Google account, `AGENT_GOOGLE_ACCOUNT` in `config/dev/gcp.env`), is logged in only to its own gcloud configuration, `~/.config/gcloud-agents`. It has no role on the project, only the right to impersonate `AGENT_SA`. The worker preset sets `CLOUDSDK_CONFIG` to that directory; the coordinator preset does not, so the coordinator has no GCP access. With `roles/datastore.user` a session can read and write every Firestore document, the addresses, token hashes and daily limits of the users included (#260); `linkcast-ctl user` is refused to it. The one user a session creates and deletes is the marked test user of `linkcast-ctl verify --env dev` (#278). No key file exists and the owner's login is never in reach of a session. Nothing here touches `prod`, which is another project: `AGENT_SA` is not in `config/prod/app.env` and gets no role there.
+How it works. A separate Google account, used for nothing else (the agents' Google account, `AGENT_GOOGLE_ACCOUNT` in `config/dev/gcp.env`), is logged in only to its own gcloud configuration, `~/.config/gcloud-agents`. It has no role on the project, only the right to impersonate `AGENT_SA`. The worker preset sets `CLOUDSDK_CONFIG` to that directory. With `roles/datastore.user` a session can read and write every Firestore document, the addresses, token hashes and daily limits of the users included (#260); `linkcast-ctl user` is refused to it. The one user a session creates and deletes is the marked test user of `linkcast-ctl verify --env dev` (#278). No key file exists and the owner's login is never in reach of a session. Nothing here touches `prod`, which is another project: `AGENT_SA` is not in `config/prod/app.env` and gets no role there.
 
 **Before you start.** Create the agents' Google account (with 2-step verification) and add its address to `config/dev/gcp.env` as `AGENT_GOOGLE_ACCOUNT`; `config/dev/gcp.example.env` has the line. In a worktree, the scripts read `config/dev/gcp.env` from the main checkout when the worktree has none. Run the steps from the checkout at `main`, in the terminal that holds your own login ([the owner's set-up](../docs/maintainer-agent-workflow.md#the-owners-own-set-up)).
 
@@ -103,9 +103,9 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
 
    The file of application default credentials in that directory is of the impersonated type: it holds no key and no login of the owner. `linkcast-ctl` uses it.
 
-8. In the app, add `CLOUDSDK_CONFIG` with the absolute path of `~/.config/gcloud-agents` to the worker preset. Do not add it to the coordinator preset.
+8. In the app, add `CLOUDSDK_CONFIG` with the absolute path of `~/.config/gcloud-agents` to the worker preset.
 
-9. In a new worker session and a new coordinator session, paste the check after setup of [the workflow document](../docs/maintainer-agent-workflow.md#check-after-setup); every line prints `ok`. Then the real run: a worker session runs `./pipeline-deploy.sh --env dev` and `./gcp-deploy.sh --env dev` and reads their logs. Run 6 showed that the deploys with `--set-secrets` need no extra secret role and that the entry build runs as `AGENT_SA` through `--build-service-account` (see "Where the builds write" below). Still untested: that disabling `AGENT_SA` stops everything at once.
+9. In a new worker session, paste the check after setup of [the workflow document](../docs/maintainer-agent-workflow.md#check-after-setup); every line prints `ok`. Then the real run: a worker session runs `./pipeline-deploy.sh --env dev` and `./gcp-deploy.sh --env dev` and reads their logs. Run 6 showed that the deploys with `--set-secrets` need no extra secret role and that the entry build runs as `AGENT_SA` through `--build-service-account` (see "Where the builds write" below). Still untested: that disabling `AGENT_SA` stops everything at once.
 
 ## The welcome template for verify
 
@@ -168,7 +168,7 @@ Rollback:
 
 ## Deploying a branch
 
-A worker session runs this section, for `dev` only. It deploys the branch of a reviewed PR before the merge (#327). It is possible, not mandatory: the coordinator decides, and on the lite path the session does. The rule is **Branch in `dev`** in [the workflow document](../docs/maintainer-agent-workflow.md#paths). The worker that wrote the PR does the steps, in its own worktree.
+A worker session runs this section, for `dev` only. It deploys the branch of a reviewed PR before the merge (#327). The session of the issue does it when the review allows it. The rule is **Branch in `dev`** in [the workflow document](../docs/maintainer-agent-workflow.md#the-flow).
 
 `--branch` goes right after `--env dev`, before the parts:
 
@@ -201,7 +201,7 @@ A commit of a PR closed without a merge gives no line.
 ### Steps
 
 1. **Check the PR.** The reviewer's comment says `Review: PASS`, `Security: PASS` and `Branch deploy: yes`. The commit in it, the head of the PR and `HEAD` are the same. The required checks are green.
-2. **Check that `dev` is free**, with the commands above. Every commit belongs to a merged PR or to this one. If not, stop and tell the coordinator: `main` goes back first.
+2. **Check that `dev` is free**, with the commands above. Every commit belongs to a merged PR or to this one. If not, stop and tell the maintainer: `main` goes back first.
 3. **Deploy** the changed parts with both scripts, as needed. A failed deploy counts as a `FAILED` line.
 4. **Run `verify`** once, from the same checkout. It does not open the web page.
 
@@ -238,11 +238,11 @@ A `FAILED` line goes back to a fix and a new review.
   git rev-parse 'origin/main^{tree}'
   ```
 
-  - Equal: deploy nothing and run no second `verify`. The run on the branch counts for the rule "Real run".
+  - Equal: deploy nothing and run no second `verify`. The run on the branch is enough.
   - Different: deploy `main` and run `verify`. The parts are those of the branch, plus those that `git diff --name-only <tested commit> origin/main` shows.
 
 - **Sent back for a fix.** `dev` keeps the branch meanwhile. The fix gets the checks and a new review, then steps 1 to 5 again, with the parts of before and any new one. A branch behind `main` is updated first: that is a new commit to review.
-- **Rejected or abandoned.** The coordinator tells the worker at once. Deploy the same parts from `main`, run `verify` and comment on the PR. The data written meanwhile stays.
+- **Rejected or abandoned.** Deploy the same parts from `main`, run `verify` and comment on the PR. The data written meanwhile stays.
 
 To deploy `main` from a worktree:
 
