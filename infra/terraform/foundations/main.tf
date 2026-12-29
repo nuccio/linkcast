@@ -1,6 +1,6 @@
 # The foundations of one environment: what the services need, not the services
-# (#276). The runbook is infra/terraform.md. Only the maintainer runs plan and
-# apply.
+# (#276). The runbooks are infra/terraform.md and infra/terraform-dev.md. Only
+# the maintainer runs plan and apply.
 
 variable "environment" {
   type = string

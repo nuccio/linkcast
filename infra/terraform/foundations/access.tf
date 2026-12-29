@@ -24,12 +24,17 @@ locals {
     ui_api_datastore   = { account = "ui_api", role = "roles/datastore.user" }
   }
 
-  # Conditions of the storage grants, as in the runbooks.
+  # Conditions of the storage grants.
   feed_objects     = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.feed.name}/objects/${var.environment}/')"
   welcome_objects  = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.feed.name}/objects/welcome/')"
   pipeline_objects = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.pipeline.name}/objects/${var.environment}/')"
   # A listing is checked on the bucket, which a folder cannot limit.
   list_bucket = "resource.type == 'storage.googleapis.com/Bucket' || "
+
+  secrets = {
+    feed_token = local.config["FEED_TOKEN_SECRET"]
+    api_secret = local.config["API_SECRET_NAME"]
+  }
 
   folder    = "linkcast-${var.environment}-folder"
   ui_folder = "linkcast-ui-${var.environment}-folder"
@@ -109,10 +114,7 @@ resource "google_bigquery_dataset_iam_member" "workflow" {
 
 # The secrets, with no value: a version would be in the state.
 resource "google_secret_manager_secret" "secret" {
-  for_each = {
-    feed_token = local.config["FEED_TOKEN_SECRET"]
-    api_secret = local.config["API_SECRET_NAME"]
-  }
+  for_each = local.secrets
 
   project   = var.project_id
   secret_id = each.value

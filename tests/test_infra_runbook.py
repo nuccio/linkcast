@@ -18,12 +18,15 @@ ENV_EXAMPLE = REPO_ROOT / "config" / "dev" / "gcp.example.env"
 CONFIG_FILES = [REPO_ROOT / "config" / env / "app.env" for env in ("dev", "prod")]
 TERRAFORM_DIR = REPO_ROOT / "infra" / "terraform"
 TERRAFORM_RUNBOOK = REPO_ROOT / "infra" / "terraform.md"
+TERRAFORM_DEV_RUNBOOK = REPO_ROOT / "infra" / "terraform-dev.md"
 # Never every file of the folder: the maintainer's gcp.env is there. The lock
 # file holds only hashes of the provider.
 TERRAFORM_FILES = [
     *sorted(path for path in TERRAFORM_DIR.rglob("*.tf") if ".terraform" not in path.parts),
+    REPO_ROOT / "config" / "dev" / "gcp.example.env",
     REPO_ROOT / "config" / "prod" / "gcp.example.env",
     TERRAFORM_RUNBOOK,
+    TERRAFORM_DEV_RUNBOOK,
 ]
 # The published SHA-256 of the Terraform program, the one allowed long value.
 TERRAFORM_SHA256 = {
@@ -41,7 +44,7 @@ PLACEHOLDERS = {
 BILLING_ACCOUNT_PATTERN = r"\b[0-9A-F]{6}-[0-9A-F]{6}-[0-9A-F]{6}\b"
 
 GCP_VARIABLES = {
-    "PROJECT_ID", "REGION", "BUCKET_NAME", "PIPELINE_BUCKET",
+    "PROJECT_ID", "REGION", "BUCKET_NAME", "PIPELINE_BUCKET", "BILLING_ACCOUNT",
     "AGENT_GOOGLE_ACCOUNT", "TEST_USER",
     "UI_DOMAIN", "FEED_DOMAIN", "ENTRY_DOMAIN",
 }
@@ -55,7 +58,10 @@ READ_VALUES = {"FEED_TOKEN", "SERVICE_URL", "HOME"}
 
 # The forms of the shell variables that stand for an identifier, with or
 # without double quotes, and the Cloud Build bucket.
-PROJECT_FORMS = {"<PROJECT_ID>", "$PROJECT_ID", "${PROJECT_ID}", "${PROJECT_ID:?}"}
+PROJECT_FORMS = {
+    "<PROJECT_ID>", "$PROJECT_ID", "${PROJECT_ID}", "${PROJECT_ID:?}",
+    "${var.PROJECT_ID}",  # the import ids of dev
+}
 BUCKET_FORMS = {
     "<BUCKET_NAME>",
     "$BUCKET_NAME",
@@ -95,17 +101,20 @@ def github_anchor(heading: str) -> str:
 
 
 def test_internal_links_are_valid():
-    for path in (RUNBOOK, GCP_DOC, TERRAFORM_RUNBOOK):
+    for path in (RUNBOOK, GCP_DOC, TERRAFORM_RUNBOOK, TERRAFORM_DEV_RUNBOOK):
         body = text(path)
         anchors = {github_anchor(h) for h in headings(body)}
         for target in re.findall(r"\]\(([^)\s]+)\)", body):
             if target.startswith(("http://", "https://", "mailto:")):
                 continue
             file_part, _, anchor = target.partition("#")
+            file = (path.parent / file_part).resolve()
             if file_part:
-                assert (path.parent / file_part).resolve().exists(), target
-            elif anchor:
+                assert file.exists(), target
+            if anchor and not file_part:
                 assert anchor in anchors, target
+            elif anchor and file_part.endswith(".md"):
+                assert anchor in {github_anchor(h) for h in headings(text(file))}, target
 
 
 def test_placeholders_only():
@@ -284,6 +293,127 @@ def test_identifier_check_accepts_the_variable_forms():
 def test_token_like_check_catches_a_token():
     sample = "token K3j9dLq2Xv8mN1pR5tYw7zA4cB6eF0hG_iU-oS"
     assert "token-like string" in identifier_problems(sample)
+
+
+# ---------------------------------------------------------------- the grants, now in Terraform
+
+
+def foundations(name: str) -> str:
+    return text(TERRAFORM_DIR / "foundations" / name)
+
+
+def bucket_grants() -> dict[str, dict[str, str]]:
+    """The grants on the two buckets, read from access.tf."""
+    body = foundations("access.tf")
+    body = body[body.index("bucket_grants = {") : body.index('resource "google_service_account"')]
+    grants = {}
+    for name, grant in re.findall(r"^    (\w+) = \{\n(.*?)^    \}", body, flags=re.MULTILINE | re.DOTALL):
+        grants[name] = {
+            "account": re.search(r'account\s*=\s*"(\w+)"', grant).group(1),
+            "bucket": re.search(r"google_storage_bucket\.(\w+)\.name", grant).group(1),
+            "role": re.search(r'role\s*=\s*"([^"]+)"', grant).group(1),
+            "expression": re.search(r"expression\s*=\s*(.+)$", grant, flags=re.MULTILINE).group(1).strip(),
+        }
+    return grants
+
+
+def project_grants() -> set[tuple[str, str]]:
+    """The (account, role) pairs on the project, read from access.tf."""
+    return set(re.findall(r'\{ account = "(\w+)", role = "([^"]+)" \}', foundations("access.tf")))
+
+
+def condition(name: str) -> str:
+    return re.search(rf'^  {name}\s*=\s*"(.*)"$', foundations("access.tf"), flags=re.MULTILINE).group(1)
+
+
+def test_the_conditions_of_the_storage_grants():
+    path = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.%s.name}/objects/%s/')"
+    assert condition("feed_objects") == path % ("feed", "${var.environment}")
+    assert condition("pipeline_objects") == path % ("pipeline", "${var.environment}")
+    assert condition("welcome_objects") == path % ("feed", "welcome")
+    assert condition("list_bucket") == "resource.type == 'storage.googleapis.com/Bucket' || "
+
+
+# ---------------------------------------------------------------- the runbook of dev (#345)
+
+
+def dev_runbook() -> str:
+    return text(TERRAFORM_DEV_RUNBOOK)
+
+
+def step(number: int) -> str:
+    return re.split(rf"^### {number}\. ", dev_runbook(), flags=re.MULTILINE)[1].split("\n## ")[0].split("\n### ")[0]
+
+
+def test_the_dev_plan_imports_adds_and_changes_what_was_read():
+    assert "Plan: 16 to import, 29 to add, 10 to change, 0 to destroy." in step(7)
+    assert "16 imported, 29 added, 10 changed, 0 destroyed." in step(8)
+
+
+def test_no_block_destroys_or_imports_with_a_command():
+    for body in (text(TERRAFORM_RUNBOOK), dev_runbook()):
+        assert not re.search(r"terraform (destroy|import|state)\b", "\n".join(bash_blocks(body)))
+
+
+def test_each_runbook_holds_the_commands_of_its_environment_only():
+    """A page with both let the blocks of prod be pasted for dev."""
+    outside = dev_runbook().replace(step(9), "")
+    blocks = "\n".join(bash_blocks(outside))
+    assert "config/dev/" in blocks
+    assert "config/prod" not in blocks and "terraform/prod" not in blocks
+    blocks = "\n".join(bash_blocks(text(TERRAFORM_RUNBOOK)))
+    assert "config/dev" not in blocks and "terraform/dev" not in blocks
+
+
+def test_the_plan_and_the_apply_of_dev_run_from_main_in_separate_blocks():
+    assert "git switch --detach" not in dev_runbook() and "issue/345" not in dev_runbook()
+    assert "git switch main && git pull --ff-only" in step(7)
+    blocks = bash_blocks(dev_runbook())
+    plan = next(n for n, block in enumerate(blocks) if "-out=dev.tfplan" in block)
+    apply = next(n for n, block in enumerate(blocks) if "terraform apply" in block)
+    assert plan < apply
+
+
+@pytest.mark.parametrize("number, env", [(7, "dev"), (9, "prod")])
+def test_the_project_is_checked_before_terraform_runs(number, env):
+    body = step(number)
+    load, run = bash_blocks(body)[:2]
+    assert f"source config/{env}/gcp.env" in load and 'echo "$PROJECT_ID"' in load
+    assert "terraform " not in load and "set -a" not in run and "terraform plan" in run
+    assert "Expected: " in body and "If it is another id, or empty, stop." in body
+
+
+def test_dev_enables_the_apis_of_the_module_and_the_two_to_start():
+    declared = re.findall(r'"([a-z]+\.googleapis\.com)"', foundations("apis.tf"))
+    command = re.search(r"^gcloud services enable (.+)$", step(3), flags=re.MULTILINE).group(1)
+    expected = [*declared, "cloudresourcemanager.googleapis.com", "cloudbilling.googleapis.com"]
+    assert sorted(re.findall(r"\S+\.googleapis\.com", command)) == sorted(expected)
+
+
+def test_the_tables_to_compare_hold_the_grants_of_the_module():
+    accounts = {"feed": "FEED_SA", "step": "STEP_SA", "workflow": "WORKFLOW_SA", "entry": "ENTRY_SA", "ui_api": "UI_API_SA"}
+    section = step(6)
+    listed = set(re.findall(r"^\| `(\w+_SA)` \| `(roles/[\w.]+)` \|$", section, flags=re.MULTILINE))
+    assert listed == {(accounts[account], role) for account, role in project_grants()}
+    rows = re.findall(r"^\| (Feed|Pipeline) \| `(\w+_SA)` \| `(roles/[\w.]+)` \|", section, flags=re.MULTILINE)
+    assert sorted(rows) == sorted(
+        (grant["bucket"].title(), accounts[grant["account"]], grant["role"]) for grant in bucket_grants().values()
+    )
+    assert len(listed) == len(rows) == 7
+
+
+def test_going_back_in_dev_checks_the_project_before_changing_it():
+    """A window of prod must never run the commands: load, look, stop, then change."""
+    part = dev_runbook().split("## Going back in `dev`")[1].split("\n## A new")[0]
+    part = re.sub(r"^  ", "", part, flags=re.MULTILINE)  # blocks inside a list
+    changes = [m for m in re.finditer(r"```bash\n(.*?)```", part, flags=re.DOTALL) if re.search(r"gcloud .* update ", m[1])]
+    assert changes
+    for change in changes:
+        assert "set -a" not in change[1]
+        before = list(re.finditer(r"```bash\n(.*?)```", part[: change.start()], flags=re.DOTALL))[-1]
+        assert before[1].startswith("cd ~/Dev/LinkCast\n") and 'echo "$PROJECT_ID"' in before[1]
+        assert "source config/dev/gcp.env" in before[1]
+        assert "stop" in part[before.end() : change.start()]
 
 
 def test_test_episode_is_a_short_small_mp3():
