@@ -241,12 +241,12 @@ parse_parts() {
   for name in $SEL_STEPS; do
     count=$((count + 1))
   done
-  # Counter: the checks, the services (build and deploy each), the workflow, the
-  # entry function (build and deploy), the services of the web page (build and
-  # deploy each) and, when Cloud Build is used by the maintainer, enabling, reading
-  # the project number and cleanup. Agents' mode touches no API and reads no
-  # project number.
-  PROGRESS_TOTAL=$((1 + 2 * count + DEPLOY_WORKFLOW + 2 * DEPLOY_ENTRY + 2 * DEPLOY_UI_API + 2 * DEPLOY_UI))
+  # Counter: the checks, the steps (one build for all of them and one deploy for
+  # each), the workflow, the entry function (build and deploy), the services of the
+  # web page (build and deploy each) and, when Cloud Build is used by the
+  # maintainer, enabling, reading the project number and cleanup. Agents' mode
+  # touches no API and reads no project number.
+  PROGRESS_TOTAL=$((1 + (count > 0) + count + DEPLOY_WORKFLOW + 2 * DEPLOY_ENTRY + 2 * DEPLOY_UI_API + 2 * DEPLOY_UI))
   if (( ! AGENTS )); then
     if (( count > 0 || DEPLOY_ENTRY || DEPLOY_UI_API || DEPLOY_UI )); then
       NEED_BUILD_API=1
