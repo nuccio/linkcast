@@ -13,7 +13,7 @@ stays well below the 8 KiB limit of Cloud Storage; a URL that is too long is
 left out, never cut. The step also publishes the transcript of the episode
 (#182), ``<environment>/<link id>.vtt``: the text the MP3 was made from, as
 WebVTT with estimated times (#188). Its answer carries the duration in whole
-seconds (#15).
+seconds (#15) and the bytes of the MP3 published (#335).
 """
 
 import os
@@ -118,6 +118,7 @@ def run(ctx, feed_bucket) -> bytes:
         blob.upload_from_string(data, content_type="audio/mpeg")
     except google_exceptions.GoogleAPICallError as exc:
         raise api_error(exc, "feed bucket") from None
+    ctx.metadata["mp3_bytes"] = len(data)
     # For the list of the web page (#15); left out when it cannot be read.
     duration = round(mp3_seconds(data))
     if duration:

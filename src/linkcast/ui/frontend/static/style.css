@@ -49,8 +49,11 @@ svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-
 @media (prefers-reduced-motion: reduce) { .spinner::after { animation: none; } }
 .actions { display: flex; align-items: center; gap: .5rem; }
 .trash { border: 0; padding: .6rem; color: var(--text-quiet); }
-.player { display: flex; align-items: center; gap: .75rem; margin-top: .75rem; color: var(--text-quiet); font-size: var(--size-small); }
+.player { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem .75rem; margin-top: .75rem; color: var(--text-quiet); font-size: var(--size-small); }
 .player input { flex: 1; min-width: 0; accent-color: var(--accent); }
+.sizes { flex-basis: 100%; }
+.sizes > span { white-space: nowrap; }
+.sizes b { color: var(--text-soft); font-weight: 500; }
 .confirm { display: flex; align-items: center; gap: .5rem; margin-top: .75rem; padding: .7rem .75rem; background: var(--surface-raised); border-radius: var(--radius-control); font-size: var(--size-control); }
 .confirm p { flex: 1; }
 .connections h2, .customize h2 { margin: 0 0 1rem; font-size: var(--size-lead); }

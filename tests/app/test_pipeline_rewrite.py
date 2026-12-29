@@ -697,6 +697,14 @@ def test_the_numbers_are_recorded_and_never_any_text():
     assert set(m) >= {f"rewrite_words_{n}" for n in BODY_NAMES + OPENING_NAMES}
 
 
+def test_the_bytes_of_the_title_the_brief_and_the_text_are_recorded():
+    ctx = context()
+    output = run(ctx, FakeGemini(*chain(title="Perch\u00e9", who="Chi \u00e8.")))
+    content = output.split("\n", 1)[1]
+    assert content.startswith("Perch\u00e9\n")
+    assert ctx.metadata["rewrite_bytes"] == len(content.encode("utf-8")) > len(content)
+
+
 def test_an_absent_field_counts_zero_words():
     ctx = context()
     run(ctx, FakeGemini(*chain(limits="")))

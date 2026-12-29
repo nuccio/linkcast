@@ -772,6 +772,17 @@ def test_the_maintainer_finds_the_links_and_the_tokens_of_before():
     assert [r["id"] for r in world.client.get("/links").get_json()["links"]] == [link_id(7), link_id(1)]
 
 
+def test_each_row_has_its_sizes_and_what_is_missing_or_invalid_is_none():
+    documents = {
+        link_id(0): document(metadata={"article_bytes": "14200", "rewrite_bytes": "6800", "mp3_bytes": "7900000"}),
+        link_id(1): document(metadata={"article_bytes": "0", "rewrite_bytes": "1.5", "mp3_bytes": "\u00b2"}),
+        link_id(2): document(),
+    }
+    rows = World(documents).client.get("/links").get_json()["links"]
+    missing = {"article": None, "rewrite": None, "mp3": None}
+    assert [r["sizes"] for r in rows] == [missing, missing, {"article": 14200, "rewrite": 6800, "mp3": 7900000}]
+
+
 # ------------------------------------------------------ the welcome episode (#267)
 
 

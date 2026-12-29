@@ -12,7 +12,8 @@ The blocks are stored the same way in ``<environment>/extraction/<link id>.block
 (``{"version": 1, "blocks": [{"kind", "text"}]}``, in article order, with the data
 tables and the captions in place), for the rewrite step (#177).
 The answer of the step carries the title and the source as metadata (#15), and
-how long the extracted and the declared article are, to find truncated pages (#6).
+how long the extracted and the declared article are, to find truncated pages (#6),
+and the bytes of the title and the text written (#335).
 """
 
 import json
@@ -317,7 +318,9 @@ def run(ctx, http) -> bytes:
     found = {"title": " ".join(title.split())[:MAX_TITLE_CHARS], "source": source_name(site, ctx.url)}
     ctx.metadata.update({key: value for key, value in found.items() if value})
     _measure(ctx, blocks, declared)
-    return f"{ctx.url} {ctx.brief}\n{title}\n{text}".encode("utf-8")
+    content = f"{title}\n{text}"
+    ctx.metadata["article_bytes"] = len(content.encode("utf-8"))
+    return f"{ctx.url} {ctx.brief}\n{content}".encode("utf-8")
 
 
 def create_app(bucket=None, http=None):
