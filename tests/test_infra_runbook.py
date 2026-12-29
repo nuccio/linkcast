@@ -18,6 +18,7 @@ ENV_EXAMPLE = REPO_ROOT / "config" / "dev" / "gcp.example.env"
 CONFIG_FILES = [REPO_ROOT / "config" / env / "app.env" for env in ("dev", "prod")]
 TERRAFORM_DIR = REPO_ROOT / "infra" / "terraform"
 TERRAFORM_RUNBOOK = REPO_ROOT / "infra" / "terraform.md"
+TERRAFORM_DEV_RUNBOOK = REPO_ROOT / "infra" / "terraform-dev.md"
 # Never every file of the folder: the maintainer's gcp.env is there. The lock
 # file holds only hashes of the provider.
 TERRAFORM_FILES = [
@@ -25,6 +26,7 @@ TERRAFORM_FILES = [
     REPO_ROOT / "config" / "dev" / "gcp.example.env",
     REPO_ROOT / "config" / "prod" / "gcp.example.env",
     TERRAFORM_RUNBOOK,
+    TERRAFORM_DEV_RUNBOOK,
 ]
 # The published SHA-256 of the Terraform program, the one allowed long value.
 TERRAFORM_SHA256 = {
@@ -99,17 +101,20 @@ def github_anchor(heading: str) -> str:
 
 
 def test_internal_links_are_valid():
-    for path in (RUNBOOK, GCP_DOC, TERRAFORM_RUNBOOK):
+    for path in (RUNBOOK, GCP_DOC, TERRAFORM_RUNBOOK, TERRAFORM_DEV_RUNBOOK):
         body = text(path)
         anchors = {github_anchor(h) for h in headings(body)}
         for target in re.findall(r"\]\(([^)\s]+)\)", body):
             if target.startswith(("http://", "https://", "mailto:")):
                 continue
             file_part, _, anchor = target.partition("#")
+            file = (path.parent / file_part).resolve()
             if file_part:
-                assert (path.parent / file_part).resolve().exists(), target
-            elif anchor:
+                assert file.exists(), target
+            if anchor and not file_part:
                 assert anchor in anchors, target
+            elif anchor and file_part.endswith(".md"):
+                assert anchor in {github_anchor(h) for h in headings(text(file))}, target
 
 
 def test_placeholders_only():
@@ -329,41 +334,53 @@ def test_the_conditions_of_the_storage_grants():
     assert condition("list_bucket") == "resource.type == 'storage.googleapis.com/Bucket' || "
 
 
-# ---------------------------------------------------------------- the dev section (#345)
+# ---------------------------------------------------------------- the runbook of dev (#345)
 
 
-def dev_section() -> str:
-    body = text(TERRAFORM_RUNBOOK)
-    return body[body.index("## `dev`: import what exists") : body.index("## Changing the foundations")]
+def dev_runbook() -> str:
+    return text(TERRAFORM_DEV_RUNBOOK)
 
 
 def step(number: int) -> str:
-    return re.split(rf"^### {number}\. ", dev_section(), flags=re.MULTILINE)[1].split("\n### ")[0]
+    return re.split(rf"^### {number}\. ", dev_runbook(), flags=re.MULTILINE)[1].split("\n## ")[0].split("\n### ")[0]
 
 
-def test_the_dev_plan_imports_16_and_adds_29():
-    assert "Plan: 16 to import, 29 to add, N to change, 0 to destroy." in step(7)
-    assert "16 imported, 29 added, N changed, 0 destroyed." in step(9)
+def test_the_dev_plan_imports_adds_and_changes_what_was_read():
+    assert "Plan: 16 to import, 29 to add, 10 to change, 0 to destroy." in step(7)
+    assert "16 imported, 29 added, 10 changed, 0 destroyed." in step(8)
 
 
 def test_no_block_destroys_or_imports_with_a_command():
-    blocks = "\n".join(bash_blocks(text(TERRAFORM_RUNBOOK)))
-    assert not re.search(r"terraform (destroy|import|state)\b", blocks)
+    for body in (text(TERRAFORM_RUNBOOK), dev_runbook()):
+        assert not re.search(r"terraform (destroy|import|state)\b", "\n".join(bash_blocks(body)))
 
 
-def test_the_dev_section_uses_the_files_of_dev_only():
-    before_prod = dev_section().split("### 10. Check `prod`")[0]
-    blocks = "\n".join(bash_blocks(before_prod))
+def test_each_runbook_holds_the_commands_of_its_environment_only():
+    """A page with both let the blocks of prod be pasted for dev."""
+    outside = dev_runbook().replace(step(9), "")
+    blocks = "\n".join(bash_blocks(outside))
     assert "config/dev/" in blocks
     assert "config/prod" not in blocks and "terraform/prod" not in blocks
+    blocks = "\n".join(bash_blocks(text(TERRAFORM_RUNBOOK)))
+    assert "config/dev" not in blocks and "terraform/dev" not in blocks
 
 
-def test_the_first_plan_of_dev_runs_from_the_branch_and_the_apply_from_main():
-    first = step(7)
-    assert first.index("git switch --detach origin/issue/345/impl-1") < first.index("terraform plan ")
-    assert "terraform apply" not in "".join(bash_blocks(first))
-    second = step(9)
-    assert second.index("git switch main && git pull --ff-only") < second.index("terraform apply dev.tfplan")
+def test_the_plan_and_the_apply_of_dev_run_from_main_in_separate_blocks():
+    assert "git switch --detach" not in dev_runbook() and "issue/345" not in dev_runbook()
+    assert "git switch main && git pull --ff-only" in step(7)
+    blocks = bash_blocks(dev_runbook())
+    plan = next(n for n, block in enumerate(blocks) if "-out=dev.tfplan" in block)
+    apply = next(n for n, block in enumerate(blocks) if "terraform apply" in block)
+    assert plan < apply
+
+
+@pytest.mark.parametrize("number, env", [(7, "dev"), (9, "prod")])
+def test_the_project_is_checked_before_terraform_runs(number, env):
+    body = step(number)
+    load, run = bash_blocks(body)[:2]
+    assert f"source config/{env}/gcp.env" in load and 'echo "$PROJECT_ID"' in load
+    assert "terraform " not in load and "set -a" not in run and "terraform plan" in run
+    assert "Expected: " in body and "If it is another id, or empty, stop." in body
 
 
 def test_dev_enables_the_apis_of_the_module_and_the_two_to_start():
@@ -387,7 +404,7 @@ def test_the_tables_to_compare_hold_the_grants_of_the_module():
 
 def test_going_back_in_dev_checks_the_project_before_changing_it():
     """A window of prod must never run the commands: load, look, stop, then change."""
-    part = dev_section().split("### Going back in `dev`")[1]
+    part = dev_runbook().split("## Going back in `dev`")[1].split("\n## A new")[0]
     part = re.sub(r"^  ", "", part, flags=re.MULTILINE)  # blocks inside a list
     changes = [m for m in re.finditer(r"```bash\n(.*?)```", part, flags=re.DOTALL) if re.search(r"gcloud .* update ", m[1])]
     assert changes

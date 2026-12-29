@@ -16,7 +16,7 @@ Storage permissions are limited to the folder of the environment by IAM conditio
 
 ## The feed service
 
-In the project of `dev`, Terraform creates these resources ([`infra/terraform.md`](../infra/terraform.md)) and the maintainer does the rest by hand, following [`infra/setup.md`](../infra/setup.md); the first setup is drawn in [`issue-1-architecture.svg`](diagrams/issue-1-architecture.svg) (the design of #1, not updated). Sessions create nothing in the project; what a worker session may do with the account `AGENT_SA` is in [`infra/agents-access.md`](../infra/agents-access.md). The region is `europe-west1`.
+In the project of `dev`, Terraform creates these resources ([`infra/terraform-dev.md`](../infra/terraform-dev.md)) and the maintainer does the rest by hand, following [`infra/setup.md`](../infra/setup.md); the first setup is drawn in [`issue-1-architecture.svg`](diagrams/issue-1-architecture.svg) (the design of #1, not updated). Sessions create nothing in the project; what a worker session may do with the account `AGENT_SA` is in [`infra/agents-access.md`](../infra/agents-access.md). The region is `europe-west1`.
 
 | Resource | Purpose |
 |---|---|
@@ -40,7 +40,7 @@ Terraform enables every API of the foundations, Text-to-Speech (the welcome epis
 
 ## The foundations
 
-[`infra/terraform/`](../infra/terraform/foundations) describes the foundations of the project of each environment (#276, #345): the APIs, the two buckets, Firestore, the BigQuery dataset and table, the Artifact Registry repository, the six service accounts of `config/<env>/app.env` with the grants that do not depend on a service, the two secrets with no value, the two log exclusions and a budget of 10 per month, in the currency of the billing account. The buckets and Firestore are protected from deletion. It creates no service (those of `prod` are deployed with [`infra/prod-deploy.md`](../infra/prod-deploy.md)), and the account of the worker sessions is not in it. A change is applied to `dev` first, then to `prod`. The maintainer runs it by hand: [`infra/terraform.md`](../infra/terraform.md).
+[`infra/terraform/`](../infra/terraform/foundations) describes the foundations of the project of each environment (#276, #345): the APIs, the two buckets, Firestore, the BigQuery dataset and table, the Artifact Registry repository, the six service accounts of `config/<env>/app.env` with the grants that do not depend on a service, the two secrets with no value, the two log exclusions and a budget of 10 per month, in the currency of the billing account. The buckets and Firestore are protected from deletion. It creates no service (those of `prod` are deployed with [`infra/prod-deploy.md`](../infra/prod-deploy.md)), and the account of the worker sessions is not in it. A change is applied to `dev` first, then to `prod`. The maintainer runs it by hand: [`infra/terraform-dev.md`](../infra/terraform-dev.md) for `dev`, [`infra/terraform.md`](../infra/terraform.md) for `prod`.
 
 ### The website
 

@@ -6,7 +6,7 @@ This runbook sets up the LinkCast infrastructure of issue #1 and proves that the
 
 ![Architecture of #1](../docs/diagrams/issue-1-architecture.svg)
 
-Terraform creates the foundations of the project ([terraform.md](terraform.md)); this runbook does the rest. Every command uses shell variables, loaded from a local file and from the tracked configuration of the environment. Read the whole runbook before starting. Do the steps in order: the Logging exclusion (step 3) must exist before the service is deployed (step 10), so that no request carrying the token is ever logged.
+Terraform creates the foundations of the project ([terraform-dev.md](terraform-dev.md)); this runbook does the rest. Every command uses shell variables, loaded from a local file and from the tracked configuration of the environment. Read the whole runbook before starting. Do the steps in order: the Logging exclusion (step 3) must exist before the service is deployed (step 10), so that no request carrying the token is ever logged.
 
 ## Variables
 
@@ -27,7 +27,7 @@ The variables of `config/dev/gcp.env`:
 | `REGION` | The region of every regional resource (`europe-west1`) |
 | `BUCKET_NAME` | A globally unique bucket name you choose (used in step 5) |
 | `PIPELINE_BUCKET` | The bucket of the pipeline, see [pipeline.md](pipeline.md) |
-| `BILLING_ACCOUNT` | The billing account of the project, for the budget: only Terraform reads it ([terraform.md](terraform.md)) |
+| `BILLING_ACCOUNT` | The billing account of the project, for the budget: only Terraform reads it ([terraform-dev.md](terraform-dev.md)) |
 | `TEST_USER` | The address of the test user of [`linkcast-ctl verify`](ctl.md#verifying-dev): it belongs to nobody, for example one at `example.com`. Add it only once that command is on `main` |
 | `UI_DOMAIN`, `FEED_DOMAIN`, `ENTRY_DOMAIN` | Optional, in both environments: the [custom domains](ui.md#custom-domains-the-maintainer) of the page, the feed and the entry |
 
@@ -48,7 +48,7 @@ The only angle-bracket placeholders left are in prose, where a value is describe
 
 ## Environments
 
-Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. The foundations of both environments are created with Terraform ([terraform.md](terraform.md)). `prod` has a project of its own, and its services are deployed with [prod-deploy.md](prod-deploy.md). Do not run the commands of this runbook for `prod`.
+Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. The foundations of both environments are created with Terraform ([terraform-dev.md](terraform-dev.md) for `dev`, [terraform.md](terraform.md) for `prod`). `prod` has a project of its own, and its services are deployed with [prod-deploy.md](prod-deploy.md). Do not run the commands of this runbook for `prod`.
 
 ## Choices of the design
 
@@ -57,7 +57,7 @@ Every deployed resource of an environment ends in `-dev` or `-prod`, and its fil
 - One service account for the feed service of each environment, `FEED_SA` in `config/<env>/app.env`. It reads Firestore with the read-only `roles/datastore.viewer`: the users and the links (#260).
 - Every user has a feed token of their own, stored as a hash in Firestore ([users.md](users.md)). The secret `FEED_TOKEN_SECRET` holds only the maintainer's service token, which the service does not read.
 - Cloud Run: minimum 0 and maximum 1 instance, 512 MiB, 1 vCPU, CPU only during requests.
-- Cloud Build is a fallback of step 9 for the first setup, used when Docker cannot push the image, and the build of every run of `gcp-deploy.sh` ("Updating the service"). Only the resources and IAM roles of the foundations ([terraform.md](terraform.md)), and those named here and in [agents-access.md](agents-access.md), are created, with one temporary exception: the bucket of Cloud Build, removed again within step 9 or within each run of the script by the maintainer. The Cloud Build API stays enabled once [agents-access.md](agents-access.md) has been run (its step 3). No service account key is ever created.
+- Cloud Build is a fallback of step 9 for the first setup, used when Docker cannot push the image, and the build of every run of `gcp-deploy.sh` ("Updating the service"). Only the resources and IAM roles of the foundations ([terraform-dev.md](terraform-dev.md)), and those named here and in [agents-access.md](agents-access.md), are created, with one temporary exception: the bucket of Cloud Build, removed again within step 9 or within each run of the script by the maintainer. The Cloud Build API stays enabled once [agents-access.md](agents-access.md) has been run (its step 3). No service account key is ever created.
 
 ## Before you start
 
@@ -81,43 +81,43 @@ Expected: `git check-ignore` prints `config/dev/gcp.env` (it is ignored), then `
 
 ## Step 1: Budget with alerts
 
-Terraform creates it ([terraform.md](terraform.md)): `LinkCast dev`, scoped to the project `<PROJECT_ID>`, with the four alerts above, sent to the billing account administrators. The budget only warns; it does not stop spending.
+Terraform creates it ([terraform-dev.md](terraform-dev.md)): `LinkCast dev`, scoped to the project `<PROJECT_ID>`, with the four alerts above, sent to the billing account administrators. The budget only warns; it does not stop spending.
 
 ## Step 2: Enable the APIs
 
-Terraform enables them ([terraform.md](terraform.md)): Cloud Run, Firestore, Secret Manager, Artifact Registry, Text-to-Speech, Vertex AI and the others of the foundations. Cloud Storage and Logging are already enabled.
+Terraform enables them ([terraform-dev.md](terraform-dev.md)): Cloud Run, Firestore, Secret Manager, Artifact Registry, Text-to-Speech, Vertex AI and the others of the foundations. Cloud Storage and Logging are already enabled.
 
 ## Step 3: Logging exclusion for the request log
 
-Cloud Run's automatic request log records the full address, and so the token. Terraform creates the exclusion `linkcast-request-log`, for the request log of `linkcast-feed-<env>`, before the service exists ([terraform.md](terraform.md)).
+Cloud Run's automatic request log records the full address, and so the token. Terraform creates the exclusion `linkcast-request-log`, for the request log of `linkcast-feed-<env>`, before the service exists ([terraform-dev.md](terraform-dev.md)).
 
 Check, before the first deploy: in the console, Logging, Logs Router, the `_Default` sink lists the exclusion, enabled. The service's own one-line logs (route, status, size, user agent; never the path) are in a different log and are not excluded. If this step is missed and the service has already been used, the token is in the logs: delete it ([users.md](users.md), "A leaked token").
 
 ### Addresses sent to the web page
 
-The bookmark and the iPhone shortcut of the web page ([ui.md](ui.md)) put the address of an article in the URL of a request. Terraform creates a second exclusion, `linkcast-ui-address`, for those requests of `linkcast-ui-<env>` ([terraform.md](terraform.md)). It must exist before the page that reads the address is deployed. The other requests of the page stay in the log.
+The bookmark and the iPhone shortcut of the web page ([ui.md](ui.md)) put the address of an article in the URL of a request. Terraform creates a second exclusion, `linkcast-ui-address`, for those requests of `linkcast-ui-<env>` ([terraform-dev.md](terraform-dev.md)). It must exist before the page that reads the address is deployed. The other requests of the page stay in the log.
 
 Expected: both exclusions are listed on the `_Default` sink, enabled.
 
 ## Step 4: Service account
 
-Terraform creates it ([terraform.md](terraform.md)): the account `FEED_SA`, whose address is `${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com`.
+Terraform creates it ([terraform-dev.md](terraform-dev.md)): the account `FEED_SA`, whose address is `${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com`.
 
 ## Step 5: Bucket
 
-Terraform creates the bucket and grants `FEED_SA` the role `roles/storage.objectViewer` on it, with a condition ([terraform.md](terraform.md)). The bucket is private.
+Terraform creates the bucket and grants `FEED_SA` the role `roles/storage.objectViewer` on it, with a condition ([terraform-dev.md](terraform-dev.md)). The bucket is private.
 
 What the condition allows, exactly. Cloud Storage checks `storage.objects.list` on the bucket, not on the objects, and a condition cannot limit a listing to a prefix. So the first half of the expression lets the account list **the whole bucket**: it can see the names and the metadata (size, dates, checksums) of every object, those under `prod/` too. The second half lets it read the **contents** of the objects under `dev/` only. It cannot read the contents of anything else, and it can write nothing. The service itself lists only its own folder.
 
 ## Step 6: Firestore
 
-Terraform creates the `(default)` database, in Native mode, with delete protection ([terraform.md](terraform.md)). It starts empty. Each project has its own database; IAM does not limit it within the project.
+Terraform creates the `(default)` database, in Native mode, with delete protection ([terraform-dev.md](terraform-dev.md)). It starts empty. Each project has its own database; IAM does not limit it within the project.
 
 The feed service reads the users and the links of Firestore, and never writes: Terraform grants `FEED_SA` the read-only `roles/datastore.viewer` on the project.
 
 ## Step 7: Secret of the maintainer's feed token
 
-Terraform creates the secrets `FEED_TOKEN_SECRET` and `API_SECRET_NAME` empty, with automatic replication ([terraform.md](terraform.md)). The first version of the first one is written by `user add` in step 10. No account of the services reads them. **The replication policy of a secret cannot be changed after the secret is created.**
+Terraform creates the secrets `FEED_TOKEN_SECRET` and `API_SECRET_NAME` empty, with automatic replication ([terraform-dev.md](terraform-dev.md)). The first version of the first one is written by `user add` in step 10. No account of the services reads them. **The replication policy of a secret cannot be changed after the secret is created.**
 
 ## Step 8: Upload the test episode and the cover
 
@@ -137,7 +137,7 @@ Expected: a `Copying file://assets/cover-art/linkcast-cover-3000.png to ...` lin
 
 ## Step 9: Artifact Registry and image
 
-Terraform creates the repository `linkcast` with a cleanup policy that keeps the last 2 images ([terraform.md](terraform.md)). Build and push the image with Docker in the shell (it uses your own login and adds no IAM):
+Terraform creates the repository `linkcast` with a cleanup policy that keeps the last 2 images ([terraform-dev.md](terraform-dev.md)). Build and push the image with Docker in the shell (it uses your own login and adds no IAM):
 
 ```bash
 gcloud auth configure-docker "${REGION}-docker.pkg.dev"
@@ -409,7 +409,7 @@ gcloud storage ls | grep _cloudbuild
 
 The `grep` should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too. If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
 
-Terraform manages the bucket, Firestore, the secret, the repository, the account, the grants, the exclusions and the budget. **Leave Terraform first** ("Going back in `dev`" in [terraform.md](terraform.md)), or the next `apply` creates them again.
+Terraform manages the bucket, Firestore, the secret, the repository, the account, the grants, the exclusions and the budget. **Leave Terraform first** ("Going back in `dev`" in [terraform-dev.md](terraform-dev.md)), or the next `apply` creates them again.
 
 Then, in this order (these lines are for `dev`; for `prod`, see "Going back" in [terraform.md](terraform.md); remove the [pipeline](pipeline.md#pipeline-teardown) first if it was set up):
 

@@ -1,6 +1,6 @@
 # Runbook: the pipeline
 
-This runbook sets up what the core workflow needs in the GCP project, deploys the `dev` environment and checks it. Terraform creates the foundations of both environments ([terraform.md](terraform.md)). The rest here is for `dev`: `prod` has a project of its own. Run the sections in order: the APIs, the bucket and the dataset, the accounts with their grants, the secret, the deploy, the grants that need the deployed services, then the checks. The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from a shell and, for the deploy, from Terminal.app on the Mac. Sessions never run the runbook; worker sessions run `pipeline-deploy.sh` for `dev` only, in agents' mode, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows.
+This runbook sets up what the core workflow needs in the GCP project, deploys the `dev` environment and checks it. Terraform creates the foundations of both environments ([terraform-dev.md](terraform-dev.md) for `dev`, [terraform.md](terraform.md) for `prod`). The rest here is for `dev`: `prod` has a project of its own. Run the sections in order: the APIs, the bucket and the dataset, the accounts with their grants, the secret, the deploy, the grants that need the deployed services, then the checks. The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from a shell and, for the deploy, from Terminal.app on the Mac. Sessions never run the runbook; worker sessions run `pipeline-deploy.sh` for `dev` only, in agents' mode, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows.
 
 **Where the commands run.** In a shell logged in with `gcloud` as the owner of the project: Cloud Shell, or the owner's own terminal (one where `AGENT_ROLE` is empty). It needs the Google Cloud SDK with `gcloud` (its `gcloud storage` commands replace `gsutil`) and `bq`, plus `jq`, and the variables of `config/dev/gcp.env` and `config/dev/app.env` loaded. Cloud Shell has all of these tools. The deploy scripts need the checkout and run in Terminal.app on the Mac.
 
@@ -15,11 +15,11 @@ gcloud config set run/region "$REGION"
 
 ## Pipeline 1: Enable the APIs
 
-Terraform enables them ([terraform.md](terraform.md)): Workflows, BigQuery, Secret Manager, Text-to-Speech, Vertex AI, Cloud Run, Artifact Registry, Firestore and Cloud Build. Text-to-Speech and Vertex AI (Gemini, the rewrite step) are for the real steps of `dev`; Text-to-Speech needs no IAM role.
+Terraform enables them ([terraform-dev.md](terraform-dev.md)): Workflows, BigQuery, Secret Manager, Text-to-Speech, Vertex AI, Cloud Run, Artifact Registry, Firestore and Cloud Build. Text-to-Speech and Vertex AI (Gemini, the rewrite step) are for the real steps of `dev`; Text-to-Speech needs no IAM role.
 
 ## Pipeline 2: Bucket
 
-Terraform creates the private bucket ([terraform.md](terraform.md)). Its files are named `<environment>/<folder>/<link id>.txt`.
+Terraform creates the private bucket ([terraform-dev.md](terraform-dev.md)). Its files are named `<environment>/<folder>/<link id>.txt`.
 
 Its files are working files, so a lifecycle rule, set by Terraform, deletes each object 30 days after it was created.
 
@@ -33,11 +33,11 @@ Expected: one `Delete` rule with `age: 30`, and the soft delete policy with its 
 
 ## Pipeline 3: BigQuery dataset and table
 
-Terraform creates the dataset `linkcast` and the table `step_runs`, with the schema of `src/linkcast/pipeline/step_runs.schema.json` ([terraform.md](terraform.md)).
+Terraform creates the dataset `linkcast` and the table `step_runs`, with the schema of `src/linkcast/pipeline/step_runs.schema.json` ([terraform-dev.md](terraform-dev.md)).
 
 ## Pipeline 4: Service accounts and grants
 
-Three accounts for each environment, no keys. Terraform creates them, `ENTRY_SA`, `WORKFLOW_SA` and `STEP_SA`, with these grants and nothing else ([terraform.md](terraform.md)):
+Three accounts for each environment, no keys. Terraform creates them, `ENTRY_SA`, `WORKFLOW_SA` and `STEP_SA`, with these grants and nothing else ([terraform-dev.md](terraform-dev.md)):
 
 | Account | Role | On |
 |---|---|---|
@@ -88,7 +88,7 @@ Expected: the service deleted. The old files `abstract/<link id>.txt` also stay 
 
 ## Pipeline 5: The API secret (#3)
 
-The entry is public and checks the token of the user by its hash in Firestore ([users.md](users.md)): it reads no secret. The secret `API_SECRET_NAME`, one per environment, holds the maintainer's sending service token, which no service reads: the local file of `send-link.sh` holds its value ([digest-sender.md](digest-sender.md)). Terraform creates it empty, with automatic replication ([terraform.md](terraform.md)): `./linkcast-ctl.sh user add --service-tokens` writes its first version.
+The entry is public and checks the token of the user by its hash in Firestore ([users.md](users.md)): it reads no secret. The secret `API_SECRET_NAME`, one per environment, holds the maintainer's sending service token, which no service reads: the local file of `send-link.sh` holds its value ([digest-sender.md](digest-sender.md)). Terraform creates it empty, with automatic replication ([terraform-dev.md](terraform-dev.md)): `./linkcast-ctl.sh user add --service-tokens` writes its first version.
 
 The secret only lets a caller add and retry links of the maintainer. Its value is never written in the repository and never printed.
 
@@ -167,7 +167,7 @@ Expected: `202` and the execution id. Within a few minutes:
 
 ## Pipeline teardown
 
-Only if you want to remove the pipeline. Terraform manages the dataset, the bucket, the secret, the accounts, their grants and the APIs: remove them from the module with a PR first, or leave Terraform ("Going back in `dev`" in [terraform.md](terraform.md)). Otherwise the next `apply` creates them again. The lines are for `dev`; for `prod`, see "Going back" in [terraform.md](terraform.md):
+Only if you want to remove the pipeline. Terraform manages the dataset, the bucket, the secret, the accounts, their grants and the APIs: remove them from the module with a PR first, or leave Terraform ("Going back in `dev`" in [terraform-dev.md](terraform-dev.md)). Otherwise the next `apply` creates them again. The lines are for `dev`; for `prod`, see "Going back" in [terraform.md](terraform.md):
 
 ```bash
 for step in extraction rewrite audio mp3 feed; do

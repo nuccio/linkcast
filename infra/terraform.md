@@ -1,6 +1,10 @@
-# Runbook: the GCP projects with Terraform
+# Runbook: the `prod` project with Terraform
 
-Each environment has a GCP project of its own (#274). Its foundations are described once, in the module `infra/terraform/foundations/`: APIs, buckets, Firestore, BigQuery, Artifact Registry, service accounts and their grants, two secrets with no value, two log exclusions and a budget. It creates no service. `prod` was created with it (#276). `dev` existed before: it is [imported](#dev-import-what-exists), not created again (#345). A change reaches [`dev` first, then `prod`](#changing-the-foundations). Terraform also creates the site and the domains of [the website](website.md) (#291), in `prod` only.
+**For `dev`, open [terraform-dev.md](terraform-dev.md).**
+
+This is the runbook of `prod` and of what the two environments share: the module, the states, [Changing the foundations](#changing-the-foundations) and [Changing a version](#changing-a-version).
+
+Each environment has a GCP project of its own (#274). Its foundations are described once, in the module `infra/terraform/foundations/`: APIs, buckets, Firestore, BigQuery, Artifact Registry, service accounts and their grants, two secrets with no value, two log exclusions and a budget. It creates no service. `prod` was created with it (#276). `dev` existed before: it was [imported](terraform-dev.md), not created again (#345). A change reaches [`dev` first, then `prod`](#changing-the-foundations). Terraform also creates the site and the domains of [the website](website.md) (#291), in `prod` only.
 
 **Only the maintainer runs it**, from their own terminal, logged in with `gcloud` as the owner of the project. Sessions only format and validate the code. They never run `plan` or `apply`.
 
@@ -249,6 +253,8 @@ What was created stays, and the state records it. Repeat blocks 3 and 4 of "Crea
 
 ## Going back
 
+**The blocks of this section delete the project. They are never part of a normal run.**
+
 - **A small mistake:** a PR corrects the code, then blocks 3 and 4. The buckets and Firestore refuse to be deleted.
 - **Everything, while `prod` is empty:** delete the project. It also removes the state. First load the values of `prod` and look at the id:
 
@@ -273,252 +279,15 @@ What was created stays, and the state records it. Repeat blocks 3 and 4 of "Crea
   Then link the billing account again. A fresh start needs a new id. Delete the budget by hand in the console: it belongs to the billing account, not to the project.
 - **A damaged state:** the bucket keeps the earlier versions.
 
-## `dev`: import what exists
-
-Once, for #345. `imports.tf` tells Terraform which 16 resources exist already. The 13 APIs and the 15 grants are added: enabling an enabled API, or adding a grant that exists, changes nothing. The budget is new. No data, address, token or connector changes. The account of the worker sessions and its grants stay out of Terraform ([agents-access.md](agents-access.md)).
-
-**Use a new Terminal window.** Steps 1 to 8 come before the merge of the PR.
-
-### 1. Prepare the local file
-
-Terraform reads `config/dev/gcp.env` too, so every value needs double quotes. This prints the names of the lines to correct, never a value:
-
-```bash
-cd ~/Dev/LinkCast
-git switch main && git pull --ff-only
-git check-ignore config/dev/gcp.env
-awk -F= '!/^[[:space:]]*(#.*)?$/ && !/^[A-Z_]+="[^"]*"$/ { print "line " NR ": " (NF > 1 ? $1 : "not NAME=value") }' config/dev/gcp.env
-```
-
-Expected: `config/dev/gcp.env`, then one line for each value to quote. Correct them in an editor, as `NAME="value"`, and run the last command again until it prints nothing. Go back: not needed, the scripts accept both forms.
-
-### 2. Load the values
-
-```bash
-set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
-echo "$PROJECT_ID"
-```
-
-Expected: the id of `dev`. Compare it with the console. **If it is another id, or empty, stop.**
-
-### 3. Enable the APIs
-
-The 13 APIs of `foundations/apis.tf`, and the two that Terraform needs to start. Free. Those already enabled are not affected.
-
-```bash
-gcloud services enable aiplatform.googleapis.com artifactregistry.googleapis.com bigquery.googleapis.com billingbudgets.googleapis.com cloudbuild.googleapis.com firestore.googleapis.com iam.googleapis.com iap.googleapis.com run.googleapis.com secretmanager.googleapis.com texttospeech.googleapis.com workflowexecutions.googleapis.com workflows.googleapis.com cloudresourcemanager.googleapis.com cloudbilling.googleapis.com --project "$PROJECT_ID"
-```
-
-Expected: `finished successfully`. Go back: not needed.
-
-### 4. Add the billing account to the file
-
-It takes the account that the project of `dev` is linked to.
-
-```bash
-[ -z "$(tail -c 1 config/dev/gcp.env)" ] || echo >> config/dev/gcp.env
-grep -q '^BILLING_ACCOUNT=' config/dev/gcp.env || printf 'BILLING_ACCOUNT="%s"\n' "$(gcloud billing projects describe "$PROJECT_ID" --format='value(billingAccountName.basename())' --billing-project "$PROJECT_ID")" >> config/dev/gcp.env
-set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
-grep '^BILLING_ACCOUNT=' config/dev/gcp.env
-```
-
-Expected: `BILLING_ACCOUNT=` with three groups of six characters, for your terminal only. If it is empty, type it in the file and load it again with the line that starts with `set -a`.
-
-### 5. Create the state bucket
-
-Less than a cent per month. Its location cannot change.
-
-```bash
-gcloud storage buckets create "gs://${PROJECT_ID}-tfstate" --project "$PROJECT_ID" --location="$REGION" --uniform-bucket-level-access --public-access-prevention
-gcloud storage buckets update "gs://${PROJECT_ID}-tfstate" --versioning
-gcloud storage buckets describe "gs://${PROJECT_ID}-tfstate" | grep -i -E 'versioning|public_access|uniform'
-```
-
-Expected: versioning and uniform access `true`, public access prevention `enforced`. Go back: the bucket can stay.
-
-Terraform must be installed: [step 9](#9-install-terraform) of `prod`.
-
-### 6. Compare the grants and the APIs
-
-These commands only read. None prints an id.
-
-The project roles of the six accounts:
-
-```bash
-for sa in "$FEED_SA" "$STEP_SA" "$WORKFLOW_SA" "$ENTRY_SA" "$UI_SA" "$UI_API_SA"; do
-  gcloud projects get-iam-policy "$PROJECT_ID" --flatten="bindings[].members" --filter="bindings.members:serviceAccount:${sa}@${PROJECT_ID}.iam.gserviceaccount.com" --format="value(bindings.role)" | sed "s/^/$sa /"
-done
-```
-
-Expected, these 7:
-
-| Account | Role |
-|---|---|
-| `FEED_SA` | `roles/datastore.viewer` |
-| `ENTRY_SA` | `roles/workflows.invoker` |
-| `ENTRY_SA` | `roles/datastore.user` |
-| `WORKFLOW_SA` | `roles/datastore.user` |
-| `STEP_SA` | `roles/aiplatform.user` |
-| `STEP_SA` | `roles/datastore.viewer` |
-| `UI_API_SA` | `roles/datastore.user` |
-
-The grants on the two buckets:
-
-```bash
-gcloud storage buckets get-iam-policy "gs://$BUCKET_NAME" --flatten="bindings[].members" --filter="bindings.members:serviceAccount:linkcast-" --format="value(bindings.members,bindings.role,bindings.condition.title)" | sed 's/@[^[:space:]]*//'
-gcloud storage buckets get-iam-policy "gs://$PIPELINE_BUCKET" --flatten="bindings[].members" --filter="bindings.members:serviceAccount:linkcast-" --format="value(bindings.members,bindings.role,bindings.condition.title)" | sed 's/@[^[:space:]]*//'
-```
-
-Expected, these 7, each with its condition title:
-
-| Bucket | Account | Role | Title |
-|---|---|---|---|
-| Feed | `FEED_SA` | `roles/storage.objectViewer` | the name of `FEED_SA` |
-| Feed | `STEP_SA` | `roles/storage.objectUser` | `linkcast-dev-folder` |
-| Feed | `UI_API_SA` | `roles/storage.objectUser` | `linkcast-ui-dev-folder` |
-| Feed | `UI_API_SA` | `roles/storage.objectViewer` | `linkcast-ui-welcome-folder` |
-| Pipeline | `WORKFLOW_SA` | `roles/storage.objectUser` | `linkcast-dev-folder` |
-| Pipeline | `STEP_SA` | `roles/storage.objectUser` | `linkcast-dev-folder` |
-| Pipeline | `UI_API_SA` | `roles/storage.objectUser` | `linkcast-ui-dev-folder` |
-
-The 15th grant, `roles/bigquery.dataEditor` of `WORKFLOW_SA` on the dataset: check it as in "Pipeline 4" of [pipeline.md](pipeline.md). Expected: the workflow account in `access`, with role `WRITER` or `roles/bigquery.dataEditor`.
-
-The enabled APIs:
-
-```bash
-gcloud services list --enabled --project "$PROJECT_ID" --format="value(config.name)" | sort
-```
-
-Expected: the 13 of step 3, `cloudresourcemanager`, `cloudbilling`, `speech`, and those that Google enables by default or as dependencies (such as `logging`, `storage` or `serviceusage`).
-
-The grants of `AGENT_SA` on the buckets are expected: they belong to [agents-access.md](agents-access.md). `roles/cloudtranslate.user` and `translate.googleapis.com` are known leftovers ([Removed steps](pipeline.md#removed-steps-optional-removal)). Remove any other extra with its runbook, or note it with its reason. A missing grant is added by the `apply`.
-
-### 7. Read the first plan
-
-From the branch of the PR. `plan` only reads.
-
-```bash
-git status --short
-git fetch origin && git switch --detach origin/issue/345/impl-1
-set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
-echo "$PROJECT_ID"
-cd infra/terraform/dev
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform init -backend-config="bucket=${PROJECT_ID}-tfstate"
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=../../../config/dev/gcp.env -out=dev.tfplan
-```
-
-Expected: `git status --short` prints nothing, and the plan ends with `Plan: 16 to import, 29 to add, N to change, 0 to destroy.`, with N at most 16. These may change:
-
-- [ ] `display_name` of five service accounts. Only a label.
-- [ ] `filter` of the two log exclusions, in place. The request log one then names only `linkcast-feed-dev`.
-- [ ] `delete_protection_state` of Firestore.
-- [ ] Settings that only Terraform keeps, such as `deletion_policy`, `deletion_protection`, `force_destroy`, `delete_contents_on_destroy` and `terraform_labels`.
-
-**Stop** on any other attribute, on `must be replaced` or on any destroy. Go back: `rm dev.tfplan`.
-
-### 8. Report to the session
-
-This prints only the names of what changes:
-
-```bash
-terraform show -json dev.tfplan | jq -r '.resource_changes[] | select(.change.actions != ["no-op"] and .change.actions != ["create"] and .change.actions != ["read"]) | .address + " " + (.change.actions | join(",")) + ": " + (.change | [((.before // {} | to_entries) - (.after // {} | to_entries))[].key, ((.after // {} | to_entries) - (.before // {} | to_entries))[].key] | unique | join(" "))'
-```
-
-Send the session the `Plan:` line and these lines. Never send the plan itself. Then:
-
-```bash
-rm dev.tfplan
-cd ~/Dev/LinkCast
-git switch main
-```
-
-### 9. Apply, after the merge
-
-```bash
-cd ~/Dev/LinkCast
-git switch main && git pull --ff-only
-git status --short
-set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
-echo "$PROJECT_ID"
-cd infra/terraform/dev
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform init -backend-config="bucket=${PROJECT_ID}-tfstate"
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=../../../config/dev/gcp.env -out=dev.tfplan
-```
-
-Expected: the plan of step 7. If it differs, stop. Then:
-
-```bash
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform apply dev.tfplan
-```
-
-Expected: `Apply complete! Resources: 16 imported, 29 added, N changed, 0 destroyed.` If it stops, see [If the `apply` stops](#if-the-apply-stops), with `dev` in place of `prod`.
-
-```bash
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=../../../config/dev/gcp.env
-rm -f dev.tfplan
-```
-
-Expected: `No changes. Your infrastructure matches the configuration.` Close the window.
-
-### 10. Check `prod`
-
-In a new window:
-
-```bash
-cd ~/Dev/LinkCast
-set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
-echo "$PROJECT_ID"
-cd infra/terraform/prod
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform init -backend-config="bucket=${PROJECT_ID}-tfstate"
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=../../../config/prod/gcp.env
-```
-
-Expected: `No changes.` Close the window.
-
-### 11. Delete the old budget
-
-In the console: Billing, Budgets & alerts. Delete the budget of the `dev` project that was made by hand, 5 USD. Keep `LinkCast dev` and `LinkCast prod`. Go back: create it again in the console.
-
-Then tell the session, which runs `./linkcast-ctl.sh verify --env dev`.
-
-### Going back in `dev`
-
-- **Before the `apply`:** `rm dev.tfplan`. Only the APIs of step 3 and the state bucket were added.
-- **If the `apply` stops halfway:** what was done stays in the state. A new `plan` holds only what is missing.
-- **After the `apply`:** a PR corrects the code, then `plan` and `apply`. To undo at once, use a new Terminal window and load the values of `dev`. **Terraform sets them again at the next `apply`**, so the PR is still needed.
-
-  ```bash
-  cd ~/Dev/LinkCast
-  set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
-  echo "$PROJECT_ID"
-  ```
-
-  Expected: the id of `dev`. **If it is another id, or empty, stop:** the next commands would change that project. Only then:
-
-  ```bash
-  gcloud firestore databases update --database='(default)' --no-delete-protection --project "$PROJECT_ID"
-  gcloud logging sinks update _Default --project "$PROJECT_ID" --update-exclusion="name=linkcast-request-log,filter=resource.type=\"cloud_run_revision\" resource.labels.service_name=(\"linkcast\" OR \"linkcast-feed-dev\" OR \"linkcast-feed-prod\") logName=\"projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests\""
-  gcloud logging sinks update _Default --project "$PROJECT_ID" --update-exclusion="name=linkcast-ui-address,filter=resource.type=\"cloud_run_revision\" resource.labels.service_name=\"linkcast-ui-dev\" logName=\"projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests\" httpRequest.requestUrl=~\"url(=|%3D)\""
-  ```
-
-- **To leave Terraform:** stop using it, and delete the state objects in `<project id>-tfstate`. The resources stay. **Never run `terraform destroy`.**
-- The buckets and Firestore refuse to be deleted.
-
 ## Changing the foundations
 
 A change is made once, in `infra/terraform/foundations/`.
 
-1. After the merge, run `plan` and `apply` in `infra/terraform/dev`, as in step 9 above.
+1. After the merge, run `plan` and `apply` in `infra/terraform/dev`, as in steps 7 and 8 of [terraform-dev.md](terraform-dev.md#7-read-the-plan).
 2. Check `dev`: a second `plan` says `No changes`, and `linkcast-ctl verify --env dev` passes.
 3. Only then run `plan` and `apply` in `infra/terraform/prod` ("Create the resources").
 
 The counts in this runbook are for the first run: read each plan.
-
-## A new `dev` project
-
-A new project has nothing to import. **Remove `infra/terraform/dev/imports.tf` first**, or the `plan` stops. Remove it with a PR, which also changes its test in `tests/test_terraform.py`: a local removal leaves the checkout dirty, and the deploy scripts refuse it.
-
-Then follow the steps of `prod`, with `dev` in place of `prod` in the paths. Instead of step 2, copy `config/dev/gcp.example.env` to `config/dev/gcp.env` and fill it in. `dev` has no website: the plan says `45 to add`. Then do what Terraform does not: [setup.md](setup.md), [pipeline.md](pipeline.md), [ui.md](ui.md) and [agents-access.md](agents-access.md).
 
 ## Changing a version
 

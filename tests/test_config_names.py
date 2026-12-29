@@ -314,7 +314,7 @@ def assigned_in(body: str) -> set[str]:
 
 
 @pytest.mark.parametrize(
-    "name", ["setup", "pipeline", "digest-sender", "digest-connector", "ctl", "agents-access", "ui", "terraform"]
+    "name", ["setup", "pipeline", "digest-sender", "digest-connector", "ctl", "agents-access", "ui", "terraform", "terraform-dev"]
 )
 def test_every_variable_a_runbook_uses_is_defined(name):
     body = read(REPO_ROOT / "infra" / f"{name}.md")

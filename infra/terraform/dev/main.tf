@@ -1,4 +1,4 @@
-# The GCP project of dev. The runbook is infra/terraform.md: only the
+# The GCP project of dev. The runbook is infra/terraform-dev.md: only the
 # maintainer runs plan and apply.
 
 terraform {

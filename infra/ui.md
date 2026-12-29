@@ -10,7 +10,7 @@ set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
 
 ## Round 1: the maintainer, after the merge
 
-Terraform enables IAP and creates the accounts `UI_SA` and `UI_API_SA` with the roles below ([terraform.md](terraform.md)). The Cloud Resource Manager API, which `gcloud iap web` needs, is enabled by hand for Terraform. If it is off:
+Terraform enables IAP and creates the accounts `UI_SA` and `UI_API_SA` with the roles below ([terraform-dev.md](terraform-dev.md)). The Cloud Resource Manager API, which `gcloud iap web` needs, is enabled by hand for Terraform. If it is off:
 
 ```bash
 gcloud services enable cloudresourcemanager.googleapis.com --project "$PROJECT_ID"
@@ -174,7 +174,7 @@ If the field is empty, the address was not an `http` or `https` one. A very long
 
 ## Rollback: the maintainer
 
-The pipeline works without the page. Terraform manages the accounts, their grants and the exclusion: remove them from the module with a PR first, or leave Terraform ([terraform.md](terraform.md)), or the next `apply` creates them again. Delete the bookmark and the shortcut, remove the services, the grants, then the accounts:
+The pipeline works without the page. Terraform manages the accounts, their grants and the exclusion: remove them from the module with a PR first, or leave Terraform ([terraform-dev.md](terraform-dev.md)), or the next `apply` creates them again. Delete the bookmark and the shortcut, remove the services, the grants, then the accounts:
 
 ```bash
 gcloud run services delete linkcast-ui-dev --region="$REGION" --project "$PROJECT_ID"
