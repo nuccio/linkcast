@@ -166,8 +166,8 @@ ADAPTATION = (
     "content: this is not a summary. Keep every claim, figure, name and condition, and every step of the reasoning, "
     "down to the last part of the article. Where the article gives a figure, give that figure and what it measures, "
     "not a sentence that says something improves or is confirmed. When you are below the maximum, do not leave out a "
-    "fact to be shorter. Leave out repetitions, examples that show the same thing twice, digressions, and what is not part of the subject, "
-    "such as thanks, invitations to subscribe and lists of links. From a table take only the figures that matter to "
+    "fact to be shorter. Leave out repetitions, examples that show the same thing twice, digressions, and what is "
+    "not part of the subject, such as thanks, invitations to subscribe and lists of links. From a table take only the figures that matter to "
     "the article. Do not announce what comes next, do not comment and do not add a conclusion. At most {max} words."
 )
 # The technical part of "key_result" for a short article, which has no "results".
@@ -205,7 +205,8 @@ SCHEMA = {
     },
     "required": ["fields"],
 }
-# The adaptation request alone asks for exactly its fields: the model added or repeated one, and parse() refused it.
+# Without it, parse() refused 5 of 46 answers to this request in the comparison: not exactly these
+# two fields, or not valid JSON. With it, none of 42.
 ADAPTATION_SCHEMA = copy.deepcopy(SCHEMA)
 ADAPTATION_SCHEMA["properties"]["fields"] |= {"minItems": 2, "maxItems": 2}
 ADAPTATION_SCHEMA["properties"]["fields"]["items"]["properties"]["name"]["enum"] = NAMES["adaptation"]
