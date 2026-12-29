@@ -181,7 +181,7 @@ The script needs a clean tree and `HEAD` at the pushed commit of the branch, whi
 
 ### Which commit dev runs
 
-These two commands print no project id and no address:
+The values these two commands list hold no project id and no address. `gcloud` also prints, on standard error, a warning about impersonation with the address of the agents' account, which holds the project id. Leave that line out of anything pasted on GitHub.
 
 ```bash
 gcloud run services list --format='value(metadata.name,spec.template.spec.containers[0].image.basename(),metadata.labels.commit)'
@@ -247,6 +247,7 @@ A `FAILED` line goes back to a fix and a new review.
 To deploy `main` from a worktree:
 
 ```bash
+git fetch origin
 git switch --detach origin/main
 ```
 
