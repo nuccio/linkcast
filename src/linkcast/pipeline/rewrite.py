@@ -44,7 +44,7 @@ import httpx2
 from google.api_core import exceptions as google_exceptions
 
 from linkcast.pipeline import sections
-from linkcast.pipeline.clean import CODE, TABLE, Block, strip_addresses
+from linkcast.pipeline.clean import CODE, TABLE, Block, plain_text, strip_addresses
 from linkcast.pipeline.entry import users
 from linkcast.pipeline.settings import MODEL_ID, read_model
 from linkcast.pipeline.step import StepError, api_error
@@ -53,12 +53,14 @@ from linkcast.pipeline.step import create_app as _create_app
 STEP = "rewrite"
 SETTING = "rewrite_model"
 LOCATION = "global"
-PROMPT_VERSION = 2  # a label for people, to compare two versions of the prompts
+PROMPT_VERSION = 3  # a label for people, to compare two versions of the prompts
 MAX_OUTPUT_TOKENS = 8192  # an answer is a few hundred tokens; the rest is thinking
 # 7 requests of 60 seconds are 420 seconds, inside the 540 of the step.
 REQUEST_TIMEOUT_MS = 60_000
-CEILING = 1000  # words of the episode, the opening included; above it the metadata says so, the text is never cut
+CEILING = 1300  # words of the episode, the opening included; above it the metadata says so, the text is never cut
 FULL_ARTICLE_WORDS = 760  # an article with fewer words gets lower maxima
+BODY_GROWTH_PERCENT = 40  # the body maximum grows by this share of the words of prose above FULL_ARTICLE_WORDS
+BODY_CEILING = 1200  # the most the body maximum grows to
 MAX_CODE_CHARS = 600
 MAX_TABLE_CHARS = 4000
 MAX_TITLE_CHARS = 300
@@ -97,7 +99,9 @@ Voice:
 - Apostrophes and accents are not punctuation. They are part of the spelling of Italian words, so always write them, as in "l'unico", "dell'azienda", "un'idea", "\u00e8", "pi\u00f9", "capacit\u00e0". An apostrophe that joins two words has no space after it.
 - Write figures and units in words, as they are spoken, for example "tre virgola cinque per cento" or "dieci chilometri", and keep their exact value. Numbers that are part of a name stay as in the name.
 - Explain an acronym the first time, when the article explains it.
-- Do not mention the article as an object. No "this article", "figure three", "the table", "as seen above". Say directly what the figure, the table or the code shows."""
+- Do not mention the article as an object. No "this article", "figure three", "the table", "as seen above". Say directly what the table shows.
+- Never read code aloud. Say in one sentence at most what it does, and only when that helps to understand the article. Otherwise leave it out.
+- A line that begins with CAPTION is the caption or the text of an image that you cannot see. Never describe the image. Use that line only for a fact that the rest of the article does not give."""
 
 HOW_TO_WORK = """\
 HOW TO WORK
@@ -165,10 +169,22 @@ def words(text: str) -> int:
     return len(text.split())
 
 
-def maxima(article_words: int) -> dict[str, int]:
-    """The maximum words of each field; the fields of the body are lowered in proportion for a short article."""
+def maxima(article_words: int, prose_words: int) -> dict[str, int]:
+    """The maximum words of each field.
+
+    With more than ``FULL_ARTICLE_WORDS`` words of prose (no code, tables or captions) the fields of
+    the body are raised in proportion, up to ``BODY_CEILING`` words in all. Otherwise they are lowered
+    in proportion for an article of fewer than ``FULL_ARTICLE_WORDS`` words, code and captions included.
+    """
     result = dict(sections.MAXIMA)
-    if article_words < FULL_ARTICLE_WORDS:
+    if prose_words > FULL_ARTICLE_WORDS:
+        growth = (prose_words - FULL_ARTICLE_WORDS) * BODY_GROWTH_PERCENT // 100
+        body = min(BODY_CEILING, FULL_ARTICLE_WORDS + growth)
+        total = sum(sections.MAXIMA[name] for name in BODY)
+        for name in BODY:
+            # sections.MAXIMA * body / total, rounded half up to the nearest ten
+            result[name] = (sections.MAXIMA[name] * body + 5 * total) // (10 * total) * 10
+    elif article_words < FULL_ARTICLE_WORDS:
         for name in BODY:
             # sections.MAXIMA * words / 760, rounded up to the next ten, never below ten
             result[name] = max(10, -(-sections.MAXIMA[name] * article_words // (FULL_ARTICLE_WORDS * 10)) * 10)
@@ -387,7 +403,7 @@ def run(ctx, client, db, default_model: str) -> bytes:
     source_title = lines[1].strip() if len(lines) > 1 else ""
     model = read_model(db, ctx.environment, default_model, SETTING)
     article_words = sum(words(b.text) for b in blocks)
-    limits = maxima(article_words)
+    limits = maxima(article_words, words(plain_text(blocks)))
     texts = user_texts(ctx, db)
     prefix = "\n\n".join([article_text(source_title, load_source(ctx), blocks), RULES, HOW_TO_WORK])
     chain = Chain(ctx, client, model, texts, prefix)

@@ -207,10 +207,10 @@ DEFAULTS = sections.texts_for(None, None)
 
 # The SHA-256 of the whole text of every prompt. A change to a prompt changes the hash: update it here and
 # raise PROMPT_VERSION in the same PR.
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 PROMPT_HASHES = {
     "SYSTEM_INSTRUCTION": "2aa3221e78a9ecdbc70f298ee3e0074c4f49885114c5691e89c74192637b29d9",
-    "RULES": "005ad581a4b53b0a867b0c1144b7b799912d462452145e93dd0f467237d51e72",
+    "RULES": "8e35c74a76c4bafe88864c97b4b6bd45523c2238cf47964e7fe1c331abd1d34e",
     "HOW_TO_WORK": "55b830365b5298212baf7526ad783291cd31899afff2303e01793a15244fd899",
     "context_goals": "7474773d1eff94aec71ed0e0dbc830a6682fc6907920b4010dce3716cbb4bb42",
     "approach": "c36be82f2df4f71ed89eb3c42efbcd5c37002ce750d9bc377f5665ee98226a63",
@@ -248,25 +248,26 @@ def test_apostrophes_and_accents_are_spelling_and_the_last_check_asks_for_them()
     )
 
 
-# The SHA-256 of the seven requests of a chain with no customized section: as before #305, plus the two sentences of #320.
+# The SHA-256 of the seven requests of a chain with no customized section: as before #305, plus the two sentences of #320
+# and the writing rules of #340.
 REQUEST_HASHES = {
     800: [
-        "b868b4bc3eaccb56cc11d13e5950a203c641b745300311195feb6438bd709448",
-        "8f87478be05c1c116b82d31f1b7927444f70884582b6325d97271e70692378e6",
-        "f58ef2292716492f780ea561e6038042636018991ff31cc9babafe2cc5c3d5c1",
-        "4334a4c83394845e310e2975ff6e43518adf1cea392e9fc53edf6c3c4fdeb290",
-        "e291cf833c035de65f87e60a65c6e30ba537f0c45c63347ab4be1b536021230b",
-        "aebc4467d070ea4d86d69e95cd298b04e2e02adcf968d237ec15e06c15738192",
-        "bf4bc065ac23395b37701e0edf506056d67f59e64d9c2e383ce0d54ad68b2544",
+        "513de094629dc1e7cfd46714ac7a0d3646c6491287c23ca4352e541d7e35908d",
+        "950fda91952cdb38d468733ce6b518815bd770dba91afbd7463990ad6e279b18",
+        "4b0684781505e76135092c7a5aa0849ed1aae82f1f0bb0fa536a884be4855c78",
+        "a0dc49e76f5de8dbf434fc69af94fc70d3f9e7392fbb1c0ac8fe814d07ab1eb6",
+        "e8abba77677415b390ded52dcf60ec42301c10336da9ffd4ec614df5335dbb2b",
+        "8c0273f2525e8a70e620dcb49ae4d337f92e14cd5eacccbcbcee6dc5c365ba4e",
+        "c2612f79e9c56f38235ec372971e46bb3e6e79962c55892b5ad094803da2f18f",
     ],
     200: [
-        "19ac574f70aa491bf7bcd155f0cd0b430fb3f2afddcd997eae2314e7915f34de",
-        "8df1fd55bb369c5c8f1e790c6215a965d185357fbc58d76e1fc1605a57aecf97",
-        "9967de07596505e49b0fca8129930cc5c3731508696410678c97f46500011050",
-        "d521c7cc41bb8039f6d351988fbec9b7917718292aae2407f211ebbc4d777484",
-        "6f222856b06f4ce763917bef8d71f195bb3cd4b9f0978a57bd7ced1617f8a484",
-        "4ddcbb796cd07e6789cf523d4263b72790ec311a74dbdeda06a15b08e2997a6f",
-        "6b38121e87764a309f7319e936a51552620b5f3c86f963c937ba67ff26d51a1d",
+        "c70708082f18476d87b27c2598de3d166d6166e24da4f0fead104927eea79afd",
+        "4c8d08685bd30dec4b8b078747f0a52374b6b0f43f0d8aac349d56baad0ba5da",
+        "9ecd06a4df4265a69080d9f75e7d95622ac29619d570f064d0a8a36626bad086",
+        "fb8e346b0adba12fd91b9a7b01ac2f1dd8649ce2cc34c3591e34700c87346481",
+        "9b362975191920e90aaa337771050571287860bc2bd878f0512515a2c88d76b4",
+        "57d3a69766ad536af6f9741417998a4a5c47c58c15c504089530d67df15bdbd3",
+        "6ddbf36f981b5d91964c265a5eba6d007b6c96cbefbe1872aa9e5a229a730c30",
     ],
 }
 
@@ -561,11 +562,78 @@ def test_a_short_article_goes_through_the_same_chain_with_the_maxima_lowered_in_
     assert "At most 20 words." in gemini.calls[6]["contents"] and "At most 33 words." in gemini.calls[6]["contents"]
 
 
-def test_the_maxima_function():
-    assert rewrite.maxima(760)["approach"] == 210 and rewrite.maxima(5000)["approach"] == 210
-    assert rewrite.maxima(506)["approach"] == 140
-    assert rewrite.maxima(10)["approach"] == 10 and rewrite.maxima(0)["approach"] == 10
-    assert rewrite.maxima(506)["who"] == 20
+def test_the_maxima_function_for_a_short_article_uses_all_its_words():
+    assert rewrite.maxima(506, 506)["approach"] == 140
+    assert rewrite.maxima(506, 100)["approach"] == 140
+    assert rewrite.maxima(10, 10)["approach"] == 10 and rewrite.maxima(0, 0)["approach"] == 10
+    assert rewrite.maxima(506, 506)["who"] == 20
+    assert rewrite.maxima(5000, 760) == sections.MAXIMA
+
+
+# ---- a long article ------------------------------------------------------------------------------
+
+
+def body_maxima(prose_words):
+    return [rewrite.maxima(prose_words, prose_words)[name] for name in BODY_NAMES]
+
+
+@pytest.mark.parametrize(
+    "prose_words, expected",
+    [
+        (760, [120, 210, 130, 160, 80, 60]),
+        (1000, [140, 240, 150, 180, 90, 70]),  # 856 words of body
+        (1500, [170, 290, 180, 220, 110, 80]),  # 1,056
+        (1860, [190, 330, 210, 250, 130, 90]),  # 1,200, the ceiling
+        (8000, [190, 330, 210, 250, 130, 90]),
+    ],
+)
+def test_the_body_maxima_grow_with_the_prose_in_the_same_proportions_up_to_the_ceiling(prose_words, expected):
+    assert body_maxima(prose_words) == expected
+    assert {name: rewrite.maxima(prose_words, prose_words)[name] for name in ["title", *OPENING_NAMES]} == {
+        name: sections.MAXIMA[name] for name in ["title", *OPENING_NAMES]
+    }
+
+
+def test_the_ceiling_of_the_body_is_shared_whole():
+    assert sum(body_maxima(1860)) == rewrite.BODY_CEILING == 1200
+
+
+def test_the_growth_and_the_ceiling_are_read_at_call_time(monkeypatch):
+    monkeypatch.setattr(rewrite, "BODY_GROWTH_PERCENT", 100)
+    monkeypatch.setattr(rewrite, "BODY_CEILING", 1520)
+    assert body_maxima(5000) == [240, 420, 260, 320, 160, 120]
+
+
+def requested_maxima(blocks):
+    gemini = FakeGemini()
+    run(context(blocks), gemini)
+    return [int(c["contents"].rstrip(".").rsplit(" ", 2)[-2]) for c in gemini.calls[:6]]
+
+
+NOT_PROSE = [Block(kind, " ".join(["word"] * 2000)) for kind in ("code", "table", "caption")]
+
+
+def test_code_tables_and_captions_do_not_raise_the_maxima_of_a_long_article():
+    assert requested_maxima(article(1000)) == requested_maxima(article(1000) + NOT_PROSE) == body_maxima(1002)
+
+
+def test_up_to_760_words_of_prose_code_tables_and_captions_still_count():
+    assert requested_maxima(article(504)) == [80, 140, 90, 110, 60, 40]
+    assert requested_maxima(article(504) + NOT_PROSE) == [120, 210, 130, 160, 80, 60]
+
+
+def test_the_rules_say_how_to_treat_code_and_captions():
+    gemini = FakeGemini()
+    run(context(), gemini)
+    first = gemini.calls[0]["contents"]
+    assert (
+        "Say directly what the table shows.\n"
+        "- Never read code aloud. Say in one sentence at most what it does, and only when that helps to understand "
+        "the article. Otherwise leave it out.\n"
+        "- A line that begins with CAPTION is the caption or the text of an image that you cannot see. Never describe "
+        "the image. Use that line only for a fact that the rest of the article does not give."
+    ) in first
+    assert "or the code shows" not in first
 
 
 # ---- the ceiling ----------------------------------------------------------------------------------
@@ -584,7 +652,8 @@ def body_of(total):
 
 
 def test_a_long_body_is_kept_whole_with_seven_requests_and_over_the_ceiling_is_recorded():
-    for total, over in ((900, False), (1100, True)):
+    opening = sum(rewrite.words(TEXTS[name]) for name in OPENING_NAMES)
+    for total, over in ((1300 - opening, False), (1301 - opening, True)):
         ctx = context()
         gemini = FakeGemini(*chain(**body_of(total)))
         out = run(ctx, gemini)

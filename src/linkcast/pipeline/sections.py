@@ -33,7 +33,7 @@ FUNCTIONAL = {
 }
 FIELDS = tuple(FUNCTIONAL)
 
-# ``{max}`` is the maximum of the field, lowered for a short article.
+# ``{max}`` is the maximum of the field, lowered for a short article and raised for a long one.
 TECHNICAL = {
     "title": "At most 15 words, no full stop at the end.",
     "who": "When the article speaks in the first person and names no one, the author is the source given at the top, but only when that source is the organisation that did the work. When the source only publishes or reports the work of others, such as a newspaper, an archive of papers or a community blog, and the article names no author, leave this field empty. At most 20 words.",
@@ -48,7 +48,7 @@ TECHNICAL = {
     "open_questions": "Do not write a conclusion, a moral or a goodbye. At most {max} words.",
 }
 
-# The maximum words of each field, for a full article.
+# The maximum words of each field, before they are lowered or raised for the length of the article.
 MAXIMA = {
     "title": 15, "context_goals": 120, "approach": 210, "implementations": 130, "results": 160,
     "limits": 80, "open_questions": 60, "who": 20, "what": 33, "maturity": 12, "key_result": 25,
