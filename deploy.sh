@@ -602,11 +602,15 @@ check_workflow() {
 }
 
 check_closed() {
-  # A request with no sign-in must not get in: the service and the path to call.
-  local url code
+  # A request with no sign-in must not get in: the service, the path to call and,
+  # optionally, the one code expected (403: Cloud Run refuses before the code, so
+  # anything else means that the service is public).
+  local url code want=${3:-}
   url=$(describe "$1" --format='value(status.url)') || url=""
   if [[ -z $url ]] || ! code=$(curl -s -o /dev/null -m 60 -w '%{http_code}' "${url}$2"); then
     fail "could not call $1"
+  elif [[ -n $want && $code != "$want" ]]; then
+    fail "$1 answers a request with no sign-in with $code, not $want"
   elif [[ $code == 2* ]]; then
     fail "$1 answers a request with no sign-in"
   else
@@ -713,8 +717,9 @@ step_checks() {
     case $part in
       feed) check_feed "$name" ;;
       entry) check_wrong_token "$name" ;;
-      ui-api) check_closed "$name" /links ;;
+      ui-api) check_closed "$name" /links 403 ;;
       ui) check_closed "$name" / ;;
+      step:*) check_closed "$name" / 403 ;;
     esac
   done
   progress_done

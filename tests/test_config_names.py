@@ -109,7 +109,7 @@ def test_names_have_no_environment_suffix_and_no_project_id():
 
 
 def assert_quoted_variables(path: Path, names: list[str]) -> None:
-    # Terraform reads the file too (-var-file), so every value is a quoted string.
+    # One form in both templates: a raw command of website.md reads prod's with -var-file.
     lines = [line for line in read(path).splitlines() if line and not line.startswith("#")]
     assert [line.split("=", 1)[0] for line in lines] == names
     for line in lines:

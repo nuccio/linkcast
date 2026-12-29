@@ -42,23 +42,24 @@ Expected: `finished successfully`. Go back: not needed.
 
 ### 4. Read the plan
 
-`init` downloads the second provider, `google-beta`. Nothing changes in the project.
+Nothing changes in the project.
 
 ```bash
-cd ~/Dev/LinkCast/infra/terraform/prod
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform init -backend-config="bucket=${PROJECT_ID}-tfstate"
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform plan -var-file=../../../config/prod/gcp.env -out=prod.tfplan
+cd ~/Dev/LinkCast
+./terraform.sh --env prod foundations plan
 ```
 
-Expected: `Plan: 8 to add, 0 to change, 0 to destroy.` when the foundations exist; `53 to add` on a new project. If anything is to change or destroy, stop. If Terraform asks for a value, a line of step 2 is missing: press Ctrl+C. Go back: `rm prod.tfplan`.
+Expected: `Plan: 8 to add, 0 to change, 0 to destroy.` when the foundations exist; `53 to add` on a new project. If anything is to change or destroy, stop. If Terraform reports a missing value, a line of step 2 is missing. Go back: not needed.
 
-### 5. Apply that plan
+### 5. Apply
 
 **Firebase cannot be removed from a project afterwards.** The site and the domains can, with a PR that takes them out of `website.tf` and another `apply`.
 
+It needs a clean checkout at a commit of `main`, as step 2 leaves it. It shows the plan again and asks for the name of the environment: type `prod` only if the plan is the one of step 4.
+
 ```bash
-GOOGLE_OAUTH_ACCESS_TOKEN=$(gcloud auth print-access-token) terraform apply prod.tfplan
-rm -f prod.tfplan
+cd ~/Dev/LinkCast
+./terraform.sh --env prod foundations apply
 ```
 
 Expected: `Apply complete! Resources: 8 added, 0 changed, 0 destroyed.`
@@ -75,7 +76,7 @@ Deploy now, from [`linkcast-website`](https://github.com/nuccio/linkcast-website
 
 ### 7. Set the DNS records
 
-In the Firebase console, open the project of `prod`, then Hosting. The setup of each domain shows the records to add. Terraform prints them too:
+In the Firebase console, open the project of `prod`, then Hosting. The setup of each domain shows the records to add. Terraform prints them too. This is the one exception to `terraform.sh`, which has no refresh and no output: the commands are raw, after the `apply` of step 5.
 
 ```bash
 cd ~/Dev/LinkCast/infra/terraform/prod

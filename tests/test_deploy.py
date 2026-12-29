@@ -523,10 +523,11 @@ exit 0
 """
 # 401 for the wrong bearer token, 404 for the addresses of the feed, 403 with no sign-in.
 FAKE_CURL = r"""#!/bin/bash
+printf '%s\n' "$*" >> "$STATE/curl.log"
 case "$*" in
   *"Bearer wrong-token"*) printf '%s' "${ENTRY_CODE:-401}" ;;
   *"--config -"*) cat >/dev/null; printf 404 ;;
-  *) printf '%s' "${PAGE_CODE:-403}" ;;
+  *) [[ ${CURL_FAILS:-} ]] && exit 7; printf '%s' "${PAGE_CODE:-403}" ;;
 esac
 """
 
@@ -646,6 +647,30 @@ def test_a_failed_check_fails_the_run_after_every_check(env, message, tmp_path):
     assert message in result.stdout and result.stderr.endswith("deploy: a check failed\n")
     # The page is checked also when the entry failed, and the other way round.
     assert "linkcast-ui-dev" in result.stdout and "linkcast-entry-dev" in result.stdout
+
+
+@pytest.mark.parametrize("part, name, path", [
+    ("step:mp3", "linkcast-step-mp3-dev", "/"),
+    ("ui-api", "linkcast-ui-api-dev", "/links"),
+])
+@pytest.mark.parametrize("env, message", [
+    ({}, None),
+    ({"PAGE_CODE": "200"}, "{} answers a request with no sign-in with 200, not 403"),
+    ({"PAGE_CODE": "404"}, "{} answers a request with no sign-in with 404, not 403"),
+    ({"CURL_FAILS": "1"}, "could not call {}"),
+])
+def test_a_private_service_refuses_no_sign_in_with_403_only(part, name, path, env, message, tmp_path):
+    result = cloud(tmp_path, RUN, REGISTRY="has", parts=part, **env)
+    if message is None:
+        assert result.returncode == 0, result.stdout + result.stderr
+        assert f"{name} refuses a request with no sign-in (403)" in result.stdout
+    else:
+        assert result.returncode == 1
+        assert message.format(name) in result.stdout
+    # A plain GET with no credential.
+    (call,) = (tmp_path / "state" / "curl.log").read_text().splitlines()
+    assert call.endswith(f"https://{name}.example.invalid{path}")
+    assert not re.search(r"Authorization|--config|-X |--data| -d ", call)
 
 
 def test_a_service_with_another_image_or_a_workflow_with_another_label_fails(tmp_path):

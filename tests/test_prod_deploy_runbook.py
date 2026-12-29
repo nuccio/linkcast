@@ -42,7 +42,7 @@ def test_no_block_leaves_variables_in_the_window():
     """A raw gcloud command loads the files of prod inside parentheses, and names the project."""
     for block in blocks():
         if "config/dev/" in block:
-            continue  # the one download of step 7, checked below
+            continue  # the one download of step 5, checked below
         if "set -a" not in block and not re.search(r"^gcloud ", block, re.MULTILINE):
             continue
         assert block.startswith("(\n") and block.rstrip().endswith("\n)"), block

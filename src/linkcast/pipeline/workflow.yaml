@@ -4,7 +4,7 @@
 # outcome/ files. It starts with {url, brief, user_id} for a new link, or with
 # {link_id, update_time} to retry one (#15): the same link, from the failed step,
 # as a step whose output exists answers with it without working again. It reads its parameters from its own environment variables,
-# set at deploy time: ENVIRONMENT, PIPELINE_BUCKET, STEP_MAX_RETRIES,
+# set by Terraform: ENVIRONMENT, PIPELINE_BUCKET, STEP_MAX_RETRIES,
 # STEP_TIMEOUT_SECONDS, STEP_RETRY_WAIT_SECONDS and STEP_URL_<STEP>.
 # The user of a link (#260): the argument holds the id of the user, never the
 # address, which Google would keep with the run. The workflow reads the address

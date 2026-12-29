@@ -27,7 +27,7 @@ Paste one block at a time, and compare the result before the next. The blocks as
 | `infra/terraform/dev/.terraform.lock.hcl` | The exact provider of `dev`, `google` only |
 | `infra/terraform/services/` | The services and the workflow, valid for any environment |
 | `infra/terraform/services-dev/`, `services-prod/` | For each: `main.tf`, `imports.tf`, the lock file |
-| `terraform.sh` | The one way to run `plan` and `apply` |
+| `terraform.sh` | The one way to run `plan` and `apply`, except [step 7 of the website](website.md#7-set-the-dns-records) |
 | `config/dev/gcp.env` | The real values of `dev`. Git ignores it |
 | `config/dev/gcp.example.env` | Its template |
 | `config/dev/app.env` | The names of `dev` |
@@ -83,7 +83,7 @@ Expected: `1 to change`, the cleanup policy of the repository, and nothing else.
 cd ~/Dev/LinkCast && ./terraform.sh --env prod services plan
 ```
 
-Expected: `10 to import, 9 to add, 0 to destroy`, and no kind of change that `dev` did not show. **Stop** if anything is destroyed or replaced, `iap_enabled` turns false, an environment variable disappears or an account changes. Then:
+Expected: `10 to import, 9 to add, 0 to destroy`, and no kind of change that `dev` did not show. **Stop** if anything is destroyed or replaced, `iap_enabled` turns false, an environment variable disappears or an account changes. **Stop** also if `PAGE_URL`, `FEED_URL` or `ENTRY_URL` changes: a `*_DOMAIN` line is missing in `config/prod/gcp.env`. Then:
 
 ```bash
 cd ~/Dev/LinkCast && ./terraform.sh --env prod services apply
@@ -153,7 +153,7 @@ WEBSITE_DOMAIN="<WEBSITE_DOMAIN>"
 WEBSITE_REDIRECT_DOMAINS="<WEBSITE_REDIRECT_DOMAINS>"
 ```
 
-The template also has the three optional [custom domains](ui.md#custom-domains-the-maintainer). Terraform accepts them and does not use them.
+The template also has the three optional [custom domains](ui.md#custom-domains-the-maintainer). The services use them (`PAGE_URL`, `FEED_URL`, `ENTRY_URL`): a missing line moves the page back to the Cloud Run addresses at the next apply.
 
 ### 3. Create the project
 

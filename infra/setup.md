@@ -338,7 +338,7 @@ Expected: one variable of `linkcast-feed-dev` changes. Run the cover check of st
 
 ## Teardown
 
-If the project is abandoned, remove every resource of this runbook. If the Cloud Build fallback of step 9 was used and not cleaned up, start with it. The first line prints an error if one of the variables is empty (for example after skipping the loading line). In an interactive shell it does not stop the lines pasted after it, so if you see the error, stop, run the loading line and start again; the `:?` in the bucket address then refuses an empty name as well:
+If the project is abandoned, remove every resource of this runbook. Start with Cloud Build, which `deploy.sh` uses: disable the API and delete the bucket that a build may have left. The first line prints an error if one of the variables is empty (for example after skipping the loading line). In an interactive shell it does not stop the lines pasted after it, so if you see the error, stop, run the loading line and start again; the `:?` in the bucket address then refuses an empty name as well:
 
 ```bash
 : "${PROJECT_ID:?}" "${REGION:?}" "${BUCKET_NAME:?}"

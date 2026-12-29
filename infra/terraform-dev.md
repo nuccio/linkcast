@@ -23,13 +23,13 @@ Expected: `10 to import, 9 to add, 0 to destroy`, and some changes in place. The
 |---|---|
 | `deletion_protection` turned on | It only refuses a deletion |
 | `build_config` removed from `linkcast-entry-dev` | A leftover of the deploy from source |
-| `PAGE_URL` of `linkcast-ui-api-dev`, from the old address of the page to the predictable one of Cloud Run | Both reach the page |
+| `cpu_idle` of `linkcast-entry-dev` | The default, now written |
 | `cpu` written `1000m` or `1` | The same value |
 | Variables shown as removed and added | Only if the order changes: compare the names |
 
 `COVER_FILE` keeps its value, now written in `config/dev/app.env`. Images, the source of the workflow and the `client` fields are ignored, so they do not appear.
 
-**Stop** if anything is destroyed or replaced, `iap_enabled` turns false, an environment variable disappears, an account changes, or a change is not in the table.
+**Stop** if anything is destroyed or replaced, `iap_enabled` turns false, an environment variable disappears, an account changes, or a change is not in the table. A change of `PAGE_URL`, `FEED_URL` or `ENTRY_URL` is one of these: `PAGE_URL` is already a custom domain in `dev`, so it means that a `*_DOMAIN` line is missing in `config/dev/gcp.env`. Add it and plan again.
 
 Report the `Plan:` line and, for each changed resource, its address and the names of the attributes, with no value and no id. This prints the line and the addresses only:
 
@@ -111,7 +111,7 @@ Paste one block at a time, and compare the result before the next. The blocks as
 
 ### 1. Prepare the local file
 
-Terraform reads `config/dev/gcp.env` too, so every value needs double quotes. This prints the names of the lines to correct, never a value:
+Write every value in double quotes, as in the template and in the file of `prod`. The scripts accept both forms: `terraform.sh` passes each line to Terraform as `TF_VAR_<NAME>` through `scripts/read-env.sh`. Only a raw command of [website.md](website.md#7-set-the-dns-records) reads a file directly, the one of `prod`. This prints the names of the lines that differ, never a value:
 
 ```bash
 cd ~/Dev/LinkCast
@@ -122,7 +122,7 @@ awk -F= '!/^[[:space:]]*(#.*)?$/ && !/^[A-Z_]+="[^"]*"$/ { print "line " NR ": "
 
 Expected: `config/dev/gcp.env`, then one line for each value to quote. Correct them in an editor, as `NAME="value"`, and run the last command again until it prints nothing. Go back: not needed, the scripts accept both forms.
 
-Lines of the old digest reader (`DIGEST_PARENT_PAGE_ID`, `DIGEST_TITLE_PREFIX`) can be deleted: nothing uses them, and Terraform warns about them.
+Lines of the old digest reader (`DIGEST_PARENT_PAGE_ID`, `DIGEST_TITLE_PREFIX`) can be deleted: nothing uses them.
 
 ### 2. Load the values
 

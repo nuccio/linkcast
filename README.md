@@ -54,7 +54,7 @@ The pipeline reads the variables of `config/dev/app.env` or `config/prod/app.env
 | `STEP_MAX_RETRIES` | Retries of a transient error of a step, set in the workflow. |
 | `STEP_TIMEOUT_SECONDS` | The wait for one call of a step, set in the workflow (540 in dev; the step services have a Cloud Run timeout of 600). |
 | `STEP_RETRY_WAIT_SECONDS` | The wait before a retry, set in the workflow. |
-| `STEP_MAX_INSTANCES`, `STEP_CONCURRENCY` | Deploy settings of each step service (`--max-instances` for the revision and `--max` for the service, `--concurrency`). |
+| `STEP_MAX_INSTANCES`, `STEP_CONCURRENCY` | Instance limit and requests per instance of each step service, set by Terraform. |
 | `DAILY_EPISODE_LIMIT` | The default of the daily limit of a user (`50` in dev, `10` in prod): links accepted per calendar day in Europe/Rome by the entry function, for a user with no `daily_limit` of their own. Over it, `POST /links` answers `429` (`daily limit of <N> links reached`) and starts no execution. The counter is the Firestore document `daily_limits/<user id>-<YYYY-MM-DD>`. The most an environment can process in a day is the sum of the limits of its active users. The entry refuses to start without it and `ENVIRONMENT`. |
 | `DIGEST_MAX_ITEMS` | Links one call of the MCP tool `send_links` accepts, at most (`20` in dev, `5` in prod); in `config/`. Items over it are rejected. |
 | `PIPELINE_BUCKET` | Name of the private pipeline bucket (in the local, ignored `config/<env>/gcp.env`). |
