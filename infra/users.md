@@ -92,4 +92,4 @@ It applies at the next link. The most the environment can process in a day is th
 
 ## A new project
 
-[setup.md](setup.md) and [pipeline.md](pipeline.md) create the two secrets empty and deploy the feed service, then [the welcome episode](ctl.md#the-welcome-episode) is published and `user add --service-tokens` writes the first versions. For `prod`, follow [prod-deploy.md](prod-deploy.md).
+Terraform creates the two secrets empty ([terraform.md](terraform.md)), [setup.md](setup.md) and [pipeline.md](pipeline.md) deploy the services, then [the welcome episode](ctl.md#the-welcome-episode) is published and `user add --service-tokens` writes the first versions. For `prod`, follow [prod-deploy.md](prod-deploy.md).

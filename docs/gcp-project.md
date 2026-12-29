@@ -4,7 +4,7 @@
 - It was created on 2026-11-22, by hand, from the Google Cloud console.
 - Only the maintainer administers it, from the console or a shell logged in with `gcloud` (Cloud Shell or their own terminal).
 - The project id is kept by the maintainer and is not written in this repository, which is public.
-- This project holds `dev`. `prod` gets a project of its own, [described in Terraform](#the-prod-project) (#274).
+- This project holds `dev`. `prod` has a project of its own (#274). The foundations of both are [described in Terraform](#the-foundations) (#345): those of `dev` existed before and were imported.
 
 ## Names per environment (#143)
 
@@ -16,14 +16,14 @@ Storage permissions are limited to the folder of the environment by IAM conditio
 
 ## The feed service
 
-In the project of `dev`, the maintainer creates these resources by hand, following [`infra/setup.md`](../infra/setup.md); the first setup is drawn in [`issue-1-architecture.svg`](diagrams/issue-1-architecture.svg) (the design of #1, not updated). Sessions create nothing in the project; what a worker session may do with the account `AGENT_SA` is in [`infra/agents-access.md`](../infra/agents-access.md). The region is `europe-west1`.
+In the project of `dev`, Terraform creates these resources ([`infra/terraform.md`](../infra/terraform.md)) and the maintainer does the rest by hand, following [`infra/setup.md`](../infra/setup.md); the first setup is drawn in [`issue-1-architecture.svg`](diagrams/issue-1-architecture.svg) (the design of #1, not updated). Sessions create nothing in the project; what a worker session may do with the account `AGENT_SA` is in [`infra/agents-access.md`](../infra/agents-access.md). The region is `europe-west1`.
 
 | Resource | Purpose |
 |---|---|
-| Budget, $5 per month | Alerts at 50%, 90%, 100% of actual and 100% of forecast spending; it only warns |
+| Budget `LinkCast <env>`, 10 per month in the currency of the billing account | Alerts at 50%, 90%, 100% of actual and 100% of forecast spending; it only warns |
 | APIs: Cloud Run, Firestore, Secret Manager, Artifact Registry | Needed by the resources below |
-| Logging exclusion `linkcast-request-log` for the request log of `linkcast-feed-dev` (the filter of the runbook also names `linkcast-feed-prod`) | Keeps the feed token out of the logs |
-| Logging exclusion `linkcast-ui-address` for the requests of `linkcast-ui-dev` that carry an address | Keeps the addresses of the articles sent by the bookmark or the iPhone shortcut out of the request log |
+| Logging exclusion `linkcast-request-log` for the request log of `linkcast-feed-<env>` | Keeps the feed token out of the logs |
+| Logging exclusion `linkcast-ui-address` for the requests of `linkcast-ui-<env>` that carry an address | Keeps the addresses of the articles sent by the bookmark or the iPhone shortcut out of the request log |
 | Service account `FEED_SA` (name in `config/<env>/app.env`) | The only identity of the feed service of an environment |
 | Private Cloud Storage bucket | Holds the episodes, the test MP3 and the cover under `dev/` or `prod/`, and the template of the welcome episode under `welcome/` |
 | Firestore `(default)` database, Native mode | The users and the links, read by the feed service |
@@ -36,11 +36,11 @@ IAM roles of `FEED_SA`: `roles/storage.objectViewer` on the feed bucket with a c
 
 The runbook takes the project id, the region and the bucket names from shell variables, and the names of the secrets and of the service accounts from `config/<env>/app.env`. For `dev`, the maintainer copies [`config/dev/gcp.example.env`](../config/dev/gcp.example.env) to a local `config/dev/gcp.env`, fills it in and loads it with the line of "Loading the variables" in the runbook. `prod` has its own file, `config/prod/gcp.env`. Git ignores both; they hold the real values and are never committed.
 
-The APIs of #1 do not include Text-to-Speech or Vertex AI. Step 10 of [`infra/setup.md`](../infra/setup.md) enables `texttospeech.googleapis.com` for the welcome episode (#267). The pipeline runbook ([infra/pipeline.md](../infra/pipeline.md)) enables `aiplatform.googleapis.com`, and Text-to-Speech again (harmless), for the real steps, with the other APIs, before the deploy ("Pipeline 1"). Cloud Translation (`translate.googleapis.com`) is no longer used and is not set up; a note in "Pipeline 4" says how to remove it. In `dev`, [`infra/agents-access.md`](../infra/agents-access.md#speech-to-text-for-verify) enables `speech.googleapis.com` for `linkcast-ctl verify` (#324). The rewrite step calls Gemini on Vertex AI (location `global`); they need `roles/aiplatform.user` and the read-only `roles/datastore.viewer` for the account `STEP_SA` of `config/<env>/app.env`. The runbook ends with the Castamatic test and a teardown section that removes everything.
+Terraform enables every API of the foundations, Text-to-Speech (the welcome episode, #267) and Vertex AI (the rewrite step) included. Cloud Translation (`translate.googleapis.com`) is no longer used and is not set up; a note in "Pipeline 4" says how to remove it. In `dev`, [`infra/agents-access.md`](../infra/agents-access.md#speech-to-text-for-verify) enables `speech.googleapis.com` for `linkcast-ctl verify` (#324). The rewrite step calls Gemini on Vertex AI (location `global`); they need `roles/aiplatform.user` and the read-only `roles/datastore.viewer` for the account `STEP_SA` of `config/<env>/app.env`. The runbook [`infra/setup.md`](../infra/setup.md) ends with the Castamatic test and a teardown section that removes everything.
 
-## The `prod` project
+## The foundations
 
-[`infra/terraform/`](../infra/terraform/foundations) describes its foundations (#276): the APIs, the two buckets, Firestore, the BigQuery dataset and table, the Artifact Registry repository, the six service accounts of `config/prod/app.env` with the grants that do not depend on a service, the two secrets with no value, the two log exclusions and a budget of 10 per month, in the currency of the billing account. The buckets and Firestore are protected from deletion. It creates no service (the services are deployed with [`infra/prod-deploy.md`](../infra/prod-deploy.md)), and the account of the worker sessions gets no role there. The maintainer runs it by hand: [`infra/terraform.md`](../infra/terraform.md).
+[`infra/terraform/`](../infra/terraform/foundations) describes the foundations of the project of each environment (#276, #345): the APIs, the two buckets, Firestore, the BigQuery dataset and table, the Artifact Registry repository, the six service accounts of `config/<env>/app.env` with the grants that do not depend on a service, the two secrets with no value, the two log exclusions and a budget of 10 per month, in the currency of the billing account. The buckets and Firestore are protected from deletion. It creates no service (those of `prod` are deployed with [`infra/prod-deploy.md`](../infra/prod-deploy.md)), and the account of the worker sessions is not in it. A change is applied to `dev` first, then to `prod`. The maintainer runs it by hand: [`infra/terraform.md`](../infra/terraform.md).
 
 ### The website
 
@@ -48,7 +48,7 @@ The APIs of #1 do not include Text-to-Speech or Vertex AI. Step 10 of [`infra/se
 
 ## Status
 
-The resources exist only once the maintainer has run the runbook; this page does not record whether that has happened. Identifiers (project id, bucket name, service address, token) are never written here.
+The resources exist only once the maintainer has run Terraform and the runbooks; this page does not record whether that has happened. Identifiers (project id, bucket name, service address, token) are never written here.
 
 ## The pipeline
 

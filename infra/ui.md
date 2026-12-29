@@ -10,22 +10,13 @@ set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
 
 ## Round 1: the maintainer, after the merge
 
-Enable IAP and the Cloud Resource Manager API, which `gcloud iap web` needs, and create the two accounts:
+Terraform enables IAP and creates the accounts `UI_SA` and `UI_API_SA` with the roles below ([terraform.md](terraform.md)). The Cloud Resource Manager API, which `gcloud iap web` needs, is enabled by hand for Terraform. If it is off:
 
 ```bash
-gcloud services enable iap.googleapis.com cloudresourcemanager.googleapis.com --project "$PROJECT_ID"
-gcloud iam service-accounts create "$UI_SA" --project "$PROJECT_ID" --display-name="LinkCast UI (dev)"
-gcloud iam service-accounts create "$UI_API_SA" --project "$PROJECT_ID" --display-name="LinkCast UI backend (dev)"
+gcloud services enable cloudresourcemanager.googleapis.com --project "$PROJECT_ID"
 ```
 
 The roles of the backend: Firestore, the files of `dev/` in the two buckets and, to read only, the template in `welcome/` of the feed bucket. It reads no secret. The frontend has no role on the project. An account that IAP admits gets its own list, feed and tokens, and can use up to the daily limit at your cost. `linkcast-ctl user add` admits an account, creates its user and prepares their invitation email ([users.md](users.md), "A new user"); for a user without access it only admits them. `linkcast-ctl user remove` takes the access away ([ctl.md](ctl.md#removing-and-reopening-a-user)).
-
-```bash
-gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/datastore.user --condition=None
-gcloud storage buckets add-iam-policy-binding "gs://${PIPELINE_BUCKET}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser --condition="title=linkcast-ui-dev-folder,expression=resource.type == 'storage.googleapis.com/Bucket' || resource.name.startsWith('projects/_/buckets/${PIPELINE_BUCKET}/objects/dev/')"
-gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectUser --condition="title=linkcast-ui-dev-folder,expression=resource.name.startsWith('projects/_/buckets/${BUCKET_NAME}/objects/dev/')"
-gcloud storage buckets add-iam-policy-binding "gs://${BUCKET_NAME}" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/storage.objectViewer --condition="title=linkcast-ui-welcome-folder,expression=resource.name.startsWith('projects/_/buckets/${BUCKET_NAME}/objects/welcome/')"
-```
 
 Let the worker sessions deploy with the two accounts ([agents-access.md](agents-access.md)):
 
@@ -139,7 +130,7 @@ Welcome episodes that exist keep their link. To go back, empty the lines and dep
 
 A bookmark in Safari on the Mac, or a shortcut on the iPhone, opens the page in a new tab with the address of the article being read already in the field (#253). Nothing is added until you press "Add link". Neither holds a token: IAP asks for the sign-in when it is needed.
 
-1. Before the deploy of `ui` that reads the address, add the Logging exclusion `linkcast-ui-address` ([setup.md, step 3](setup.md#addresses-sent-to-the-web-page)). Without it, the request log keeps the addresses of the articles.
+1. Before the deploy of `ui` that reads the address, check that the Logging exclusion `linkcast-ui-address` exists ([setup.md, step 3](setup.md#addresses-sent-to-the-web-page)). Without it, the request log keeps the addresses of the articles.
 2. Replace `<ADDRESS>` in this text with the address of the page (step 4 of "Round 2"), without `https://` and without a final `/`. Keep the result out of GitHub.
 
    ```text
@@ -183,7 +174,7 @@ If the field is empty, the address was not an `http` or `https` one. A very long
 
 ## Rollback: the maintainer
 
-The pipeline works without the page. Delete the bookmark and the shortcut, remove the services, the grants, then the accounts:
+The pipeline works without the page. Terraform manages the accounts, their grants and the exclusion: remove them from the module with a PR first, or leave Terraform ([terraform.md](terraform.md)), or the next `apply` creates them again. Delete the bookmark and the shortcut, remove the services, the grants, then the accounts:
 
 ```bash
 gcloud run services delete linkcast-ui-dev --region="$REGION" --project "$PROJECT_ID"

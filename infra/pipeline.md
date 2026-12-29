@@ -1,6 +1,6 @@
 # Runbook: the pipeline
 
-This runbook creates what the core workflow needs in the GCP project, deploys the `dev` environment and checks it. It is for `dev`: `prod` gets a project of its own ([terraform.md](terraform.md)). Run the sections in order: the APIs, the bucket and the dataset, the accounts with every grant they need, the secret, the deploy, the grants that need the deployed services, then the checks. The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from a shell and, for the deploy, from Terminal.app on the Mac. Sessions never run the runbook; worker sessions run `pipeline-deploy.sh` for `dev` only, in agents' mode, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows.
+This runbook sets up what the core workflow needs in the GCP project, deploys the `dev` environment and checks it. Terraform creates the foundations of both environments ([terraform.md](terraform.md)). The rest here is for `dev`: `prod` has a project of its own. Run the sections in order: the APIs, the bucket and the dataset, the accounts with their grants, the secret, the deploy, the grants that need the deployed services, then the checks. The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from a shell and, for the deploy, from Terminal.app on the Mac. Sessions never run the runbook; worker sessions run `pipeline-deploy.sh` for `dev` only, in agents' mode, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows.
 
 **Where the commands run.** In a shell logged in with `gcloud` as the owner of the project: Cloud Shell, or the owner's own terminal (one where `AGENT_ROLE` is empty). It needs the Google Cloud SDK with `gcloud` (its `gcloud storage` commands replace `gsutil`) and `bq`, plus `jq`, and the variables of `config/dev/gcp.env` and `config/dev/app.env` loaded. Cloud Shell has all of these tools. The deploy scripts need the checkout and run in Terminal.app on the Mac.
 
@@ -15,34 +15,15 @@ gcloud config set run/region "$REGION"
 
 ## Pipeline 1: Enable the APIs
 
-```bash
-gcloud services enable workflows.googleapis.com bigquery.googleapis.com secretmanager.googleapis.com \
-  texttospeech.googleapis.com aiplatform.googleapis.com
-```
-
-Expected: `Operation "operations/..." finished successfully.` Cloud Run, Artifact Registry and Firestore are enabled by the runbook of #1. Text-to-Speech and Vertex AI (Gemini, the rewrite step) are for the real steps of `dev`; Text-to-Speech, already enabled by step 10 of [setup.md](setup.md) for the welcome episode, needs no IAM role. The deploy script enables Cloud Build when it is not enabled and leaves it enabled (agents' mode never touches the APIs).
+Terraform enables them ([terraform.md](terraform.md)): Workflows, BigQuery, Secret Manager, Text-to-Speech, Vertex AI, Cloud Run, Artifact Registry, Firestore and Cloud Build. Text-to-Speech and Vertex AI (Gemini, the rewrite step) are for the real steps of `dev`; Text-to-Speech needs no IAM role.
 
 ## Pipeline 2: Bucket
 
-```bash
-gcloud storage buckets create "gs://$PIPELINE_BUCKET" \
-  --location="$REGION" \
-  --uniform-bucket-level-access \
-  --public-access-prevention
-```
+Terraform creates the private bucket ([terraform.md](terraform.md)). Its files are named `<environment>/<folder>/<link id>.txt`.
 
-Expected: a `Creating` line with your bucket name. The bucket is private. Its files are named `<environment>/<folder>/<link id>.txt`.
+Its files are working files, so a lifecycle rule, set by Terraform, deletes each object 30 days after it was created.
 
-Its files are working files, so a lifecycle rule deletes each object 30 days after it was created. The maintainer set it by hand on 2026-12-08; on a new project set it the same way:
-
-```bash
-cat > "$HOME/lifecycle.json" <<'EOF'
-{"rule": [{"action": {"type": "Delete"}, "condition": {"age": 30}}]}
-EOF
-gcloud storage buckets update "gs://$PIPELINE_BUCKET" --lifecycle-file="$HOME/lifecycle.json"
-```
-
-The bucket also keeps the Soft Delete protection that Cloud Storage turns on for a new bucket (7 days unless changed): an object deleted by the rule or by hand can still be restored in that window, and is still billed during it. Check both:
+The bucket also has a Soft Delete protection of 7 days: an object deleted by the rule or by hand can still be restored in that window, and is still billed during it. Check both:
 
 ```bash
 gcloud storage buckets describe "gs://$PIPELINE_BUCKET" --format='yaml(lifecycle_config,soft_delete_policy)'
@@ -52,70 +33,28 @@ Expected: one `Delete` rule with `age: 30`, and the soft delete policy with its 
 
 ## Pipeline 3: BigQuery dataset and table
 
-```bash
-bq --location="$REGION" mk --dataset "${PROJECT_ID}:linkcast"
-bq mk --table "${PROJECT_ID}:linkcast.step_runs" src/linkcast/pipeline/step_runs.schema.json
-```
-
-Expected: `Dataset ... successfully created` and `Table ... successfully created`.
+Terraform creates the dataset `linkcast` and the table `step_runs`, with the schema of `src/linkcast/pipeline/step_runs.schema.json` ([terraform.md](terraform.md)).
 
 ## Pipeline 4: Service accounts and grants
 
-Three accounts for each environment, no keys. The commands are for `dev`. For `prod`, Terraform creates the accounts and these grants ([terraform.md](terraform.md)): run nothing here.
+Three accounts for each environment, no keys. Terraform creates them, `ENTRY_SA`, `WORKFLOW_SA` and `STEP_SA`, with these grants and nothing else ([terraform.md](terraform.md)):
 
-```bash
-gcloud iam service-accounts create "$ENTRY_SA" --display-name="LinkCast entry function (dev)"
-gcloud iam service-accounts create "$WORKFLOW_SA" --display-name="LinkCast workflow (dev)"
-gcloud iam service-accounts create "$STEP_SA" --display-name="LinkCast pipeline steps (dev)"
-```
+| Account | Role | On |
+|---|---|---|
+| `ENTRY_SA` | `roles/workflows.invoker`, `roles/datastore.user` | the project |
+| `WORKFLOW_SA` | `roles/datastore.user` | the project |
+| `WORKFLOW_SA` | `roles/storage.objectUser` | the pipeline bucket, `<env>/` only |
+| `WORKFLOW_SA` | `roles/bigquery.dataEditor` | the dataset `linkcast` |
+| `STEP_SA` | `roles/storage.objectUser` | the pipeline bucket and the feed bucket, `<env>/` only |
+| `STEP_SA` | `roles/aiplatform.user`, `roles/datastore.viewer` | the project |
 
-The grants, and nothing else:
-
-```bash
-gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:${ENTRY_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/workflows.invoker" --condition=None
-gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:${ENTRY_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/datastore.user" --condition=None
-gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/datastore.user" --condition=None
-gcloud storage buckets add-iam-policy-binding "gs://$PIPELINE_BUCKET" \
-  --member="serviceAccount:${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/storage.objectUser" \
-  --condition="title=linkcast-dev-folder,expression=resource.name.startsWith('projects/_/buckets/$PIPELINE_BUCKET/objects/dev/')"
-gcloud storage buckets add-iam-policy-binding "gs://$PIPELINE_BUCKET" \
-  --member="serviceAccount:${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/storage.objectUser" \
-  --condition="title=linkcast-dev-folder,expression=resource.name.startsWith('projects/_/buckets/$PIPELINE_BUCKET/objects/dev/')"
-gcloud storage buckets add-iam-policy-binding "gs://$BUCKET_NAME" \
-  --member="serviceAccount:${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/storage.objectUser" \
-  --condition="title=linkcast-dev-folder,expression=resource.name.startsWith('projects/_/buckets/$BUCKET_NAME/objects/dev/')"
-gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/aiplatform.user" --condition=None
-gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/datastore.viewer" --condition=None
-```
-
-Expected: the updated policies list each binding, the storage ones with their condition. The entry needs `roles/datastore.user` for the users, the links and the daily counter of each user (`daily_limits/<user id>-<YYYY-MM-DD>` in Firestore) and, for the MCP route of #200, the records of `digest_links` in the same database (no new role). `$BUCKET_NAME` is the feed bucket of `gcp.env`: its last storage grant lets the feed step write the episode and its transcript under `dev/` of the feed bucket, without listing it; `pipeline-deploy.sh` reads the name as data and passes it to the steps as `FEED_BUCKET`. `roles/aiplatform.user` lets the rewrite step call Gemini, and the read-only `roles/datastore.viewer` lets it read the document `settings/<env>` with the model name, the field `user` of the link and that user's texts in `section_texts`, never write. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
+The entry needs `roles/datastore.user` for the users, the links and the daily counter of each user (`daily_limits/<user id>-<YYYY-MM-DD>` in Firestore) and, for the MCP route of #200, the records of `digest_links` in the same database (no new role). `$BUCKET_NAME` is the feed bucket of `gcp.env`: its storage grant of `STEP_SA` lets the feed step write the episode and its transcript under `dev/` of the feed bucket, without listing it; `pipeline-deploy.sh` reads the name as data and passes it to the steps as `FEED_BUCKET`. `roles/aiplatform.user` lets the rewrite step call Gemini, and the read-only `roles/datastore.viewer` lets it read the document `settings/<env>` with the model name, the field `user` of the link and that user's texts in `section_texts`, never write. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
 
 What the storage condition allows: reading, writing and deleting the objects under `dev/`, nothing else. It gives no listing of the bucket (Cloud Storage checks `storage.objects.list` on the bucket, which the expression does not match): the steps and the workflow never list, and the check that a file `exists()` is a read of that object.
 
 Firestore and BigQuery permissions are **not** limited within a project. `dev` and `prod` are kept apart by their projects.
 
-The `bq` CLI cannot set dataset permissions in this project (it fails with "This feature requires allowlisting"), so grant the role on the dataset `linkcast` in the Google Cloud console:
-
-1. Open BigQuery, then Explorer, expand the project and select the dataset `linkcast`.
-2. Click Sharing, then Permissions, then Add principal.
-3. Principal: the address of the workflow account, which `echo "${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceaccount.com"` prints (for your terminal only, never for GitHub).
-4. Role: BigQuery Data Editor.
-5. Click Save.
-
-Check:
+Check the grant on the dataset:
 
 ```bash
 bq show --format=prettyjson "${PROJECT_ID}:linkcast"
@@ -149,13 +88,9 @@ Expected: the service deleted. The old files `abstract/<link id>.txt` also stay 
 
 ## Pipeline 5: The API secret (#3)
 
-The entry is public and checks the token of the user by its hash in Firestore ([users.md](users.md)): it reads no secret. The secret `API_SECRET_NAME`, one per environment, holds the maintainer's sending service token, which no service reads: the local file of `send-link.sh` holds its value ([digest-sender.md](digest-sender.md)). Create it empty: `./linkcast-ctl.sh user add --service-tokens` writes its first version (the API is enabled in "Pipeline 1"):
+The entry is public and checks the token of the user by its hash in Firestore ([users.md](users.md)): it reads no secret. The secret `API_SECRET_NAME`, one per environment, holds the maintainer's sending service token, which no service reads: the local file of `send-link.sh` holds its value ([digest-sender.md](digest-sender.md)). Terraform creates it empty, with automatic replication ([terraform.md](terraform.md)): `./linkcast-ctl.sh user add --service-tokens` writes its first version.
 
-```bash
-gcloud secrets create "$API_SECRET_NAME" --replication-policy=automatic
-```
-
-Expected: `Created secret [...]`. The secret only lets a caller add and retry links of the maintainer. Its value is never written in the repository and never printed. For `prod`, Terraform creates the secret: run nothing here.
+The secret only lets a caller add and retry links of the maintainer. Its value is never written in the repository and never printed.
 
 ## Pipeline 6: Deploy the environment
 
@@ -232,7 +167,7 @@ Expected: `202` and the execution id. Within a few minutes:
 
 ## Pipeline teardown
 
-Only if you want to remove the pipeline. The lines are for `dev`; for `prod`, see "Going back" in [terraform.md](terraform.md):
+Only if you want to remove the pipeline. Terraform manages the dataset, the bucket, the secret, the accounts, their grants and the APIs: remove them from the module with a PR first, or leave Terraform ("Going back in `dev`" in [terraform.md](terraform.md)). Otherwise the next `apply` creates them again. The lines are for `dev`; for `prod`, see "Going back" in [terraform.md](terraform.md):
 
 ```bash
 for step in extraction rewrite audio mp3 feed; do

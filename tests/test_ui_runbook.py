@@ -33,30 +33,30 @@ def test_it_says_who_runs_each_part():
 
 
 def test_every_role_of_the_design_is_granted():
+    # The roles on the project and on the buckets are granted by Terraform, the
+    # others by the runbook (and the old secret role is removed by it).
+    assert ("ui_api", "roles/datastore.user") in runbook.project_grants()
+    assert any(g["role"] == "roles/storage.objectUser" for g in runbook.bucket_grants().values())
     code = blocks()
-    for role in ("roles/datastore.user", "roles/storage.objectUser", "roles/secretmanager.secretAccessor",
-                 "roles/iam.serviceAccountUser", "roles/run.invoker", "roles/iap.httpsResourceAccessor"):
+    for role in ("roles/secretmanager.secretAccessor", "roles/iam.serviceAccountUser",
+                 "roles/run.invoker", "roles/iap.httpsResourceAccessor"):
         assert role in code, role
     assert "allUsers" not in code and "--allow-unauthenticated" not in code
     assert "./pipeline-deploy.sh --env dev workflow entry step:extraction step:feed ui-api ui" in code
 
 
-def grants() -> list[str]:
-    return [line for line in blocks().splitlines() if "storage buckets add-iam-policy-binding" in line]
+def backend_grants() -> dict[str, dict[str, str]]:
+    return {name: g for name, g in runbook.bucket_grants().items() if g["account"] == "ui_api"}
 
 
-def test_the_storage_grants_are_limited_to_the_folder_of_dev():
-    writers = [line for line in grants() if "roles/storage.objectUser" in line]
-    assert len(writers) == 2
-    for line in writers:
-        assert "--condition=" in line and "/objects/dev/" in line
+def test_the_storage_grants_are_limited_to_the_folder_of_the_environment():
+    writers = {g["bucket"]: g["expression"] for g in backend_grants().values() if g["role"] == "roles/storage.objectUser"}
+    assert writers == {"pipeline": '"${local.list_bucket}${local.pipeline_objects}"', "feed": "local.feed_objects"}
 
 
 def test_the_template_of_the_welcome_episode_is_read_only_and_rolled_back():
-    readers = [line for line in grants() if "roles/storage.objectUser" not in line]
-    assert len(readers) == 1
-    assert "roles/storage.objectViewer " in readers[0] and "/objects/welcome/')" in readers[0]
-    assert "${UI_API_SA}@" in readers[0]
+    readers = [g for g in backend_grants().values() if g["role"] != "roles/storage.objectUser"]
+    assert readers == [{"account": "ui_api", "bucket": "feed", "role": "roles/storage.objectViewer", "expression": "local.welcome_objects"}]
     removals = [line for line in blocks().splitlines() if "remove-iam-policy-binding" in line]
     assert sum("roles/storage.objectViewer --all" in line for line in removals) == 1
 

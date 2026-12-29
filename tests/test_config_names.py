@@ -44,6 +44,7 @@ GCP_VARIABLES = [
     "REGION",
     "BUCKET_NAME",
     "PIPELINE_BUCKET",
+    "BILLING_ACCOUNT",
     "AGENT_GOOGLE_ACCOUNT",
     "TEST_USER",
     *DOMAIN_VARIABLES,
@@ -108,11 +109,19 @@ def test_names_have_no_environment_suffix_and_no_project_id():
             assert re.fullmatch(r"[a-z][a-z0-9-]+[a-z0-9]", config(env)[name])
 
 
+def assert_quoted_variables(path: Path, names: list[str]) -> None:
+    # Terraform reads the file too (-var-file), so every value is a quoted string.
+    lines = [line for line in read(path).splitlines() if line and not line.startswith("#")]
+    assert [line.split("=", 1)[0] for line in lines] == names
+    for line in lines:
+        assert re.fullmatch(r'[A-Z_]+="[^"$`\\]*"', line), line
+
+
 def test_gcp_example_has_exactly_its_variables_with_placeholders():
     body = read(EXAMPLE)
-    assert list(env_values(EXAMPLE)) == GCP_VARIABLES
+    assert_quoted_variables(EXAMPLE, GCP_VARIABLES)
     values = env_values(EXAMPLE)
-    for name in ("PROJECT_ID", "BUCKET_NAME", "PIPELINE_BUCKET", "AGENT_GOOGLE_ACCOUNT", "TEST_USER"):
+    for name in ("PROJECT_ID", "BUCKET_NAME", "PIPELINE_BUCKET", "BILLING_ACCOUNT", "AGENT_GOOGLE_ACCOUNT", "TEST_USER"):
         assert values[name] == f"<{name}>"
     assert values["REGION"] == "europe-west1"
     assert not re.search(r"^\s*export\b", body, flags=re.MULTILINE)
@@ -122,11 +131,7 @@ def test_gcp_example_has_exactly_its_variables_with_placeholders():
 
 
 def test_the_template_of_prod_has_exactly_its_variables_in_double_quotes():
-    # Terraform reads the file too (-var-file), so every value is a quoted string.
-    lines = [line for line in read(PROD_EXAMPLE).splitlines() if line and not line.startswith("#")]
-    assert [line.split("=", 1)[0] for line in lines] == PROD_GCP_VARIABLES
-    for line in lines:
-        assert re.fullmatch(r'[A-Z_]+="[^"$`\\]*"', line), line
+    assert_quoted_variables(PROD_EXAMPLE, PROD_GCP_VARIABLES)
     values = env_values(PROD_EXAMPLE)
     for name in ("PROJECT_ID", "BUCKET_NAME", "PIPELINE_BUCKET", "BILLING_ACCOUNT", *WEBSITE_VARIABLES):
         assert values[name] == f"<{name}>"
@@ -271,7 +276,7 @@ def test_the_migration_note_says_the_order_and_what_goes():
     # The migration note lists the variables of the old setup.sh.
     for name in GCP_VARIABLES:
         # None of these was in the old setup.sh.
-        if name not in ("AGENT_GOOGLE_ACCOUNT", "TEST_USER", *DOMAIN_VARIABLES):
+        if name not in ("BILLING_ACCOUNT", "AGENT_GOOGLE_ACCOUNT", "TEST_USER", *DOMAIN_VARIABLES):
             assert f"`{name}`" in note
 
 

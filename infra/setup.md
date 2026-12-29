@@ -6,7 +6,7 @@ This runbook sets up the LinkCast infrastructure of issue #1 and proves that the
 
 ![Architecture of #1](../docs/diagrams/issue-1-architecture.svg)
 
-This runbook is the single source of truth for the setup. It can be run again, unchanged, from `main` on a new project: every command uses shell variables, loaded from a local file and from the tracked configuration of the environment. Read the whole runbook before starting. Do the steps in order: the Logging exclusion (step 3) must exist before the service is deployed (step 10), so that no request carrying the token is ever logged.
+Terraform creates the foundations of the project ([terraform.md](terraform.md)); this runbook does the rest. Every command uses shell variables, loaded from a local file and from the tracked configuration of the environment. Read the whole runbook before starting. Do the steps in order: the Logging exclusion (step 3) must exist before the service is deployed (step 10), so that no request carrying the token is ever logged.
 
 ## Variables
 
@@ -27,6 +27,7 @@ The variables of `config/dev/gcp.env`:
 | `REGION` | The region of every regional resource (`europe-west1`) |
 | `BUCKET_NAME` | A globally unique bucket name you choose (used in step 5) |
 | `PIPELINE_BUCKET` | The bucket of the pipeline, see [pipeline.md](pipeline.md) |
+| `BILLING_ACCOUNT` | The billing account of the project, for the budget: only Terraform reads it ([terraform.md](terraform.md)) |
 | `TEST_USER` | The address of the test user of [`linkcast-ctl verify`](ctl.md#verifying-dev): it belongs to nobody, for example one at `example.com`. Add it only once that command is on `main` |
 | `UI_DOMAIN`, `FEED_DOMAIN`, `ENTRY_DOMAIN` | Optional, in both environments: the [custom domains](ui.md#custom-domains-the-maintainer) of the page, the feed and the entry |
 
@@ -43,20 +44,20 @@ set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
 
 It exports the variables of both files to the commands started from the shell. For the production environment the line is `set -a; source config/prod/gcp.env; source config/prod/app.env; set +a`. **Run the line again every time you change environment**, in the same session or in a new one: the names of the secrets and of the accounts come from the file of the environment, and the ones of the other environment stay in the shell otherwise. Our scripts need no line: each reads the files of the environment given with `--env`, and ignores these variables.
 
-The only angle-bracket placeholders left are in prose, where a value is typed in the console (step 1: the project id in the budget scope; step 9: the name `<project id>_cloudbuild` of the Cloud Build bucket) or described in words (the full feed address of step 12). They are never in a command.
+The only angle-bracket placeholders left are in prose, where a value is described in words (step 1: the project of the budget; step 9: the name `<project id>_cloudbuild` of the Cloud Build bucket; step 12: the full feed address). They are never in a command.
 
 ## Environments
 
-Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. `prod` gets a GCP project of its own: its foundations are created with Terraform ([terraform.md](terraform.md)), and its services are deployed with [prod-deploy.md](prod-deploy.md). Do not run the commands of this runbook for `prod`.
+Every deployed resource of an environment ends in `-dev` or `-prod`, and its files in the bucket are under `dev/` or `prod/`. The commands below set up `dev`. The foundations of both environments are created with Terraform ([terraform.md](terraform.md)). `prod` has a project of its own, and its services are deployed with [prod-deploy.md](prod-deploy.md). Do not run the commands of this runbook for `prod`.
 
 ## Choices of the design
 
 - Region: `europe-west1` (Belgium) for every regional resource. The location of the bucket and of Firestore cannot be changed afterwards.
-- Budget: **$5 per month**, with alerts at 50%, 90% and 100% of actual spending and at 100% of forecast spending.
+- Budget: **10 per month**, in the currency of the billing account, with alerts at 50%, 90% and 100% of actual spending and at 100% of forecast spending.
 - One service account for the feed service of each environment, `FEED_SA` in `config/<env>/app.env`. It reads Firestore with the read-only `roles/datastore.viewer`: the users and the links (#260).
 - Every user has a feed token of their own, stored as a hash in Firestore ([users.md](users.md)). The secret `FEED_TOKEN_SECRET` holds only the maintainer's service token, which the service does not read.
 - Cloud Run: minimum 0 and maximum 1 instance, 512 MiB, 1 vCPU, CPU only during requests.
-- Cloud Build is a fallback of step 9 for the first setup, used when Docker cannot push the image, and the build of every run of `gcp-deploy.sh` ("Updating the service"). Only the resources and IAM roles named here and in [agents-access.md](agents-access.md) are created, with one temporary exception: the bucket of Cloud Build, removed again within step 9 or within each run of the script by the maintainer. The Cloud Build API stays enabled once [agents-access.md](agents-access.md) has been run (its step 3). No service account key is ever created.
+- Cloud Build is a fallback of step 9 for the first setup, used when Docker cannot push the image, and the build of every run of `gcp-deploy.sh` ("Updating the service"). Only the resources and IAM roles of the foundations ([terraform.md](terraform.md)), and those named here and in [agents-access.md](agents-access.md), are created, with one temporary exception: the bucket of Cloud Build, removed again within step 9 or within each run of the script by the maintainer. The Cloud Build API stays enabled once [agents-access.md](agents-access.md) has been run (its step 3). No service account key is ever created.
 
 ## Before you start
 
@@ -67,7 +68,7 @@ git clone https://github.com/nuccio/linkcast.git && cd linkcast
 cp config/dev/gcp.example.env config/dev/gcp.env
 ```
 
-Edit `config/dev/gcp.env` with a text editor: set `PROJECT_ID` and `BUCKET_NAME` (and `REGION` if you chose another one), and the other values when a later runbook needs them. Git ignores it, so the real values stay out of every commit; never commit it, force-add it or paste it anywhere. Then, with the line of "Loading the variables":
+Edit `config/dev/gcp.env` with a text editor: set `PROJECT_ID` and `BUCKET_NAME` (and `REGION` if you chose another one), and the other values when a later runbook needs them. Keep every value in double quotes. Git ignores it, so the real values stay out of every commit; never commit it, force-add it or paste it anywhere. Then, with the line of "Loading the variables":
 
 ```bash
 set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
@@ -80,129 +81,43 @@ Expected: `git check-ignore` prints `config/dev/gcp.env` (it is ignored), then `
 
 ## Step 1: Budget with alerts
 
-In the console: Billing, select the billing account, Budgets & alerts, Create budget.
-
-- Scope: only the project `<PROJECT_ID>`, all services. The console does not read your shell: type the real project id there (`echo "$PROJECT_ID"` prints it).
-- Amount: specified amount, **$5** per month.
-- Alert thresholds: 50% actual, 90% actual, 100% actual and 100% forecasted.
-- Notifications: e-mail to the billing account administrators.
-
-Expected: the budget appears in the list with four alert thresholds. The budget only warns; it does not stop spending.
+Terraform creates it ([terraform.md](terraform.md)): `LinkCast dev`, scoped to the project `<PROJECT_ID>`, with the four alerts above, sent to the billing account administrators. The budget only warns; it does not stop spending.
 
 ## Step 2: Enable the APIs
 
-```bash
-gcloud services enable run.googleapis.com firestore.googleapis.com \
-  secretmanager.googleapis.com artifactregistry.googleapis.com
-```
-
-Expected: `Operation "operations/..." finished successfully.` Cloud Storage and Logging are already enabled. Do not enable Text-to-Speech or Vertex AI here: step 10 enables Text-to-Speech for the welcome episode, and Vertex AI is enabled by the pipeline runbook ([pipeline.md](pipeline.md)).
+Terraform enables them ([terraform.md](terraform.md)): Cloud Run, Firestore, Secret Manager, Artifact Registry, Text-to-Speech, Vertex AI and the others of the foundations. Cloud Storage and Logging are already enabled.
 
 ## Step 3: Logging exclusion for the request log
 
-Cloud Run's automatic request log records the full address, and so the token. Exclude it now, before the service exists. The filter names the feed services of both environments, and `linkcast`, the name used before them: it stays until that service is deleted.
+Cloud Run's automatic request log records the full address, and so the token. Terraform creates the exclusion `linkcast-request-log`, for the request log of `linkcast-feed-<env>`, before the service exists ([terraform.md](terraform.md)).
 
-In the console: Logging, Logs Router: edit the `_Default` sink, and under "Exclusion filters" add:
-
-- Name: `linkcast-request-log`
-- Filter:
-
-```text
-resource.type="cloud_run_revision"
-resource.labels.service_name=("linkcast" OR "linkcast-feed-dev" OR "linkcast-feed-prod")
-logName="projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests"
-```
-
-The console does not expand `$PROJECT_ID`. This line prints the filter with the real project id, to copy into the console (the output is for your terminal only, never for GitHub):
-
-```bash
-printf '%s\n' 'resource.type="cloud_run_revision"' 'resource.labels.service_name=("linkcast" OR "linkcast-feed-dev" OR "linkcast-feed-prod")' "logName=\"projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests\""
-```
-
-An equivalent form of the last line is `log_id("run.googleapis.com/requests")`.
-
-Expected: the exclusion is listed on the `_Default` sink, enabled. The service's own one-line logs (route, status, size, user agent; never the path) are in a different log and are not excluded. If this step is missed and the service has already been used, the token is in the logs: delete it ([users.md](users.md), "A leaked token").
+Check, before the first deploy: in the console, Logging, Logs Router, the `_Default` sink lists the exclusion, enabled. The service's own one-line logs (route, status, size, user agent; never the path) are in a different log and are not excluded. If this step is missed and the service has already been used, the token is in the logs: delete it ([users.md](users.md), "A leaked token").
 
 ### Addresses sent to the web page
 
-The bookmark and the iPhone shortcut of the web page ([ui.md](ui.md); in `prod` Terraform creates the exclusion) put the address of an article in the URL of a request. Add a second exclusion to the same sink before deploying the page that reads it. The other requests of the page stay in the log.
-
-- Name: `linkcast-ui-address`
-- Filter:
-
-```text
-resource.type="cloud_run_revision"
-resource.labels.service_name="linkcast-ui-dev"
-logName="projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests"
-httpRequest.requestUrl=~"url(=|%3D)"
-```
-
-This line prints it with the real project id, for your terminal only:
-
-```bash
-printf '%s\n' 'resource.type="cloud_run_revision"' 'resource.labels.service_name="linkcast-ui-dev"' "logName=\"projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests\"" 'httpRequest.requestUrl=~"url(=|%3D)"'
-```
+The bookmark and the iPhone shortcut of the web page ([ui.md](ui.md)) put the address of an article in the URL of a request. Terraform creates a second exclusion, `linkcast-ui-address`, for those requests of `linkcast-ui-<env>` ([terraform.md](terraform.md)). It must exist before the page that reads the address is deployed. The other requests of the page stay in the log.
 
 Expected: both exclusions are listed on the `_Default` sink, enabled.
 
 ## Step 4: Service account
 
-```bash
-gcloud iam service-accounts create "$FEED_SA" \
-  --display-name="LinkCast feed service (dev)"
-```
-
-Expected: `Created service account [...]`, with the name `FEED_SA`. Its address is `${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com`.
+Terraform creates it ([terraform.md](terraform.md)): the account `FEED_SA`, whose address is `${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com`.
 
 ## Step 5: Bucket
 
-```bash
-gcloud storage buckets create "gs://$BUCKET_NAME" \
-  --location="$REGION" \
-  --uniform-bucket-level-access \
-  --public-access-prevention
-
-gcloud storage buckets add-iam-policy-binding "gs://$BUCKET_NAME" \
-  --member="serviceAccount:${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/storage.objectViewer" \
-  --condition="title=$FEED_SA,expression=resource.type == 'storage.googleapis.com/Bucket' || resource.name.startsWith('projects/_/buckets/$BUCKET_NAME/objects/dev/')"
-```
-
-Expected: a `Creating` line with your bucket name, then the updated IAM policy listing the binding with its condition. The bucket is private.
+Terraform creates the bucket and grants `FEED_SA` the role `roles/storage.objectViewer` on it, with a condition ([terraform.md](terraform.md)). The bucket is private.
 
 What the condition allows, exactly. Cloud Storage checks `storage.objects.list` on the bucket, not on the objects, and a condition cannot limit a listing to a prefix. So the first half of the expression lets the account list **the whole bucket**: it can see the names and the metadata (size, dates, checksums) of every object, those under `prod/` too. The second half lets it read the **contents** of the objects under `dev/` only. It cannot read the contents of anything else, and it can write nothing. The service itself lists only its own folder.
 
 ## Step 6: Firestore
 
-```bash
-gcloud firestore databases create --location="$REGION" --type=firestore-native
-```
+Terraform creates the `(default)` database, in Native mode, with delete protection ([terraform.md](terraform.md)). It starts empty. Each project has its own database; IAM does not limit it within the project.
 
-Expected: the `(default)` database is created in Native mode and stays empty. Each project has its own database; IAM does not limit it within the project.
-
-The feed service reads the users and the links of Firestore, and never writes:
-
-```bash
-gcloud projects add-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/datastore.viewer" --condition=None
-```
+The feed service reads the users and the links of Firestore, and never writes: Terraform grants `FEED_SA` the read-only `roles/datastore.viewer` on the project.
 
 ## Step 7: Secret of the maintainer's feed token
 
-The secret is created empty: its first version is written by `user add` in step 10. No account of the services reads it. **The replication policy of a secret cannot be changed after the secret is created: choose now.** The default is automatic replication (what the first setup used):
-
-```bash
-gcloud secrets create "$FEED_TOKEN_SECRET" --replication-policy=automatic
-```
-
-To keep the secret in the region only, run this command instead of the one above:
-
-```bash
-gcloud secrets create "$FEED_TOKEN_SECRET" --replication-policy=user-managed --locations="$REGION"
-```
-
-Expected: `Created secret [...].`, with the name `FEED_TOKEN_SECRET`. Create the second secret, `API_SECRET_NAME`, too ([pipeline.md](pipeline.md), "Pipeline 5").
+Terraform creates the secrets `FEED_TOKEN_SECRET` and `API_SECRET_NAME` empty, with automatic replication ([terraform.md](terraform.md)). The first version of the first one is written by `user add` in step 10. No account of the services reads them. **The replication policy of a secret cannot be changed after the secret is created.**
 
 ## Step 8: Upload the test episode and the cover
 
@@ -222,36 +137,7 @@ Expected: a `Copying file://assets/cover-art/linkcast-cover-3000.png to ...` lin
 
 ## Step 9: Artifact Registry and image
 
-```bash
-gcloud artifacts repositories create linkcast \
-  --repository-format=docker --location="$REGION"
-```
-
-Expected: `Created repository [linkcast].` Now add a cleanup policy that keeps the last 2 images. A `Keep` policy alone deletes nothing, so the file has a `Delete` policy for everything else next to it. Create `~/cleanup.json` in the shell (your home directory, outside the repository):
-
-```bash
-cat > "$HOME/cleanup.json" <<'EOF'
-[
-  {
-    "name": "keep-last-2",
-    "action": {"type": "Keep"},
-    "mostRecentVersions": {"keepCount": 2}
-  },
-  {
-    "name": "delete-others",
-    "action": {"type": "Delete"},
-    "condition": {"tagState": "any"}
-  }
-]
-EOF
-```
-
-```bash
-gcloud artifacts repositories set-cleanup-policies linkcast \
-  --location="$REGION" --policy="$HOME/cleanup.json" --no-dry-run
-```
-
-Expected: the command prints the two policies (`keep-last-2` and `delete-others`) now set on the repository; any image beyond the 2 most recent is deleted. Then build and push the image with Docker in the shell (it uses your own login and adds no IAM):
+Terraform creates the repository `linkcast` with a cleanup policy that keeps the last 2 images ([terraform.md](terraform.md)). Build and push the image with Docker in the shell (it uses your own login and adds no IAM):
 
 ```bash
 gcloud auth configure-docker "${REGION}-docker.pkg.dev"
@@ -334,10 +220,9 @@ Keep the address in a shell variable of the same session:
 SERVICE_URL=$(gcloud run services describe linkcast-feed-dev --region="$REGION" --format='value(status.url)')
 ```
 
-A new user starts with the welcome episode (#267), so publish its template first ([ctl.md](ctl.md#the-welcome-episode)). It needs Text-to-Speech:
+A new user starts with the welcome episode (#267), so publish its template first ([ctl.md](ctl.md#the-welcome-episode)). It needs Text-to-Speech, which Terraform enables:
 
 ```bash
-gcloud services enable texttospeech.googleapis.com --project "$PROJECT_ID"
 printf 'Text file: '; read -r WELCOME_TEXT; ./linkcast-ctl.sh welcome publish "$WELCOME_TEXT" --env dev
 ```
 
@@ -524,6 +409,8 @@ gcloud storage ls | grep _cloudbuild
 
 The `grep` should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too. If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
 
+Terraform manages the bucket, Firestore, the secret, the repository, the account, the grants, the exclusions and the budget. **Leave Terraform first** ("Going back in `dev`" in [terraform.md](terraform.md)), or the next `apply` creates them again.
+
 Then, in this order (these lines are for `dev`; for `prod`, see "Going back" in [terraform.md](terraform.md); remove the [pipeline](pipeline.md#pipeline-teardown) first if it was set up):
 
 ```bash
@@ -532,14 +419,15 @@ gcloud artifacts repositories delete linkcast --location="$REGION"
 gcloud secrets delete "$FEED_TOKEN_SECRET"
 gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/datastore.viewer --condition=None
 gcloud storage rm --recursive "gs://${BUCKET_NAME:?}"
+gcloud firestore databases update --database='(default)' --no-delete-protection
 gcloud firestore databases delete --database='(default)'
 gcloud iam service-accounts delete "${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"
 ```
 
-Then in the console: delete the Logging exclusions `linkcast-request-log` and `linkcast-ui-address` from the `_Default` sink, delete the budget, and optionally disable the APIs enabled in step 2 and step 10. The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.
+Then in the console: delete the Logging exclusions `linkcast-request-log` and `linkcast-ui-address` from the `_Default` sink, delete the budget `LinkCast dev`, and optionally disable the APIs of the foundations. The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.
 
 At the end, delete the local files that held the real values:
 
 ```bash
-rm -f config/dev/gcp.env "$HOME/cleanup.json" "$HOME/apis-before.txt"
+rm -f config/dev/gcp.env "$HOME/apis-before.txt"
 ```
