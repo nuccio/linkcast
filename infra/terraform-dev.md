@@ -151,6 +151,8 @@ Expected: `Plan: 16 to import, 29 to add, 10 to change, 0 to destroy.` These are
 - [ ] `delete_protection_state` and `deletion_policy` of Firestore.
 - [ ] `deletion_policy` of the two buckets.
 
+After an `apply` that stopped halfway, the numbers are lower, because the plan holds only what is missing.
+
 **Stop** on anything else. Go back: `rm dev.tfplan`.
 
 This lists the changes, with their names only:

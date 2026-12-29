@@ -241,6 +241,8 @@ Expected: `No changes. Your infrastructure matches the configuration.` Then clos
 
 What was created stays, and the state records it. Repeat blocks 3 and 4 of "Create the resources": the new plan holds only what is missing. On a new project this can happen while an API is still being enabled.
 
+**For `dev`, repeat steps 7 and 8 of [terraform-dev.md](terraform-dev.md#7-read-the-plan) instead:** blocks 3 and 4 here act on `prod`.
+
 | Message | Cause | What to do |
 |---|---|---|
 | `SERVICE_DISABLED`, or an API "has not been used in project" | The API was enabled a moment ago | Wait 5 minutes, then blocks 3 and 4 |
