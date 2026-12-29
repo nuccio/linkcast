@@ -906,7 +906,11 @@ def test_the_parts_after_a_branch_are_read_as_before(parts, selected):
 
 
 @pytest.mark.parametrize("parts, agents, total", [
-    ([], 0, 17),  # five steps, the workflow, the entry, the checks and three of Cloud Build
+    ([], 0, 13),  # the build and five deploys of the steps, the workflow, the build and deploy of the entry, the checks, three of Cloud Build
+    ([], 1, 10),
+    (["step:mp3"], 1, 3),
+    (["step:audio", "step:mp3"], 1, 4),
+    (["ui-api", "ui"], 1, 5),
     (["entry"], 0, 6),
     (["entry"], 1, 3),
     (["workflow"], 0, 2),
