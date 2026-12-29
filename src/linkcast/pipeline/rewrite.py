@@ -12,7 +12,8 @@ of ``linkcast.pipeline.sections``, and a change to one is the maintainer's. The
 user of the link may replace the functional part of the text of each field
 (#305): the step reads those texts once, before the first request.
 
-Every request has the same system instruction, schema and thinking level, and
+Every request has the same system instruction and thinking level, the same schema
+(stricter for the adaptation, which must hold its two fields), and
 one user message that only grows: the message of the request before, its
 answer between ``<written>`` markers, and the next step. The code, never the
 model, counts the words, checks the names of the fields and assembles the text:
@@ -37,6 +38,7 @@ The step records numbers only (``ctx.metadata``). No article text, prompt or ans
 is ever logged or put in an error.
 """
 
+import copy
 import json
 import logging
 import os
@@ -161,8 +163,10 @@ HOW_TO_WORK_SHORT = "\n".join([
 # The text of "adaptation". It is not one of the texts a user can change.
 ADAPTATION = (
     "the article told in Italian, from beginning to end, in the order of the article. Condense the wording, not the "
-    "content: this is not a summary. Keep every claim, figure, name and condition, and every step of the reasoning. "
-    "Leave out repetitions, examples that show the same thing twice, digressions, and what is not part of the subject, "
+    "content: this is not a summary. Keep every claim, figure, name and condition, and every step of the reasoning, "
+    "down to the last part of the article. Where the article gives a figure, give that figure and what it measures, "
+    "not a sentence that says something improves or is confirmed. When you are below the maximum, do not leave out a "
+    "fact to be shorter. Leave out repetitions, examples that show the same thing twice, digressions, and what is not part of the subject, "
     "such as thanks, invitations to subscribe and lists of links. From a table take only the figures that matter to "
     "the article. Do not announce what comes next, do not comment and do not add a conclusion. At most {max} words."
 )
@@ -201,6 +205,10 @@ SCHEMA = {
     },
     "required": ["fields"],
 }
+# The adaptation request alone asks for exactly its fields: the model added or repeated one, and parse() refused it.
+ADAPTATION_SCHEMA = copy.deepcopy(SCHEMA)
+ADAPTATION_SCHEMA["properties"]["fields"] |= {"minItems": 2, "maxItems": 2}
+ADAPTATION_SCHEMA["properties"]["fields"]["items"]["properties"]["name"]["enum"] = NAMES["adaptation"]
 
 
 def _data(text: str) -> str:
@@ -394,7 +402,7 @@ def generate(client, model: str, content: str, step: str) -> dict:
         max_output_tokens=MAX_OUTPUT_TOKENS,
         thinking_config=types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW),
         response_mime_type="application/json",
-        response_json_schema=SCHEMA,
+        response_json_schema=ADAPTATION_SCHEMA if step == "adaptation" else SCHEMA,
     )
     try:
         response = client.models.generate_content(model=model, contents=content, config=config)

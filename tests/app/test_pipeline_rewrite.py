@@ -229,7 +229,7 @@ PROMPT_HASHES = {
     "open_questions": "65f8c7a06051d418bdc9afaf3e4461f7a0e51e7bd67c50558a033fc22a6576b2",
     "opening": "d59ec790d7994e9277dae69496de90963dbdd0504208b2328b292776e88a0599",
     "HOW_TO_WORK_SHORT": "9233470ae206e25b3c77e362339599275ceb1ceb66b89abf12b1b166ed51d40e",
-    "adaptation": "d5a3947bb6cdef357b012acfd2f08a9dc3c1d44b5183c9fec6906faf7f4c2722",
+    "adaptation": "0db368f08b2a9d55679f7f5bcc928534d0ecdab21e1df901322fa6d028d26ada",
     "opening_short": "5e7acce2fa1e84edc7d23c966dd0bf8b42cbaec1a674116be62647be83ec8a15",
 }
 
@@ -278,8 +278,8 @@ REQUEST_HASHES = {
         "c2612f79e9c56f38235ec372971e46bb3e6e79962c55892b5ad094803da2f18f",
     ],
     200: [
-        "0f743874ec6f0d7019f0abea793b8e8f947f987c45b9b49ce544b80266cbd431",
-        "3ab8da5f744331a6870ed46333d1808daa8ee453c34dbc136481df8e7febdfbe",
+        "2b40e9f62db3e13e2f81db2a8d9f3aaa7f1cac09293dc5d34e9dc0ee020aa218",
+        "f47d62d2eb57dc5f6ba809df640883466d46a0e3f58b7a1bf2dd46fa6d5491ac",
     ],
 }
 
@@ -560,8 +560,10 @@ def test_the_model_comes_from_the_settings_else_the_default():
 
 ADAPTATION = (
     "the article told in Italian, from beginning to end, in the order of the article. Condense the wording, not the "
-    "content: this is not a summary. Keep every claim, figure, name and condition, and every step of the reasoning. "
-    "Leave out repetitions, examples that show the same thing twice, digressions, and what is not part of the subject, "
+    "content: this is not a summary. Keep every claim, figure, name and condition, and every step of the reasoning, "
+    "down to the last part of the article. Where the article gives a figure, give that figure and what it measures, "
+    "not a sentence that says something improves or is confirmed. When you are below the maximum, do not leave out a "
+    "fact to be shorter. Leave out repetitions, examples that show the same thing twice, digressions, and what is not part of the subject, "
     "such as thanks, invitations to subscribe and lists of links. From a table take only the figures that matter to "
     "the article. Do not announce what comes next, do not comment and do not add a conclusion. At most {max} words."
 )
@@ -616,6 +618,54 @@ def test_the_two_requests_of_a_short_article():
     assert '"results"' not in second
     for name in ("who", "what", "maturity"):
         assert f'"{name}": {sections.FUNCTIONAL[name]} {sections.TECHNICAL[name]}' in second
+
+
+# The schema of every request but the adaptation: as before #339.
+SCHEMA = {
+    "type": "object",
+    "properties": {
+        "fields": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {"name": {"type": "string"}, "text": {"type": "string"}},
+                "required": ["name", "text"],
+            },
+        }
+    },
+    "required": ["fields"],
+}
+
+
+def schemas_sent(blocks, answers):
+    gemini = FakeGemini(*answers)
+    run(context(blocks), gemini)
+    return [c["config"].response_json_schema for c in gemini.calls]
+
+
+def test_the_adaptation_request_asks_for_exactly_its_two_fields_and_the_opening_keeps_the_schema():
+    first, second = schemas_sent(article(200), short_chain())
+    assert first == {
+        "type": "object",
+        "properties": {
+            "fields": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": {
+                    "type": "object",
+                    "properties": {"name": {"type": "string", "enum": ["title", "adaptation"]}, "text": {"type": "string"}},
+                    "required": ["name", "text"],
+                },
+            }
+        },
+        "required": ["fields"],
+    }
+    assert second == SCHEMA
+
+
+def test_the_seven_requests_of_a_long_article_keep_the_schema():
+    assert schemas_sent(BLOCKS, chain()) == [SCHEMA] * 7
 
 
 def test_how_to_work_on_a_short_article_keeps_the_rules_except_one_fact_one_field():
