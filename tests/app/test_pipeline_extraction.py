@@ -448,6 +448,7 @@ def test_the_answer_carries_the_title_and_the_source():
     extraction.run(ctx, FakeHttp({URL: page("article_rich.html")}))
     words = ctx.metadata.pop("extracted_words")
     assert words >= extraction.MIN_WORDS
+    assert ctx.metadata.pop("article_bytes") > 0
     assert ctx.metadata == {"title": "Ten Squared Ideas", "source": "Example Journal"}
 
 
@@ -458,6 +459,14 @@ def test_the_title_is_one_line_cut_and_a_missing_one_is_left_out(monkeypatch):
         extraction.run(ctx, None)
         assert ctx.metadata.get("title") == expected
         assert ctx.metadata["source"] == "example.org"
+
+
+def test_the_answer_carries_the_bytes_of_the_title_and_the_text(monkeypatch):
+    monkeypatch.setattr(extraction, "extract_with_report", lambda http, url: ("Caf\u00e9", "", "perch\u00e9\nsi", [], [], None))
+    ctx = run_context()
+    output = extraction.run(ctx, None)
+    assert ctx.metadata["article_bytes"] == len("Caf\u00e9\nperch\u00e9\nsi".encode()) == 16
+    assert output.split(b"\n", 1)[1] == "Caf\u00e9\nperch\u00e9\nsi".encode()
 
 
 # --- possibly truncated pages (#6) ------------------------------------------------------

@@ -43,6 +43,9 @@
         <input type="range" min="0" max="{{ row.duration or 1 }}" step="1" value="0" aria-label="{{ t.seek }}">
         <span class="total">{{ row.clock }}</span>
         <audio preload="none" src="{{ url_for('audio', link_id=row.id) }}"></audio>
+        {% if row.sizes %}
+        <p class="sizes">{% for size in row.sizes %}<span>{% if not loop.first %}<span aria-hidden="true">→ </span>{% endif %}{{ size.name }} <b>{{ size.value }}</b></span>{% if not loop.last %} {% endif %}{% endfor %}</p>
+        {% endif %}
       </div>
       {% endif %}
       {% if row.status != "in_progress" %}

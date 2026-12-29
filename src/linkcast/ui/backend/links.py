@@ -33,6 +33,13 @@ def _time(value: datetime) -> str:
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _size(value) -> int | None:
+    """A recorded size in bytes; None when missing, zero or not a number."""
+    # isdigit alone also accepts characters such as superscripts, which int refuses.
+    text = str(value or "")
+    return (int(text) or None) if text.isascii() and text.isdigit() else None
+
+
 def row(link_id: str, data: dict, now: datetime) -> dict:
     status, stopped = state(data, now)
     metadata = data.get("metadata") or {}
@@ -50,6 +57,7 @@ def row(link_id: str, data: dict, now: datetime) -> dict:
         "added": _time(data["created"]),
         "updated": _time(data["updated"]),
         "duration": int(duration) if duration.isdigit() else None,
+        "sizes": {name: _size(metadata.get(f"{name}_bytes")) for name in ("article", "rewrite", "mp3")},
     }
 
 

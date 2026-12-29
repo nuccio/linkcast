@@ -155,6 +155,54 @@ def test_a_row_with_and_without_title_and_duration():
     assert "Processed 22 Dec 8:31<" in html and "Duration" not in html
 
 
+@pytest.mark.parametrize("value, shown", [
+    (1, "0.0 KB"), (14_249, "14.2 KB"), (14_250, "14.3 KB"), (999_949, "999.9 KB"), (999_950, "1.0 MB"),
+    (999_999, "1.0 MB"), (1_000_000, "1.0 MB"), (7_900_000, "7.9 MB"), (12_350_000, "12.4 MB"),
+])
+def test_a_size_is_in_kb_below_1_mb_and_in_mb_from_there(value, shown):
+    assert frontend._size(value) == shown
+
+
+def sizes_line(**sizes) -> str:
+    """The line of the sizes as HTML, empty when the page has none."""
+    html = page(link(sizes=sizes))
+    found = re.findall(r'<p class="sizes">.*?</p>', html, re.DOTALL)
+    assert len(found) <= 1
+    return found[0] if found else ""
+
+
+def visible(html: str) -> str:
+    return " ".join(re.sub(r"<[^>]+>", "", html).split())
+
+
+ARROW = '<span aria-hidden="true">\u2192 </span>'
+
+
+def test_the_three_sizes_are_one_line_under_the_player():
+    line = sizes_line(article=14_200, rewrite=6_800, mp3=7_900_000)
+    assert visible(line) == "Article 14.2 KB \u2192 Rewrite 6.8 KB \u2192 MP3 7.9 MB"
+    assert line.startswith('<p class="sizes"><span>Article <b>14.2 KB</b></span> <span>' + ARROW + "Rewrite")
+    assert line.count(ARROW) == 2 and line.count("</span> <span>") == 2
+    html = page(link(sizes={"mp3": 1}))
+    player = html.split('<div class="player" hidden>')[1].split("</div>")[0]
+    assert player.index("<audio") < player.index('class="sizes"')
+    assert html.count("0.0 KB") == 1
+
+
+def test_a_missing_size_takes_its_arrow_with_it():
+    line = sizes_line(article=14_200, rewrite=None, mp3=7_900_000)
+    assert visible(line) == "Article 14.2 KB \u2192 MP3 7.9 MB" and line.count(ARROW) == 1
+    line = sizes_line(article=None, rewrite=6_800, mp3=7_900_000)
+    assert visible(line) == "Rewrite 6.8 KB \u2192 MP3 7.9 MB" and line.count(ARROW) == 1
+    assert line.startswith('<p class="sizes"><span>Rewrite')
+
+
+def test_no_line_without_sizes_or_from_a_backend_that_sends_none():
+    assert sizes_line(article=None, rewrite=None, mp3=None) == ""
+    html = page(link())
+    assert 'class="sizes"' not in html and 'class="player"' in html
+
+
 def test_titles_addresses_and_reasons_are_plain_text():
     html = page(
         link(title="<script>x</script>", source='"><b>'),
@@ -307,6 +355,7 @@ def test_the_english_file_has_every_text_the_page_uses():
     used |= {f"row.{k}" for k in ("processed", "duration", "in_progress", "failed", "stopped", "rejected")}
     used |= {f"stage.{s}" for s in ("register", "extraction", "rewrite", "audio", "mp3", "feed")}
     used.add("date")
+    used |= {f"size.{k}" for k in ("article", "rewrite", "mp3")}
     assert used <= set(texts), used - set(texts)
 
 

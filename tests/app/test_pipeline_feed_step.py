@@ -260,7 +260,7 @@ def test_real_step_publishes_through_the_app(monkeypatch):
         "/", json={"link_id": LINK_ID, "input": f"dev/mp3/{LINK_ID}.mp3", "attempt": 1}
     )
     assert response.status_code == 200
-    assert response.get_json() == {"output": f"dev/feed/{LINK_ID}.txt"}
+    assert response.get_json() == {"output": f"dev/feed/{LINK_ID}.txt", "metadata": {"mp3_bytes": len(MP3)}}
     assert f"dev/{LINK_ID}.mp3" in feed_bucket.objects
     assert feed_bucket.metadata[f"dev/{LINK_ID}.mp3"] == {
         "title": "The Title",
@@ -427,10 +427,10 @@ def test_the_answer_carries_the_duration_in_whole_seconds():
     ctx = context()
     ctx.bucket.objects[ctx.input_name] = frame * 100
     feed.run(ctx, FeedBucket())
-    assert ctx.metadata == {"duration": 2}
+    assert ctx.metadata == {"duration": 2, "mp3_bytes": 9600}
 
 
-def test_a_duration_that_cannot_be_read_is_left_out():
+def test_a_duration_that_cannot_be_read_is_left_out_and_the_size_is_not():
     ctx = context()
     feed.run(ctx, FeedBucket())
-    assert ctx.metadata == {}
+    assert ctx.metadata == {"mp3_bytes": len(MP3)}

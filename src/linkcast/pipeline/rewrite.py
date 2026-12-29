@@ -408,7 +408,9 @@ def run(ctx, client, db, default_model: str) -> bytes:
     text = "\n".join(body[name] for name in BODY if body[name])
     ctx.metadata["rewrite_sections_customized"] = sum(item["customized"] for item in texts.values())
     record(ctx, article_words, 6 + 1, chain.answers, {**body, **opening}, f"{brief}\n{text}")
-    return f"{ctx.url} {ctx.brief}\n{title}\n{brief}\n{text}".encode("utf-8")
+    content = f"{title}\n{brief}\n{text}"
+    ctx.metadata["rewrite_bytes"] = len(content.encode("utf-8"))
+    return f"{ctx.url} {ctx.brief}\n{content}".encode("utf-8")
 
 
 def record(ctx, article_words: int, requests: int, answers: list[dict], used: dict[str, str], spoken: str) -> None:

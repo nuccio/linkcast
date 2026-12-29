@@ -79,6 +79,15 @@ def _clock(seconds: int) -> str:
     return f"{seconds // 60}:{seconds % 60:02}"
 
 
+def _size(value: int) -> str:
+    """Bytes in KB, or in MB from 1 MB, with one decimal; 1 KB is 1000 bytes."""
+    tenths, unit = (value + 50) // 100, "KB"
+    # What would read 1000.0 KB is 1.0 MB.
+    if tenths >= 10_000:
+        tenths, unit = (value + 50_000) // 100_000, "MB"
+    return f"{tenths // 10}.{tenths % 10} {unit}"
+
+
 def _date(value: str, texts: dict) -> str:
     at = datetime.fromisoformat(value).astimezone(ROME)
     return texts["date"].format(
@@ -108,6 +117,8 @@ def view(link: dict, texts: dict) -> dict:
         key = "duration"
     if link["stopped"]:
         key = "stopped"
+    # An older backend sends no sizes.
+    sizes = link.get("sizes") or {}
     return {
         "id": link["id"],
         "status": status,
@@ -118,6 +129,10 @@ def view(link: dict, texts: dict) -> dict:
         "line": texts[f"row.{key}"].format(**values),
         "duration": link["duration"] or 0,
         "clock": values["duration"] or "0:00",
+        "sizes": [
+            {"name": texts[f"size.{key}"], "value": _size(sizes[key])}
+            for key in ("article", "rewrite", "mp3") if sizes.get(key)
+        ],
     }
 
 
