@@ -381,6 +381,8 @@ Expected, these 7, each with its condition title:
 | Pipeline | `STEP_SA` | `roles/storage.objectUser` | `linkcast-dev-folder` |
 | Pipeline | `UI_API_SA` | `roles/storage.objectUser` | `linkcast-ui-dev-folder` |
 
+The 15th grant, `roles/bigquery.dataEditor` of `WORKFLOW_SA` on the dataset: check it as in "Pipeline 4" of [pipeline.md](pipeline.md). Expected: the workflow account in `access`, with role `WRITER` or `roles/bigquery.dataEditor`.
+
 The enabled APIs:
 
 ```bash
@@ -483,11 +485,17 @@ Then tell the session, which runs `./linkcast-ctl.sh verify --env dev`.
 
 - **Before the `apply`:** `rm dev.tfplan`. Only the APIs of step 3 and the state bucket were added.
 - **If the `apply` stops halfway:** what was done stays in the state. A new `plan` holds only what is missing.
-- **After the `apply`:** a PR corrects the code, then `plan` and `apply`. To undo at once, load the values of `dev` and run the commands below. **Terraform sets them again at the next `apply`**, so the PR is still needed.
+- **After the `apply`:** a PR corrects the code, then `plan` and `apply`. To undo at once, use a new Terminal window and load the values of `dev`. **Terraform sets them again at the next `apply`**, so the PR is still needed.
 
   ```bash
+  cd ~/Dev/LinkCast
   set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
   echo "$PROJECT_ID"
+  ```
+
+  Expected: the id of `dev`. **If it is another id, or empty, stop:** the next commands would change that project. Only then:
+
+  ```bash
   gcloud firestore databases update --database='(default)' --no-delete-protection --project "$PROJECT_ID"
   gcloud logging sinks update _Default --project "$PROJECT_ID" --update-exclusion="name=linkcast-request-log,filter=resource.type=\"cloud_run_revision\" resource.labels.service_name=(\"linkcast\" OR \"linkcast-feed-dev\" OR \"linkcast-feed-prod\") logName=\"projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests\""
   gcloud logging sinks update _Default --project "$PROJECT_ID" --update-exclusion="name=linkcast-ui-address,filter=resource.type=\"cloud_run_revision\" resource.labels.service_name=\"linkcast-ui-dev\" logName=\"projects/$PROJECT_ID/logs/run.googleapis.com%2Frequests\" httpRequest.requestUrl=~\"url(=|%3D)\""
@@ -508,7 +516,7 @@ The counts in this runbook are for the first run: read each plan.
 
 ## A new `dev` project
 
-A new project has nothing to import. **Remove `infra/terraform/dev/imports.tf` first**, or the `plan` stops.
+A new project has nothing to import. **Remove `infra/terraform/dev/imports.tf` first**, or the `plan` stops. Remove it with a PR, which also changes its test in `tests/test_terraform.py`: a local removal leaves the checkout dirty, and the deploy scripts refuse it.
 
 Then follow the steps of `prod`, with `dev` in place of `prod` in the paths. Instead of step 2, copy `config/dev/gcp.example.env` to `config/dev/gcp.env` and fill it in. `dev` has no website: the plan says `45 to add`. Then do what Terraform does not: [setup.md](setup.md), [pipeline.md](pipeline.md), [ui.md](ui.md) and [agents-access.md](agents-access.md).
 

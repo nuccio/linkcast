@@ -18,7 +18,7 @@ How it works. A separate Google account, used for nothing else (the agents' Goog
 
    The last line stops here if the variable is empty: the grant in step 6 would silently do nothing and the login in step 7 would use the wrong browser account.
 
-2. Create the service account and give it the project roles, and the right to act as the runtime accounts and as itself (the builds run as `AGENT_SA`). The two accounts of the web page, `UI_SA` and `UI_API_SA`, are created later: their grant is in [ui.md](ui.md):
+2. Create the service account and give it the project roles, and the right to act as the runtime accounts and as itself (the builds run as `AGENT_SA`). The grant on the two accounts of the web page, `UI_SA` and `UI_API_SA`, is in [ui.md](ui.md):
 
    ```bash
    gcloud iam service-accounts create "$AGENT_SA" --project "$PROJECT_ID" --display-name="LinkCast agent sessions (dev)"

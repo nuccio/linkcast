@@ -24,7 +24,7 @@ locals {
     ui_api_datastore   = { account = "ui_api", role = "roles/datastore.user" }
   }
 
-  # Conditions of the storage grants, as in the runbooks.
+  # Conditions of the storage grants.
   feed_objects     = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.feed.name}/objects/${var.environment}/')"
   welcome_objects  = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.feed.name}/objects/welcome/')"
   pipeline_objects = "resource.name.startsWith('projects/_/buckets/${google_storage_bucket.pipeline.name}/objects/${var.environment}/')"

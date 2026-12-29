@@ -385,6 +385,20 @@ def test_the_tables_to_compare_hold_the_grants_of_the_module():
     assert len(listed) == len(rows) == 7
 
 
+def test_going_back_in_dev_checks_the_project_before_changing_it():
+    """A window of prod must never run the commands: load, look, stop, then change."""
+    part = dev_section().split("### Going back in `dev`")[1]
+    part = re.sub(r"^  ", "", part, flags=re.MULTILINE)  # blocks inside a list
+    changes = [m for m in re.finditer(r"```bash\n(.*?)```", part, flags=re.DOTALL) if re.search(r"gcloud .* update ", m[1])]
+    assert changes
+    for change in changes:
+        assert "set -a" not in change[1]
+        before = list(re.finditer(r"```bash\n(.*?)```", part[: change.start()], flags=re.DOTALL))[-1]
+        assert before[1].startswith("cd ~/Dev/LinkCast\n") and 'echo "$PROJECT_ID"' in before[1]
+        assert "source config/dev/gcp.env" in before[1]
+        assert "stop" in part[before.end() : change.start()]
+
+
 def test_test_episode_is_a_short_small_mp3():
     data = TEST_MP3.read_bytes()
     assert len(data) < 200 * 1024

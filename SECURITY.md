@@ -46,7 +46,7 @@ Only the maintainer removes a user, with `linkcast-ctl user remove` (#263); work
 
 ## Logs
 
-- Cloud Run's automatic request log records the full address, so the token. The runbook adds a Logging exclusion for that log of the service **before the first deploy**. If the exclusion was missed, replace the tokens. A sending token travels in a header, which that log does not hold.
+- Cloud Run's automatic request log records the full address, so the token. Terraform creates a Logging exclusion for that log of the service **before the first deploy**. If the exclusion was missed, replace the tokens. A sending token travels in a header, which that log does not hold.
 - The service writes its own log: route name, status, size and user agent, never the path or the token. The error logs of the application never contain the path (only the route name and the exception type), the error log of gunicorn has the segment after `/feed/` replaced, and the container runs without an access log.
 - No service logs an address or a token. Tests check it.
 
