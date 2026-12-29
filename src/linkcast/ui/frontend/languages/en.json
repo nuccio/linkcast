@@ -106,7 +106,7 @@
   "customize.link": "Customize",
   "customize.title": "Customize your episodes",
   "customize.about": "Each box says what one part of an episode tells. The parts are listed in the order you hear them. You can write in any language.",
-  "customize.applies": "A change applies to the episodes written from now on. The episodes already made do not change. For a short article, some word limits are lower.",
+  "customize.applies": "A change applies to the episodes written from now on. The episodes already made do not change. The title and the opening apply to every article. The parts of the body do not apply to a short article, up to about 750 words: its episode follows the article from beginning to end.",
   "customize.opening": "The opening",
   "customize.body": "The body",
   "customize.default": "Default",

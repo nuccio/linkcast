@@ -50,7 +50,7 @@ The sign-in screen of the project can stay in "Testing", either way: an app that
 
 ## The texts of the sections
 
-Each user can change what the parts of their episodes tell, in "Customize" of the page (#305). The texts apply to all their links, from the next episode written. A user who changes nothing gets the defaults. You set up nothing. `user remove --all` deletes the texts.
+Each user can change what the parts of their episodes tell, in "Customize" of the page (#305). The texts apply to all their links, from the next episode written. Those of the title and of the opening apply to every article. Those of the body do not apply to a short article, with up to 760 words of prose. A user who changes nothing gets the defaults. You set up nothing. `user remove --all` deletes the texts.
 
 ## Removing a user
 
