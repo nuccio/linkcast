@@ -1,4 +1,4 @@
-# linkcast
+# KinkCast
 
 Listen to your readings: LinkCast turns links to articles into a private podcast feed. For each link it extracts the main text, has Gemini write it in Italian for listening, as a short brief and a structured body, and reads it with a synthetic voice, so that every article becomes an episode in the podcast app.
 
