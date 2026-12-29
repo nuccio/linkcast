@@ -569,3 +569,75 @@ def test_the_three_files_state_the_rules_for_a_branch_in_dev():
         "merge (#327), as a normal step of every issue (#277), with the runtime accounts: it reaches the paid APIs, the tokens in the requests and the data of the users of "
         "`dev`. The deploy scripts give `prod` only the code of `main`."
     ) in security
+
+
+def bullet(text: str, start: str) -> str:
+    """Return the one-line bullet or paragraph that begins with ``start``."""
+    return next(line for line in text.splitlines() if line.startswith(start))
+
+
+def test_both_files_check_the_starting_commit():
+    """A session does not start an issue from a commit older than ``origin/main`` (#337)."""
+    workflow = WORKFLOW_DOC.read_text(encoding="utf-8")
+    roles = workflow.split("## Roles and identity\n", 1)[1].split("\n## ", 1)[0]
+    assert (
+        "At the start of an issue the session also checks its commit: `git fetch origin && git merge-base "
+        "--is-ancestor origin/main HEAD` must succeed. If it fails, the session stops before the design and asks "
+        "the maintainer to update the local `main` and to start a new session (risk: a session that follows old "
+        "rules without knowing it)."
+    ) in roles
+    identity = bullet(CLAUDE_MD.read_text(encoding="utf-8"), "- In the maintainer's sessions, check the identity")
+    assert identity.endswith(
+        "At the start of an issue, `HEAD` must also hold the latest `origin/main`; if not, the session stops and "
+        "asks for a new one."
+    )
+
+
+def test_workflow_doc_keeps_the_rules_of_the_review_and_of_the_maintainer():
+    text = WORKFLOW_DOC.read_text(encoding="utf-8")
+    for start, required in (
+        ("- **One final review.**", "the session starts a fresh subagent that did not write the change."),
+        (
+            "- **One final review.**",
+            "After a `FAIL`, or any new commit, the same reviewer reads the difference and comments again: its "
+            "verdict covers the whole PR. If it cannot be resumed, a new one reads the whole diff.",
+        ),
+        ("- **Merging.**", "Only the maintainer approves and merges, with a squash"),
+        ("- **Never.**", "A session never runs workflows, pushes to `main`, approves or merges a PR, uses `--admin`"),
+        ("  The session does not ask again", "The session does not ask again when the approved design names that exact action."),
+        (
+            "  The session does not ask again",
+            "A design gives no new permission: the roles, the `deny` and the `ask` entries stay as they are.",
+        ),
+        ("- **Superpowers.**", "Sessions never install, enable or update plugins."),
+    ):
+        assert required in bullet(text, start), f"{start.strip()} does not state {required!r}"
+
+
+def test_claude_md_says_no_session_merges():
+    text = CLAUDE_MD.read_text(encoding="utf-8")
+    workflow = text.split("## Workflow\n", 1)[1].split("\n## ", 1)[0]
+    assert "No session merges." in bullet(workflow, "- Don't push, merge or touch `main`")
+
+
+def test_settings_set_is_named_in_the_pr_only():
+    text = WORKFLOW_DOC.read_text(encoding="utf-8")
+    assert "| `linkcast-ctl settings set … --env dev` | no stop; named in the PR |" in text
+    assert "named in the PR or the report" not in text
+
+
+def test_claude_md_asks_for_a_security_check_on_every_change():
+    text = CLAUDE_MD.read_text(encoding="utf-8")
+    assert (
+        "on every change: before the PR is put to the maintainer, a session or subagent that did not write the "
+        "change reads the whole diff and states its outcome in the PR."
+    ) in bullet(text, "- **Security check**")
+    for gone in ("every change to code or configuration", "needs no security check"):
+        assert gone not in text, f"leftover wording: {gone!r}"
+
+
+def test_claude_md_counts_a_touched_rule_as_a_change_to_the_rules():
+    assert (
+        "A change here that only brings `Layout` and `Commands` in line with the code, and touches no sentence "
+        "that states a rule, is not a change to the rules."
+    ) in bullet(CLAUDE_MD.read_text(encoding="utf-8"), "- Models:")
