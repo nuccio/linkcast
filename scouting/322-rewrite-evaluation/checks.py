@@ -19,6 +19,10 @@ import common
 VOWEL = "[aeiouh\u00e0\u00e8\u00e9\u00ec\u00f2\u00f9]"
 # Words that are elided before a vowel: without the apostrophe, or with a space after it, the voice splits them.
 ELIDED = re.compile(rf"\b(?:l|dell|nell|all|sull|dall|quell|quest|c|d|com|dov|anch|quant)(?:\s+|['’]\s+)(?={VOWEL})", re.IGNORECASE)
+# A benchmark whose name starts with the letter C, not an elision.
+NAMED = re.compile(r"\bC Eval\b")
+# Verbs and adjectives that end like a noun in -\u00e0 and are right without it.
+NOT_NOUNS = {"disabilita", "riabilita", "prestabilita", "esplicita", "implicita"}
 PO = re.compile(r"\bpo\b(?!['’])", re.IGNORECASE)
 UNACCENTED = re.compile(
     r"\b(?:piu|perche|poiche|affinche|benche|finche|cosi|gia|puo|cioe|pero|citta|societa|realta|verita|liberta|difficolta"
@@ -32,11 +36,13 @@ OPENING = ("who", "what", "maturity", "key_result")
 
 
 def missing_apostrophes(text: str) -> int:
+    text = NAMED.sub("", text)
     return len(ELIDED.findall(text)) + len(PO.findall(text))
 
 
 def missing_accents(text: str) -> int:
-    return len(UNACCENTED.findall(text)) + len(E_APOSTROPHE.findall(text))
+    words = [word for word in UNACCENTED.findall(text) if word.lower() not in NOT_NOUNS]
+    return len(words) + len(E_APOSTROPHE.findall(text))
 
 
 def sentences(text: str) -> list[frozenset]:
@@ -74,6 +80,8 @@ def rows(run_ids: list[str], judgement_dirs: list[Path] = (), price_date: str | 
     dataset = common.load_dataset()
     judged = {}
     for folder in judgement_dirs:
+        if not (Path(folder) / "judgements.jsonl").is_file():
+            raise SystemExit(f"no judgements.jsonl in {Path(folder).resolve()}: a relative path starts from the root of the repository")
         for item in common.read_jsonl(Path(folder) / "judgements.jsonl"):
             judged[item["run_id"], item["article"]] = item
     result = []
@@ -97,8 +105,8 @@ def rows(run_ids: list[str], judgement_dirs: list[Path] = (), price_date: str | 
                 "article_words": dataset[article]["words"],
                 "words": sum(item["words"] for item in by_section.values()),
                 "over_maximum": sum(item["words"] > item["maximum"] for item in by_section.values()),
-                "missing_apostrophes": sum(item["missing_apostrophes"] for item in by_section.values()),
-                "missing_accents": sum(item["missing_accents"] for item in by_section.values()),
+                "missing_apostrophes": sum(missing_apostrophes(text) for text in spoken.values()),
+                "missing_accents": sum(missing_accents(text) for text in spoken.values()),
                 "no_accent": int(not ACCENTED.search(" ".join(spoken.values()))),
                 "repeated_sentences": repetitions(spoken),
                 "requests": len(requests[article]),

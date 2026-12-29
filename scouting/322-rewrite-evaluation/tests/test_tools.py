@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import checks
 import common
 import compare
+import dataset
 import generate
 import judge
 from linkcast.pipeline import rewrite
@@ -103,6 +104,18 @@ def test_apostrophes_accents_and_repetitions():
     assert checks.repetitions({"results": sentence, "who": sentence}) == 0
 
 
+def test_words_that_are_right_without_an_accent_are_not_counted():
+    assert checks.missing_accents("disabilita, riabilita, prestabilita, esplicita, implicita") == 0
+    assert checks.missing_apostrophes("Novantadue su C Eval") == 0
+    assert checks.missing_apostrophes("c e gia") == 1
+
+
+def test_a_judgement_folder_that_is_not_there_stops_the_summary(data):
+    make_run("run-a", "Lo strumento risponde in tre secondi.")
+    with pytest.raises(SystemExit, match="nowhere"):
+        checks.rows(["run-a"], [data / "nowhere"])
+
+
 def test_the_cost_with_and_without_the_cache():
     prices = common.price("gemini-3.8-flash", "2026-12-28")
     billed, uncached = common.cost({"in_tokens": 1_000_000, "cached_tokens": 500_000, "out_tokens": 100_000, "thinking_tokens": 100_000}, prices)
@@ -149,6 +162,41 @@ def test_only_the_new_reference_lists_are_uploaded_and_never_over_an_object(monk
     assert {name: [json.loads(line)["article"] for line in text.splitlines()] for name, text in objects.items()} == {
         "dev/evaluation/dataset-1/references/t1.jsonl": ["a-1"],
         "dev/evaluation/dataset-1/references/t2.jsonl": ["a-2"],
+    }
+
+
+@pytest.mark.parametrize("lists, sealed", [(["a-1", "a-2"], True), (["a-1"], False), (["a-1", "a-2", "a-1"], False)])
+def test_a_version_is_sealed_once_with_the_hash_of_every_file(monkeypatch, lists, sealed):
+    articles = b'{"id": "a-1"}\n{"id": "a-2"}\n'
+    objects = {
+        dataset.FROZEN: articles,
+        "dev/evaluation/dataset-1/references/t1.jsonl": "".join(f'{{"article": "{a}"}}\n' for a in lists).encode(),
+        "dev/evaluation/runs/planted-1/planted.jsonl": b'{"id": "P1"}\n',
+    }
+
+    class Blob:
+        def __init__(self, name):
+            self.name = name
+
+        def download_as_bytes(self):
+            return objects[self.name]
+
+        def upload_from_string(self, data, content_type, if_generation_match):
+            assert if_generation_match == 0 and self.name not in objects
+            objects[self.name] = data
+
+    bucket = SimpleNamespace(blob=Blob, list_blobs=lambda prefix: [Blob(name) for name in objects if name.startswith(prefix)])
+    monkeypatch.setattr(common, "dev_bucket", lambda: bucket)
+    monkeypatch.setattr(common, "DATASET_SHA256", hashlib.sha256(articles).hexdigest())
+    if not sealed:
+        with pytest.raises(SystemExit, match="seal"):
+            dataset.seal("planted-1")
+        assert dataset.MANIFEST not in objects
+        return
+    dataset.seal("planted-1")
+    manifest = json.loads(objects[dataset.MANIFEST])
+    assert {item["name"]: item["sha256"] for item in manifest["files"]} == {
+        name: hashlib.sha256(data).hexdigest() for name, data in objects.items() if name != dataset.MANIFEST
     }
 
 

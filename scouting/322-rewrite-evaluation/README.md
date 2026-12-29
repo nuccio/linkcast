@@ -37,6 +37,10 @@ From this folder. `export-urls` runs in the maintainer's own terminal and asks f
 ./run.sh freeze                # the articles of data/selection.tsv into dataset-1
 ```
 
+```bash
+./run.sh seal --planted planted-20261228-222029    # the manifest; done once for dataset-1
+```
+
 Tests, from the root of the repository:
 
 ```bash
@@ -48,7 +52,7 @@ uv run pytest scouting/322-rewrite-evaluation
 | Script | Reads | Writes (bucket paths are under `dev/evaluation/`) | Paid calls |
 | --- | --- | --- | --- |
 | `export_urls.py` | Firestore `links` of the chosen environment, only the maintainer's | `addresses/urls-<env>-<time>.txt`, addresses only | none |
-| `dataset.py` | those files and the article pages | `data/candidates.jsonl`; `dataset-1/articles.jsonl` | none |
+| `dataset.py` | those files and the article pages | `data/candidates.jsonl`; `dataset-1/articles.jsonl`, `dataset-1/manifest.json` | none |
 | `generate.py` | dataset-1 | `runs/<run id>/` | 7 requests per article and run, more when one is retried |
 | `checks.py` | runs, judgements | `summaries/<time>/summary.csv` | none |
 | `judge.py` | dataset-1, runs, `data/references.jsonl` | `judgements/<judgement id>/`; `runs/planted-<time>/`; `dataset-1/references/<time>.jsonl` | `gemini` only: one request per article |
@@ -101,6 +105,50 @@ Averages per text on the four real runs, Opus / Argon:
 
 The two judges rank the versions alike: both runs of `gemini-3.8-flash` are ahead of both runs of `gemini-3.1-flash-lite` in facts, errors, filler and clarity. They agree on 85% of the single facts. Opus reports about twice the errors and Argon counts fewer facts as present, so scores of different judges are never mixed. The judgements are `j-20261228-222035` and `j-20261228-221927` (Opus), `j-20261228-222449` and `j-20261228-222457` (Argon).
 
+## Result of the first use (2026-12-29)
+
+Two runs of each model on the 29 articles, default sections, judged by `gemini-4-argon` (judgements `j-20261228-222457`, `-231217` and `-231219`). Averages per text:
+
+| Measure | `gemini-3.8-flash` | `gemini-3.1-flash-lite` |
+| --- | --- | --- |
+| Facts present | 82% | 68% |
+| Traps avoided | 98% | 96% |
+| Errors | 0.41 | 1.19 |
+| Major errors (within variation) | 0.09 | 0.34 |
+| Filler sentences | 0.03 | 0.48 |
+| Clarity by ear, 1 to 5 | 4.6 | 3.7 |
+| Words | 533 | 605 |
+| Sections over their maximum | 0.22 | 0.98 |
+| Missing apostrophes, missing accents | 0.36, 0.93 | 0, 0 |
+| Seconds of the seven requests | 31 | 24 |
+| Cost, USD, prices of 2026 | 0.031 | 0.018 |
+| Cost, USD, prices from 2027-01-01 | 0.063 | 0.018 |
+
+The 9 `test` articles alone give the same order: facts 76% and 67%, errors 0.39 and 0.89.
+
+The summaries are `summaries/20261228-235758/compare.csv` and `summaries/20261228-235800/summary.csv`. Those of `-235735` and `-235737` have no scores: ignore them.
+
+The whole evaluation cost 10.97 USD: 2.88 of generation and 8.09 of the Gemini judge.
+
+### Recommendation
+
+**Use `gemini-3.8-flash`.** It holds more facts, makes a third of the errors, adds almost no filler and reads better. `gemini-3.1-flash-lite` costs 41% less in 2026 and 71% less from 2027, and never drops an accent or an apostrophe.
+
+The default on `main` became `gemini-3.1-flash-lite` while this evaluation ran (#323), so following the recommendation means changing it back. That is a decision of the maintainer: #322 changes nothing on `main`.
+
+### What a better prompt or check could remove
+
+Counted on the 20 `tuning` articles only.
+
+| Problem | Where | Possible change |
+| --- | --- | --- |
+| Texts with no accented letter at all: 6 of 40 | `gemini-3.8-flash` | A check in the code that asks again for a text with no accent. A prompt alone did not do it |
+| Filler: 25 of 78 errors, 11 of them in `open_questions` | `gemini-3.1-flash-lite` | Forbid sentences that say the article does not mention something, or that close a section. The prompt already allows an empty field |
+| Sections over their maximum, `maturity` in 13 texts of 40 | `gemini-3.1-flash-lite` | A stricter limit in the prompt, or a check in the code |
+| Distorted statements: the most frequent error, 9 of 17 and 37 of 78 | both, mostly `results`, `approach` and `limits` | Ask to keep with each claim its condition and unit, and not to merge separate items. To be tested: it may be a limit of the model |
+
+The dropped facts are the largest gap between the models, and nothing here shows that a prompt would close it.
+
 ## Reading the results
 
 `./run.sh check RUN... [--judgements DIR...]` writes one CSV line per text. `./run.sh compare --a RUN RUN --b RUN RUN` averages each measure over the articles every run has: a difference no larger than that between two runs of the same model is "within variation". `--price-date 2027-01-01` gives the costs at the new prices.
@@ -116,7 +164,7 @@ In the dev feed bucket, under `dev/evaluation/dataset-1/`. An object is written 
 | `articles.jsonl` | frozen on 2026-12-28: 30 articles, sha256 `8c270d6ae95820fd853d17ca3fc5df72e24bd5d7e9e098cc0e2a020ff0b38f16`. It replaces a first write of the same day, with release notes, deleted by the maintainer before any use |
 | `references/<time>.jsonl` | the 30 reference lists, written by Opus 5.6 in a Claude Code session on 2026-12-28, in 7 objects; joined, they are `data/references.jsonl` |
 | planted errors | 16, in `runs/planted-20261228-222029/`. `runs/planted-20261228-222013/` is an empty run: ignore it |
-| manifest | to be written; with the hash of every file, it seals the version |
+| `manifest.json` | written on 2026-12-29, sha256 `097361ff4312412bbd5fdcfb4ecd301b0df88cbc76e308511147e2cf7d683fe1`: the 11 files of the version, each with its size and sha256. The version is sealed: new articles make `dataset-2` |
 
 `a-3058cf74e8` (SIMA 2, part `test`) is in the file and in no tool (`EXCLUDED` in `common.py`): its extracted page holds only acknowledgements and captions. So 29 articles are evaluated, 20 `tuning` and 9 `test`. Decided by the maintainer on 2026-12-28.
 
@@ -136,4 +184,24 @@ In the dev feed bucket, under `dev/evaluation/dataset-1/`. An object is written 
 
 The articles were extracted and cleaned with `extract_with_report` of the pipeline, at the code of `main` with `PROMPT_VERSION` 2. The split takes one article in three, in order of kind and then of length, so both parts hold every kind, short articles and long ones. The arXiv articles are abstract pages: the text holds the abstract and some text of the page that the cleanup leaves, as the pipeline gets it.
 
-`data/candidates.jsonl` has the same fields without `kind`, `language` and `split`, and `error` for a page that could not be extracted.
+The other files of the version, one JSON object per line:
+
+| File | Fields |
+| --- | --- |
+| `references/<time>.jsonl` | `article`; `facts` and `traps`, each a list of `id`, `text`, `passage` (words of the article) |
+| `runs/planted-…/planted.jsonl` | `id`, `article`, `section`, `kind` (`false`, `distorted`, `figure`, `attribution`, `filler`), `statement` |
+| `runs/planted-…/texts.jsonl` | the texts that hold the planted errors, in the form of the texts of a run |
+
+The files of a run and of a judgement:
+
+| File | One line for | Fields |
+| --- | --- | --- |
+| `runs/<run id>/run.jsonl` | the run | `model`, `model_versions`, `config`, `commit`, `prompt_version`, `prompt`, `prompt_sha256`, `prices`, `started`, `ended`, `failed` and the dataset |
+| `runs/<run id>/requests.jsonl` | a request | `step`, `position`, `attempt`, `in_tokens`, `cached_tokens`, `out_tokens`, `thinking_tokens`, `seconds`, `finish_reason`, `model_version` |
+| `runs/<run id>/texts.jsonl` | a section | `article`, `section`, `text`, `words`, `maximum`, `missing_apostrophes`, `missing_accents` |
+| `judgements/<id>/judgements.jsonl` | a judged text | `judge`, `judge_model_version`, `criteria_version`, `clarity`, `facts_present`, `traps_avoided`, the totals, `errors`, `major_errors`, `filler` |
+| `judgements/<id>/errors.jsonl` | an error | `section`, `kind`, `severity`, `statement`, `passage` |
+
+`checks.py` counts apostrophes and accents again from the text, so the counts stored in a run can differ from those of a later summary.
+
+`data/candidates.jsonl` has the same fields as `articles.jsonl` without `kind`, `language` and `split`, and `error` for a page that could not be extracted.

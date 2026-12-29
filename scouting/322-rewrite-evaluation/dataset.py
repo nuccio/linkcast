@@ -9,14 +9,19 @@ model is called. ``run.sh titles`` lists what there is. The articles stay in
 ``run.sh freeze`` writes the articles named in ``data/selection.tsv`` (id, kind,
 language) to ``dev/evaluation/dataset-1/articles.jsonl``, each in its split. The
 object is never overwritten.
+
+``run.sh seal --planted RUN`` closes the version: it writes, once, the manifest
+with the sha256 of every file of it, as read from the bucket.
 """
 
 import argparse
 import hashlib
 import json
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 
+import common
 from common import dev_bucket
 from export_urls import PREFIX, same_page
 from linkcast.pipeline.step import StepError, source_name
@@ -26,6 +31,7 @@ CANDIDATES = DATA / "candidates.jsonl"
 SELECTION = DATA / "selection.tsv"
 VERSION = "dataset-1"
 FROZEN = f"dev/evaluation/{VERSION}/articles.jsonl"
+MANIFEST = f"dev/evaluation/{VERSION}/manifest.json"
 KINDS = ("announcement", "release-notes", "research", "tutorial", "opinion")
 
 
@@ -143,17 +149,49 @@ def freeze() -> None:
         print(f"{item['split']:6} {item['kind']:13} {item['words']:5}w  {item['title']}")
 
 
+def seal(planted: str) -> None:
+    """The manifest of the version: the articles, the reference lists and the set of planted errors."""
+    bucket = common.dev_bucket()
+    lists, errors = (
+        sorted(blob.name for blob in bucket.list_blobs(prefix=prefix))
+        for prefix in (f"{common.ROOT}{VERSION}/references/", f"{common.ROOT}runs/{planted}/")
+    )
+    if f"{common.ROOT}runs/{planted}/planted.jsonl" not in errors:
+        raise SystemExit(f"seal: no planted errors in the run {planted}")
+    content = {name: bucket.blob(name).download_as_bytes() for name in [FROZEN, *lists, *errors]}
+    if hashlib.sha256(content[FROZEN]).hexdigest() != common.DATASET_SHA256:
+        raise SystemExit(f"seal: {FROZEN} is not {VERSION}")
+    listed = [json.loads(line)["article"] for name in lists for line in content[name].decode("utf-8").splitlines() if line]
+    articles = {json.loads(line)["id"] for line in content[FROZEN].decode("utf-8").splitlines() if line}
+    missing = sorted(articles - common.EXCLUDED - set(listed))
+    if missing or len(listed) != len(set(listed)):
+        raise SystemExit(f"seal: articles without a list: {missing}; lists given twice: {len(listed) - len(set(listed))}")
+    manifest = {
+        "version": VERSION,
+        "sealed": f"{datetime.now(timezone.utc):%Y-%m-%d}",
+        "excluded": sorted(common.EXCLUDED),
+        "files": [{"name": name, "bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()} for name, data in content.items()],
+    }
+    data = (json.dumps(manifest, indent=1) + "\n").encode("utf-8")
+    # Fails when the object exists: a version is sealed once.
+    bucket.blob(MANIFEST).upload_from_string(data, content_type="application/json", if_generation_match=0)
+    print(f"{len(content)} files in {MANIFEST}, sha256 {hashlib.sha256(data).hexdigest()}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("fetch").add_argument("--extra", type=Path)
     commands.add_parser("titles")
     commands.add_parser("freeze")
+    commands.add_parser("seal").add_argument("--planted", required=True)
     args = parser.parse_args()
     if args.command == "fetch":
         fetch(args.extra)
     elif args.command == "freeze":
         freeze()
+    elif args.command == "seal":
+        seal(args.planted)
     else:
         titles()
     return 0
