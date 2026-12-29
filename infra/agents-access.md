@@ -216,7 +216,8 @@ A `FAILED` line goes back to a fix and a new review.
 |---|---|
 | `Dockerfile` (of the root), `src/linkcast/app.py`, `src/linkcast/feed.py` | the feed service (`gcp-deploy.sh`) |
 | `workflow.yaml` | `workflow` |
-| `src/linkcast/pipeline/entry/` (its `Dockerfile` included) | `entry` |
+| `src/linkcast/pipeline/entry/` (its `Dockerfile` included), except `users.py` | `entry` |
+| `entry/users.py` | the feed service, `entry`, `step:rewrite`, `ui-api`, `ui` |
 | `src/linkcast/pipeline/Dockerfile` | every `step:<name>` |
 | `src/linkcast/ui/Dockerfile` | `ui-api` and `ui` |
 | `extraction.py`, `rewrite.py`, `mp3.py`, `feed.py` of the pipeline | that step |

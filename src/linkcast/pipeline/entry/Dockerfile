@@ -20,5 +20,5 @@ ENV PYTHONPATH=/app/src
 RUN useradd --system --no-create-home linkcast
 USER linkcast
 
-# Cloud Run sets PORT. No access log: the entry writes its own, without addresses.
+# Cloud Run sets PORT. No access log, and the entry logs no address or token.
 CMD exec gunicorn --log-level info --no-control-socket --bind "0.0.0.0:${PORT:-8080}" --workers 1 --threads 4 --timeout 300 "functions_framework:create_app('entry', '/app/src/linkcast/pipeline/entry/main.py')"
