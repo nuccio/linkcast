@@ -58,7 +58,7 @@ def config_names(env: str) -> dict[str, str]:
         # The account of the sessions (dev only) is not managed by Terraform.
         if name.endswith(("_SA", "_SECRET", "_SECRET_NAME")) and name != "AGENT_SA"
     }
-    assert len(names) == 8
+    assert len(names) == 9
     return names
 
 
@@ -191,16 +191,20 @@ def test_dev_imports_what_exists_and_no_grant_api_or_budget():
 
     # Every resource of the module is imported, except those that are safe to add again.
     added = ("google_project_service", "google_billing_budget")
+    # The release account and its trigger never existed by hand (#356).
+    new = ("google_service_account.release", "google_cloudbuild_trigger.release")
     declared = {
         f"{kind}.{name}"
         for kind, name in re.findall(r'^resource "(\w+)" "(\w+)"', code(FOUNDATIONS), flags=re.MULTILINE)
-        if not kind.endswith("_iam_member") and kind not in added
+        if not kind.endswith("_iam_member") and kind not in added and f"{kind}.{name}" not in new
     }
     assert {address.split("[")[0] for address in found} == declared
     # 16 resources: the two blocks with for_each stand for the accounts and the secrets.
     names = config_names("dev")
-    accounts = [name for name in names if name.endswith("_SA")]
-    assert len(found) - 2 + len(accounts) + (len(names) - len(accounts)) == 16
+    accounts = [name for name in names if name.endswith("_SA") and name != "RELEASE_SA"]
+    secrets = [name for name in names if not name.endswith("_SA")]
+    assert len(found) - 2 + len(accounts) + len(secrets) == 16
+    assert "RELEASE" not in code(TERRAFORM_DIR / "dev") and "release" not in code(TERRAFORM_DIR / "dev")
 
 
 # ---------------------------------------------------------------- what is never there
@@ -419,6 +423,123 @@ def test_the_number_of_images_kept(env, kept):
     assert re.search(r"keep_count\s*=\s*var\.images_kept", repository)
     # dev keeps the policy it has: its id comes from the number.
     assert '"keep-last-${var.images_kept}"' in repository
+
+
+# ---------------------------------------------------------------- the release trigger (#356)
+
+
+RELEASE_SCRIPT = FOUNDATIONS / "release.sh"
+
+
+def release_code() -> str:
+    return code_of(FOUNDATIONS / "release.tf")
+
+
+def test_the_release_trigger_needs_approval_and_has_no_repository():
+    body = resource("google_cloudbuild_trigger", "release")
+    assert re.search(r"approval_config \{\n\s*approval_required = true\n", body)
+    assert re.search(r'^\s*name\s*=\s*"linkcast-release-\$\{var\.environment\}"$', body, flags=re.MULTILINE)
+    assert re.search(r"^\s*service_account\s*=\s*google_service_account\.release\.id$", body, flags=re.MULTILINE)
+    for word in (
+        "github", "source_to_build", "trigger_template", "repository_event_config", "git_file_source",
+        "pubsub_config", "webhook_config", "bitbucket", "gitlab", "filename",
+    ):
+        assert word not in body, word
+    assert re.search(r'_TAG\s*=\s*"none"', body) and re.search(r'_SETTINGS\s*=\s*"unchanged"', body)
+    assert 'logging = "CLOUD_LOGGING_ONLY"' in body and 'timeout = "2400s"' in body
+    # What is typed at "Run" reaches the script through env only.
+    assert '"TAG=$_TAG"' in body and '"SETTINGS=$_SETTINGS"' in body
+    assert re.search(r'script\s*=\s*file\("\$\{path\.module\}/release\.sh"\)', body)
+
+
+def test_the_release_account_has_these_roles_and_no_other():
+    text = release_code()
+    grants = dict(re.findall(r'^resource "(\w+_iam_member)" "release" \{\n(.*?)^\}', text, re.MULTILINE | re.DOTALL))
+    assert set(grants) == {
+        "google_project_iam_member", "google_artifact_registry_repository_iam_member",
+        "google_storage_bucket_iam_member", "google_service_account_iam_member",
+    }
+    assert sorted(re.findall(r'"(roles/[\w.]+)"', grants["google_project_iam_member"])) == [
+        "roles/cloudbuild.builds.editor", "roles/logging.logWriter", "roles/run.developer",
+        "roles/storage.bucketViewer", "roles/workflows.editor",
+    ]
+    repository = grants["google_artifact_registry_repository_iam_member"]
+    assert re.findall(r'"(roles/[\w.]+)"', repository) == ["roles/artifactregistry.writer"]
+    assert "google_artifact_registry_repository.linkcast.repository_id" in repository
+    bucket = grants["google_storage_bucket_iam_member"]
+    assert re.findall(r'"(roles/[\w.]+)"', bucket) == ["roles/storage.objectAdmin"]
+    assert "google_storage_bucket.pipeline.name" in bucket and "google_storage_bucket.feed" not in text
+    assert "${local.list_bucket}" in bucket and "/objects/${var.environment}/build/')" in bucket
+    actas = grants["google_service_account_iam_member"]
+    assert re.findall(r'"(roles/[\w.]+)"', actas) == ["roles/iam.serviceAccountUser"]
+    assert "for key, account in google_service_account.account : key => account.name" in actas
+    assert "release = google_service_account.release.name" in actas
+    # No other grant in any file names the account.
+    everything = code()
+    assert everything.count("local.release_member") == 4
+    assert everything.count("google_service_account.release.email") == 1
+    # 16 resources: the account, 5 + 1 + 1 grants, 7 actAs (six accounts and itself) and the trigger.
+    accounts = [name for name in config_names("dev") if name.endswith("_SA") and name != "RELEASE_SA"]
+    assert 1 + 5 + 1 + 1 + (len(accounts) + 1) + 1 == 16
+
+
+def test_the_step_image_is_pinned_by_version_and_digest():
+    body = resource("google_cloudbuild_trigger", "release")
+    (image,) = re.findall(r'^\s*name\s*=\s*"(gcr\.io/[^"]+)"$', body, flags=re.MULTILINE)
+    assert re.fullmatch(
+        r"gcr\.io/google\.com/cloudsdktool/google-cloud-cli:\d+\.\d+\.\d+-slim@sha256:[0-9a-f]{64}", image
+    )
+
+
+def test_the_release_step_parses():
+    result = subprocess.run(["bash", "-n", str(RELEASE_SCRIPT)], capture_output=True, text=True, check=False)
+    assert result.returncode == 0, result.stderr
+
+
+def release_step(tmp_path: Path, tag: str = "none", settings: str = "unchanged"):
+    """release.sh with a fake git, whose clone holds a fake deploy.sh."""
+    shims, workspace = tmp_path / "shims", tmp_path / "workspace"
+    shims.mkdir()
+    workspace.mkdir()
+    git = shims / "git"
+    git.write_text(
+        "#!/bin/bash\n"
+        'if [[ $1 == clone ]]; then\n'
+        '  d=${@: -1}; mkdir -p "$d/config/dev"\n'
+        '  printf \'#!/bin/bash\\necho "deploy $*"\\n\' >"$d/deploy.sh"; chmod +x "$d/deploy.sh"\n'
+        "else echo 'Commit abc: a title'; fi\n"
+    )
+    git.chmod(0o755)
+    script = tmp_path / "release.sh"
+    script.write_text(RELEASE_SCRIPT.read_text(encoding="utf-8").replace("/workspace", str(workspace)))
+    env = {
+        "PATH": f"{shims}:{os.environ['PATH']}", "ENVIRONMENT": "dev", "PROJECT_ID": "p", "REGION": "r",
+        "BUCKET_NAME": "b", "PIPELINE_BUCKET": "pb", "TAG": tag, "SETTINGS": settings,
+    }
+    result = subprocess.run(["bash", str(script)], env=env, capture_output=True, text=True, check=False)
+    return result, workspace / "linkcast"
+
+
+@pytest.mark.parametrize("tag, settings, arguments", [
+    ("none", "unchanged", ""),
+    ("none", "applied", " --settings-applied"),
+    ("prod-2026-01-01", "unchanged", " --tag prod-2026-01-01"),
+    ("prod-2026-01-01", "applied", " --settings-applied --tag prod-2026-01-01"),
+])
+def test_the_release_step_runs_the_deploy_with_the_values_of_the_run_form(tag, settings, arguments, tmp_path):
+    result, clone = release_step(tmp_path, tag, settings)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == ["Commit abc: a title", f"deploy --env dev --unattended{arguments}"]
+    assert (clone / "config" / "dev" / "gcp.env").read_text().splitlines() == [
+        'PROJECT_ID="p"', 'REGION="r"', 'BUCKET_NAME="b"', 'PIPELINE_BUCKET="pb"',
+    ]
+
+
+@pytest.mark.parametrize("settings", ["", "yes", "Applied"])
+def test_the_release_step_refuses_an_unknown_value_of_settings(settings, tmp_path):
+    result, _ = release_step(tmp_path, settings=settings)
+    assert result.returncode == 1 and "deploy " not in result.stdout
+    assert "_SETTINGS must be applied or unchanged" in result.stderr
 
 
 # ---------------------------------------------------------------- versions

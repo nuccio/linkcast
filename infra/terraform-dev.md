@@ -2,6 +2,40 @@
 
 **Only the maintainer runs it**, from their own terminal, in a new Terminal window, logged in with `gcloud` as the owner of the project. Never paste an id or the output of `plan` and `apply` on GitHub or in a session. `./terraform.sh` reads the values of `dev` itself. The modules, the two states, who owns what and `prod` are in [terraform.md](terraform.md).
 
+## `dev`: try the release trigger, once
+
+For #356, after the merge. The trigger `linkcast-release-dev` deploys as the release trigger of `prod` does ([prod-deploy.md](prod-deploy.md#every-release)). A trigger with no repository is documented as possible, but unproven until this trial. **If the `apply` or a run refuses it, stop and report.** The logs of the builds are private: never paste them on GitHub or in a session.
+
+Do it before a session deploys `main` to `dev`: otherwise the run of step 4 does not stop. The checks need the public services open (`./linkcast-ctl.sh status --env dev`).
+
+1. Read the plan:
+
+   ```bash
+   cd ~/Dev/LinkCast && git switch main && git pull --ff-only && ./terraform.sh --env dev foundations plan
+   ```
+
+   Expected: `Plan: 16 to add, 0 to change, 0 to destroy.`
+
+2. Apply, then type `dev`:
+
+   ```bash
+   cd ~/Dev/LinkCast && ./terraform.sh --env dev foundations apply
+   ```
+
+   Expected: `16 added, 0 changed, 0 destroyed`.
+
+3. Ask the session to check that `dev` runs no unmerged branch. If it does, decide whether to go on.
+4. In the console, project of `dev`: **Cloud Build**, **Triggers**, region of the project. Press **Run** on `linkcast-release-dev` with the values as they are, then **Approve** the pending build in **History**. Expected: it **stops** on the settings, listing `config/dev/app.env` or saying that the deployed commit is unknown. Nothing changed.
+5. **Run** again with `_SETTINGS` as `applied`, and **Approve**. Expected: it builds the images, deploys, and says `check ok` for every check.
+6. List the tags:
+
+   ```bash
+   cd ~/Dev/LinkCast && git ls-remote --tags origin 'prod-*'
+   ```
+
+7. **Run** with `_TAG` as the last tag and `_SETTINGS` as `applied`, and **Approve**. Expected: every check `ok`, and `Image tag:` is the commit of the tag.
+8. Tell the session. It deploys `main` again and runs `linkcast-ctl verify --env dev`. Expected: `ok`.
+
 ## `dev`: import the services, once
 
 For #350. Terraform takes over the settings of the 9 services and of the workflow, and who may call each service ([who owns what](terraform.md#who-owns-what)). It imports the services that exist and creates the workflow again: no code, data, address or token changes. `config/dev/gcp.env` must hold `PIPELINE_BUCKET`, and the `UI_DOMAIN`, `FEED_DOMAIN` and `ENTRY_DOMAIN` that the services use today.

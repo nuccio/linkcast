@@ -158,6 +158,7 @@ Worker sessions whose preset sets `CLOUDSDK_CONFIG` to the agents' gcloud config
 | Action | Rule |
 |---|---|
 | `./deploy.sh --env dev [--branch <name> \| --tag <tag>] [feed] [entry] [ui-api] [ui] [workflow] [step:<name>]`, with the checkout at `origin/main` or, with `--branch`, at the pushed commit of a reviewed PR (**Branch in `dev`** in [The flow](#the-flow)) | no stop, except the first deploy of a service that does not exist yet: it creates a resource, so it is a hard stop unless the approved design names it, and it is never made from a branch |
+| Running, approving or rejecting the release trigger `linkcast-release-<env>` of Cloud Build, in either environment | the maintainer's: a hard stop |
 | Any deploy to `prod`; `terraform.sh`, `terraform plan`, `apply`, `destroy`, `import`, `state` or an `init` with the state ([runbook](../infra/terraform.md)): no session runs them (`fmt`, `validate`, `providers lock` and `init -backend=false` use no credentials and need no stop) | hard stop (the maintainer's) |
 | A deploy without the scripts (`gcloud run deploy`, `workflows deploy`, `run services update` or `delete`, `builds submit` by hand) | hard stop |
 | Reading: `gcloud logging read`, `run services describe`, `workflows executions list/describe`, `builds list/log`, `gcloud storage ls/cat`; writing a new object under `dev/` (a test file) | no stop |

@@ -68,20 +68,29 @@ def test_the_first_user_is_created_before_anyone_opens_the_page():
     assert "iap web add-iam-policy-binding" not in text()
 
 
-def test_every_release_applies_the_settings_deploys_checks_and_tags():
+def test_every_release_runs_the_trigger_checks_and_tags():
     release = text().split("## Every release", 1)[1].split("## Going back", 1)[0]
     order = [
-        "./terraform.sh --env prod services plan", "./deploy.sh --env prod\n", "./linkcast-ctl.sh status --env prod",
+        "./terraform.sh --env prod foundations plan", "./terraform.sh --env prod foundations apply",
+        "press **Run**", "press **Approve**", "./terraform.sh --env prod services plan",
+        "./terraform.sh --env prod services apply", "`_SETTINGS` as `applied`", "./linkcast-ctl.sh status --env prod",
         "Castamatic", "Generate release notes", "Publish release",
     ]
     positions = [release.index(item) for item in order]
     assert positions == sorted(positions)
+    assert "deploy.sh --env" not in release and "never paste them on GitHub" in release
+
+
+def test_the_mac_stays_as_the_fallback():
+    mac = text().split("## Releasing from the Mac", 1)[1].split("\n## ", 1)[0]
+    for item in ("./deploy.sh --env prod\n", './deploy.sh --env prod --tag "$TAG"', "`applied`"):
+        assert item in mac, item
 
 
 def test_going_back_deploys_a_tag_and_closes():
     back = text().split("## Going back", 1)[1].split("\n## ", 1)[0]
     for item in (
-        "git ls-remote --tags origin 'prod-*'", './deploy.sh --env prod --tag "$TAG"', "`applied`",
+        "git ls-remote --tags origin 'prod-*'", "`_TAG` as the tag", "`applied`",
         "git switch --detach FETCH_HEAD", "./linkcast-ctl.sh stop --env prod", "changes to the data",
     ):
         assert item in back, item

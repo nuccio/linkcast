@@ -1,10 +1,11 @@
 # Runbook: deploying `prod`
 
-The services of `prod`, from the foundations that Terraform created ([terraform.md](terraform.md)) to an episode in the podcast app (#288). Terraform owns their settings, `deploy.sh` puts the code in ([who owns what](terraform.md#who-owns-what)). **Only the maintainer runs it**, on the Mac, from their own terminal, logged in with `gcloud` as the owner of the project. Sessions never deploy `prod`.
+The services of `prod`, from the foundations that Terraform created ([terraform.md](terraform.md)) to an episode in the podcast app (#288). Terraform owns their settings, `deploy.sh` puts the code in ([who owns what](terraform.md#who-owns-what)). **Only the maintainer runs it**: a release from the Cloud Build console, the rest on the Mac, from their own terminal, logged in with `gcloud` as the owner of the project. Sessions never deploy `prod`.
 
 - [Only the first time](#only-the-first-time)
 - [Every release](#every-release)
 - [Going back](#going-back)
+- [Releasing from the Mac](#releasing-from-the-mac)
 - [Leftovers of the source deploy](#leftovers-of-the-source-deploy)
 
 Paste one block at a time, from `~/Dev/LinkCast`, and compare the result before the next. No block asks you to load variables: our scripts read the files of `--env`, and a raw `gcloud` command loads them inside parentheses, which leave nothing in the window. Never paste an output on GitHub or in a session: it can hold addresses and ids.
@@ -198,12 +199,45 @@ Follow [ui.md](ui.md), "The bookmark and the iPhone shortcut", with the address 
 
 After a merge to `main`. Nothing of "Only the first time" is repeated. A release is always complete: every service and the workflow, from one commit. Closed services stay closed, and the checks fail on them: run `./linkcast-ctl.sh start --env prod` first.
 
-### 1. The settings
+The trigger `linkcast-release-prod` of Cloud Build runs `deploy.sh` of `main` after your approval. It asks nothing, reads no secret and uploads no file. If Cloud Build does not work, [release from the Mac](#releasing-from-the-mac).
+
+The logs of the build are private to the project. They can hold the project id and service addresses: **never paste them on GitHub or in a session**.
+
+### The first time
+
+Once, to create the release account, its grants and the trigger. First the plan, which changes nothing:
 
 ```bash
-cd ~/Dev/LinkCast
-git switch main && git pull --ff-only
-./terraform.sh --env prod services plan
+cd ~/Dev/LinkCast && git switch main && git pull --ff-only && ./terraform.sh --env prod foundations plan
+```
+
+Expected: `Plan: 16 to add, 0 to change, 0 to destroy.` **Stop** if anything is destroyed. Then:
+
+```bash
+cd ~/Dev/LinkCast && ./terraform.sh --env prod foundations apply
+```
+
+Expected: the same plan, then type `prod`: `16 added`. The first run of the trigger stops on the settings, because `config/prod/app.env` changed with it: see [step 3](#3-if-it-stops-on-the-settings).
+
+### 1. Read what is new
+
+On [the releases page](https://github.com/nuccio/linkcast/releases), the last release links the commits to `main` since then. The console does not show them.
+
+### 2. Run and approve
+
+In [the Google Cloud console](https://console.cloud.google.com/), **first check that the project selector shows the project of `prod`**.
+
+1. Open **Cloud Build**, **Triggers**, with the region of the project. On `linkcast-release-prod` press **Run**. Leave `_TAG` as `none` and `_SETTINGS` as `unchanged`. The build waits as "pending".
+2. Open **History**, the pending build, and press **Approve**.
+
+It releases the latest `main` of the moment it starts: the first line of the log is that commit. About 15 minutes when every image is built. Expected: `check ok` for every check, the image tag, and at the end a line `Release: <link>`. If it fails, the log ends with the last lines of the failed command: correct the cause and run it again.
+
+### 3. If it stops on the settings
+
+The log lists the files that differ from the deployed commit, or says that this commit is unknown. Nothing changed. Read the plan:
+
+```bash
+cd ~/Dev/LinkCast && git switch main && git pull --ff-only && ./terraform.sh --env prod services plan
 ```
 
 Expected: `No changes`, or changes already applied and verified in `dev`. Then apply them; anything else, stop.
@@ -212,17 +246,11 @@ Expected: `No changes`, or changes already applied and verified in `dev`. Then a
 cd ~/Dev/LinkCast && ./terraform.sh --env prod services apply
 ```
 
-A change of the foundations goes as in [terraform.md](terraform.md#changing-the-foundations). A custom domain is a line of `config/prod/gcp.env`: it reaches the services here ([ui.md](ui.md#custom-domains-the-maintainer)).
+Then **Run** again with `_SETTINGS` as `applied`, and **Approve**.
 
-### 2. The code
+The check does not see a change made only in `config/prod/gcp.env`, such as a custom domain ([ui.md](ui.md#custom-domains-the-maintainer)): apply it with the two blocks above. A change of the foundations goes as in [terraform.md](terraform.md#changing-the-foundations).
 
-```bash
-cd ~/Dev/LinkCast && ./deploy.sh --env prod
-```
-
-Type `deploy`. Expected: `check ok` for every check, the image tag, and at the end a line `Release: <link>`.
-
-### 3. Check
+### 4. Check
 
 ```bash
 cd ~/Dev/LinkCast && ./linkcast-ctl.sh status --env prod
@@ -230,9 +258,9 @@ cd ~/Dev/LinkCast && ./linkcast-ctl.sh status --env prod
 
 Expected: `entry` and `feed` open, each serving its new revision at 100%. Send one article as in step 11 and watch it to `processed`. Open the page, and listen to the start of the episode in Castamatic.
 
-### 4. Publish
+### 5. Publish
 
-Open the printed link, press "Generate release notes", then "Publish release". This creates the tag `prod-<date>`. **If step 2 or 3 failed, create no tag** and [go back](#going-back).
+Open the link at the end of the log, press "Generate release notes", then "Publish release". This creates the tag `prod-<date>`. **If step 2 or 4 failed, create no tag** and [go back](#going-back).
 
 ## Going back
 
@@ -242,14 +270,9 @@ To an earlier release, code and workflow together. List the tags:
 cd ~/Dev/LinkCast && git ls-remote --tags origin 'prod-*'
 ```
 
-Then:
+Then [run and approve](#2-run-and-approve) with `_TAG` as the tag. The script of `main` deploys the code of the tag. The last 10 images of each name are kept; an older release is built again.
 
-```bash
-cd ~/Dev/LinkCast
-printf 'Tag: '; read -r TAG; ./deploy.sh --env prod --tag "$TAG"
-```
-
-The last 10 images of each name are kept; an older release is built again. If the settings changed after the tag, the script lists the files and asks you to type `applied`, which says that the settings of the tag are in place. To apply them first, in another window:
+If the settings differ from the deployed commit, the build stops and lists the files. Apply the settings of the tag:
 
 ```bash
 cd ~/Dev/LinkCast
@@ -257,15 +280,36 @@ printf 'Tag: '; read -r TAG; git fetch origin "refs/tags/$TAG" && git switch --d
 git switch main
 ```
 
-A tag made before #350 has no Terraform code for the services. The settings were the same then: type `applied`, unless one changed since (revert it with a PR and apply first).
+Then run again with `_TAG` as the tag and `_SETTINGS` as `applied`.
+
+A tag made before #350 has no Terraform code for the services. The settings were the same then: use `applied`, unless one changed since (revert it with a PR and apply first).
+
+After going back, the next release of `main` can stop on the settings, because it compares with the deployed commit. Apply the settings of `main` ([step 3](#3-if-it-stops-on-the-settings)).
 
 Going back does not undo changes to the data. Before the first tag exists, move the traffic as in [terraform.md](terraform.md#prod-import-the-services-once).
 
 To close `prod` to the outside at once: `./linkcast-ctl.sh stop --env prod`; `start` opens it again ([ctl.md](ctl.md)). The web page stays behind IAP.
 
+## Releasing from the Mac
+
+The fallback if Cloud Build does not work. Apply the settings first ([step 3](#3-if-it-stops-on-the-settings)), then:
+
+```bash
+cd ~/Dev/LinkCast && git switch main && git pull --ff-only && ./deploy.sh --env prod
+```
+
+Type `deploy`. Then [check](#4-check) and [publish](#5-publish) as above. To go back:
+
+```bash
+cd ~/Dev/LinkCast
+printf 'Tag: '; read -r TAG; ./deploy.sh --env prod --tag "$TAG"
+```
+
+If the settings changed after the tag, the script lists the files and asks you to type `applied`, which says that the settings of the tag are in place.
+
 ## If the cleanup fails
 
-`deploy.sh` could not delete a Cloud Build bucket. A command for a bucket that does not exist prints an error, which is fine. Expected at the end: nothing listed.
+After a run on the Mac, `deploy.sh` could not delete a Cloud Build bucket. A command for a bucket that does not exist prints an error, which is fine. Expected at the end: nothing listed.
 
 ```bash
 (
@@ -290,7 +334,7 @@ A new cover gets a new name. Upload it under the next number:
 )
 ```
 
-Then change `COVER_FILE` in `config/prod/app.env` with a PR, and apply it with the next release ([step 1](#1-the-settings)). To go back, the same with the old name.
+Then change `COVER_FILE` in `config/prod/app.env` with a PR, and apply it with the next release ([step 3](#3-if-it-stops-on-the-settings)). To go back, the same with the old name.
 
 ## Leftovers of the source deploy
 

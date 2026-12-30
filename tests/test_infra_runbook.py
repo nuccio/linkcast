@@ -206,6 +206,8 @@ def terraform_text(path: Path) -> str:
     for digest in TERRAFORM_SHA256:
         body = body.replace(digest, "")
     body = re.sub(r"\bgoogle_[a-z0-9_]+", "", body)  # names of resource types
+    # The digest that pins the step image of the release trigger (#356).
+    body = re.sub(r"(google-cloud-cli:[\d.]+-slim@sha256:)[0-9a-f]{64}", r"\1", body)
     # The runbook builds the id of a new project and its bucket names from it.
     body = re.sub(r'^(PROJECT_ID|BUCKET_NAME|PIPELINE_BUCKET)="\$\{NEW_ID\}(-feed|-pipeline)?"$', "", body, flags=re.MULTILINE)
     # The services: IAP's own account and the address of the page, built from the

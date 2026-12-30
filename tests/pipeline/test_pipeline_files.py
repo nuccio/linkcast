@@ -74,6 +74,7 @@ def test_config_files_have_the_pipeline_variables_and_no_identifiers():
         # The names of the secrets and of the service accounts (#179).
         "FEED_TOKEN_SECRET", "API_SECRET_NAME",
         "FEED_SA", "STEP_SA", "WORKFLOW_SA", "ENTRY_SA", "UI_SA", "UI_API_SA",
+        "RELEASE_SA",
     ]
     limits = {"dev": "50", "prod": "10"}  # decided by the maintainer on #14 and #288
     for env in ("dev", "prod"):

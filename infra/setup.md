@@ -57,7 +57,7 @@ Every deployed resource of an environment ends in `-dev` or `-prod`, and its fil
 - One service account for the feed service of each environment, `FEED_SA` in `config/<env>/app.env`. It reads Firestore with the read-only `roles/datastore.viewer`: the users and the links (#260).
 - Every user has a feed token of their own, stored as a hash in Firestore ([users.md](users.md)). The secret `FEED_TOKEN_SECRET` holds only the maintainer's service token, which the service does not read.
 - Cloud Run: minimum 0 and maximum 1 instance, 512 MiB, 1 vCPU, CPU only during requests. Terraform sets these ([who owns what](terraform.md#who-owns-what)).
-- Cloud Build builds the images, in every run of `deploy.sh` that needs one. Its buckets are temporary: the maintainer's run deletes them at the end. The Cloud Build API stays enabled. No service account key is ever created.
+- Cloud Build builds the images, in every run of `deploy.sh` that needs one. Its buckets are temporary: the maintainer's run on the Mac deletes them at the end. The Cloud Build API stays enabled. No service account key is ever created.
 
 ## Before you start
 
@@ -257,7 +257,7 @@ For a maintainer who has a local `setup.sh` from before #179. No session reads o
 
 ## Updating the service
 
-After a merge to `main`, `deploy.sh` puts the code into every service and the workflow of `dev`, and runs the checks. You run it in Terminal.app, from the checkout. For `prod`, see [prod-deploy.md](prod-deploy.md). Worker sessions run it for `dev` only, in agents' mode ([Deploying a branch](agents-access.md#deploying-a-branch)).
+After a merge to `main`, `deploy.sh` puts the code into every service and the workflow of `dev`, and runs the checks. You run it in Terminal.app, from the checkout. The release trigger of Cloud Build runs the same script ([terraform-dev.md](terraform-dev.md)). For `prod`, see [prod-deploy.md](prod-deploy.md). Worker sessions run it for `dev` only, in agents' mode ([Deploying a branch](agents-access.md#deploying-a-branch)).
 
 ```bash
 cd ~/Dev/LinkCast && ./deploy.sh --env dev

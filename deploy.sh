@@ -3,12 +3,14 @@
 # images that the registry does not have for that commit, updates the image of the
 # services and the source of the workflow, runs the checks and cleans up. It sets
 # no setting of a service or of the workflow (variables, account, limits, ingress,
-# IAP, grants): Terraform owns them (./terraform.sh). Run by the maintainer, in a
-# terminal, for dev or prod; a worker session runs it for dev only, in agents'
-# mode (set when AGENT_ROLE is set); see infra/prod-deploy.md, infra/pipeline.md
-# and "GCP access of the sessions" in docs/maintainer-agent-workflow.md.
+# IAP, grants): Terraform owns them (./terraform.sh). Run by the release trigger
+# of Cloud Build, in unattended mode (#356); by the maintainer, in a terminal, for
+# dev or prod; and by a worker session for dev only, in agents' mode (set when
+# AGENT_ROLE is set). See infra/prod-deploy.md, infra/pipeline.md and "GCP access
+# of the sessions" in docs/maintainer-agent-workflow.md.
 # Usage: ./deploy.sh --env prod [--tag <tag>]
 #        ./deploy.sh --env dev [--branch <name> | --tag <tag>] [parts]
+#        ./deploy.sh --env dev|prod --unattended [--settings-applied] [--tag <tag>]
 # The parts are feed, entry, ui-api, ui, workflow and step:<name>. With no part,
 # everything. prod is always complete.
 #
@@ -27,6 +29,15 @@
 # never enables, disables or lists APIs; builds run as AGENT_SA with their source
 # and logs under dev/build/ of the pipeline bucket; it never reads the feed
 # service token, so the checks with it are skipped.
+#
+# Unattended mode (--unattended, only for the release trigger,
+# infra/terraform/foundations/release.tf): it refuses a Claude Code shell, needs
+# no terminal and asks nothing; it needs a clean checkout at origin/main and the
+# gcloud account RELEASE_SA; it is always complete. It builds as RELEASE_SA, with
+# source and logs under <env>/build/ of the pipeline bucket, enables no API, reads
+# no secret and uploads no file. Before any change it stops if the settings differ
+# from those of the deployed commit (--settings-applied goes on). If it fails, it
+# prints the end of the last log.
 #
 # The script never logs in or out. It prints step names, statuses, exit codes,
 # API and service names, the branch, the tag, the files of a refusal or of a
@@ -52,6 +63,8 @@ BUILT=0
 CLEANUP_FAILED=0
 CANCELLED=0
 AGENTS=0
+UNATTENDED=0
+SETTINGS_APPLIED=0
 ENVIRONMENT=""
 BRANCH=""
 TAG=""
@@ -64,6 +77,7 @@ BUCKET_NAME=""
 PIPELINE_BUCKET=""
 AGENT_SA=""
 AGENT_GOOGLE_ACCOUNT=""
+RELEASE_SA=""
 FEED_TOKEN_SECRET=""
 COVER_FILE=""
 IMAGE_REPO=""
@@ -75,11 +89,18 @@ BUILD_ARGS=()
 # Every part, in the order of the deploy; SEL holds the selected ones.
 ALL_PARTS="step:extraction step:rewrite step:audio step:mp3 step:feed workflow entry feed ui-api ui"
 SEL=""
-USAGE="usage: ./deploy.sh --env prod [--tag <tag>] | --env dev [--branch <name> | --tag <tag>] [feed] [entry] [ui-api] [ui] [workflow] [step:extraction|step:rewrite|step:audio|step:mp3|step:feed]..."
+USAGE="usage: ./deploy.sh --env prod [--tag <tag>] | --env dev [--branch <name> | --tag <tag>] [feed] [entry] [ui-api] [ui] [workflow] [step:extraction|step:rewrite|step:audio|step:mp3|step:feed]... | --env dev|prod --unattended [--settings-applied] [--tag <tag>]"
 RELEASES="https://github.com/nuccio/linkcast/releases/new"
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'deploy: %s\n' "$*" >&2; exit 1; }
+
+# Agents' mode and unattended mode have narrow rights: builds run as a service
+# account under <env>/build/ of the pipeline bucket, no API is enabled, no
+# project number or secret is read, no bucket is deleted and no file uploaded.
+scoped() {
+  (( AGENTS || UNATTENDED ))
+}
 
 # Progress lines: a counter, the local time and what is about to run; the
 # command output that goes to a log file never reaches the terminal.
@@ -118,9 +139,10 @@ image_of() {
 
 cleanup() {
   # Runs once, from the trap, after the first change to the project. In agents'
-  # mode the builds use no bucket of their own: only the local source goes.
+  # and unattended mode the builds use no bucket of their own: only the local
+  # source goes.
   STEP="cleanup"
-  if (( ! AGENTS && BUILT )); then
+  if ! scoped && (( BUILT )); then
     PROGRESS_N=$((PROGRESS_TOTAL - 1))
     progress "Cleaning up: deleting the Cloud Build buckets (sources, regional sources, logs) (usually under 1 minute)..."
     # The Cloud Build API stays enabled.
@@ -163,6 +185,8 @@ on_exit() {
   if [[ -n $WORK && -d $WORK ]]; then
     if (( rc == 0 )); then
       rm -rf "${WORK:?}"
+    elif (( UNATTENDED )); then
+      show_last_log
     else
       printf 'Logs kept in %s (they may hold the project id and the service addresses: read them, then delete the folder)\n' "$WORK" >&2
     fi
@@ -170,14 +194,29 @@ on_exit() {
   exit "$rc"
 }
 
+show_last_log() {
+  # The machine of the build disappears with its logs: the end of the newest one
+  # goes to the build log. No token is read in this mode, so no log holds one.
+  local newest
+  newest=$(ls -t "$LOGDIR" 2>/dev/null | head -n 1)
+  [[ -n $newest && -s $LOGDIR/$newest ]] || return 0
+  printf 'Last lines of %s:\n' "$newest" >&2
+  tail -n 40 "$LOGDIR/$newest" >&2
+}
+
 step_terminal() {
   STEP="terminal"
-  if [[ -n ${AGENT_ROLE:-} ]]; then
+  # The arguments are not parsed yet: unattended mode is the third one.
+  if [[ ${3:-} == "--unattended" ]]; then
+    [[ -z ${AGENT_ROLE:-}${CLAUDECODE:-}${AGENT_GH_LOGIN:-} ]] \
+      || die "refusing to run inside a Claude Code shell or a session preset"
+    UNATTENDED=1
+  elif [[ -n ${AGENT_ROLE:-} ]]; then
     AGENTS=1
   elif [[ -n ${CLAUDECODE:-} || -n ${AGENT_GH_LOGIN:-} ]]; then
     die "refusing to run inside a Claude Code shell or a session preset"
   fi
-  if (( ! AGENTS )); then
+  if ! scoped; then
     if ! { : </dev/tty; } 2>/dev/null || [[ ! -t 0 || ! -t 1 ]]; then
       die "refusing to run without a terminal"
     fi
@@ -190,12 +229,21 @@ step_terminal() {
 }
 
 parse_args() {
-  # --env first, then --branch or --tag, then the parts (dev only).
+  # --env first, then --unattended and --settings-applied, then --branch or --tag,
+  # then the parts (dev only).
   [[ $# -ge 2 && $1 == "--env" && ( $2 == "dev" || $2 == "prod" ) ]] || die "$USAGE"
   ENVIRONMENT=$2
   shift 2
   if (( AGENTS )); then
     [[ $ENVIRONMENT == "dev" ]] || die "agents' mode deploys dev only"
+  fi
+  if [[ ${1:-} == "--unattended" ]]; then
+    UNATTENDED=1
+    shift
+    if [[ ${1:-} == "--settings-applied" ]]; then
+      SETTINGS_APPLIED=1
+      shift
+    fi
   fi
   case ${1:-} in
     --branch)
@@ -211,6 +259,9 @@ parse_args() {
       shift 2
       ;;
   esac
+  if (( UNATTENDED )); then
+    [[ -z $BRANCH && $# -eq 0 ]] || die "unattended mode is always complete: give no branch and no part"
+  fi
   parse_parts "$@"
 }
 
@@ -273,9 +324,9 @@ step_checkout() {
   local dirty
   dirty=$(git status --porcelain) || die "could not read the state of the working tree"
   [[ -z $dirty ]] || die "the working tree is not clean (untracked files included)"
-  if (( AGENTS )); then
-    # No switch and no pull (they fail in a worktree): only reviewed code runs
-    # with the runtime accounts.
+  if scoped; then
+    # No switch and no pull (they fail in a worktree, and the release build has
+    # just cloned main): only reviewed code runs with the runtime accounts.
     git fetch origin || die "could not fetch origin"
     if [[ -n $BRANCH ]]; then
       check_branch
@@ -311,6 +362,9 @@ read_config() {
   if (( AGENTS )); then
     require_vars "$file" AGENT_SA || die "$ENV_ERROR"
   fi
+  if (( UNATTENDED )); then
+    require_vars "$file" RELEASE_SA || die "$ENV_ERROR"
+  fi
 }
 
 step_commit() {
@@ -324,16 +378,22 @@ step_commit() {
     git merge-base --is-ancestor "$DEPLOY_SHA" origin/main || die "the commit of $TAG is not on main"
   fi
   COMMIT=$(git rev-parse --short=12 "$DEPLOY_SHA")
-  if [[ -n $TAG ]]; then
+  # Unattended mode compares the settings with the deployed commit (step_settings).
+  if [[ -n $TAG ]] && (( ! UNATTENDED )); then
     check_settings
   fi
+}
+
+changed_settings() {
+  # The files of the settings that differ between two commits, one for each line.
+  git diff --name-only --no-renames "$1" "$2" -- "config/${ENVIRONMENT}/app.env" \
+    infra/terraform/services "infra/terraform/services-${ENVIRONMENT}"
 }
 
 check_settings() {
   # The settings are not deployed by this script: after a tag, they may differ.
   local files
-  files=$(git diff --name-only --no-renames "$DEPLOY_SHA" HEAD -- "config/${ENVIRONMENT}/app.env" \
-    infra/terraform/services "infra/terraform/services-${ENVIRONMENT}") || die "could not compare $TAG with HEAD"
+  files=$(changed_settings "$DEPLOY_SHA" HEAD) || die "could not compare $TAG with HEAD"
   [[ -n $files ]] || return 0
   say "The settings changed after $TAG, in these files:"
   say "$files"
@@ -357,6 +417,10 @@ step_confirm() {
     say "It runs as the agents' account, and it never logs in or out of gcloud."
     return 0
   fi
+  if (( UNATTENDED )); then
+    say "It runs unattended, as the release account of the build: it asks nothing, reads no secret and uploads no file."
+    return 0
+  fi
   if selected feed; then
     say "It uploads the cover and the test episode if they are missing."
   fi
@@ -371,7 +435,7 @@ read_setup() {
   local file="config/${ENVIRONMENT}/gcp.env"
   read_gcp_env "$PWD" "$ENVIRONMENT" || die "$ENV_ERROR"
   require_vars "$file" PROJECT_ID REGION BUCKET_NAME || die "$ENV_ERROR"
-  if (( AGENTS )); then
+  if scoped; then
     require_vars "$file" PIPELINE_BUCKET || die "$ENV_ERROR"
   fi
   IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast"
@@ -380,7 +444,12 @@ read_setup() {
 step_account() {
   STEP="account"
   local active adc impersonated
-  if (( AGENTS )); then
+  if (( UNATTENDED )); then
+    # The account of the build, which gcloud reads from the metadata server.
+    active=$(gcloud auth list --filter=status:ACTIVE --format='value(account)' 2>/dev/null || true)
+    [[ $active == "${RELEASE_SA}@${PROJECT_ID}.iam.gserviceaccount.com" ]] \
+      || die "the active gcloud account is not the release account"
+  elif (( AGENTS )); then
     # The agents' account is the only identity this mode uses.
     impersonated=$(gcloud config get auth/impersonate_service_account 2>/dev/null || true)
     [[ $impersonated == "${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" ]] \
@@ -413,6 +482,30 @@ image_exists() {
   return 1
 }
 
+step_settings() {
+  # Unattended mode puts code only. The label "commit" of the workflow names the
+  # deployed commit: if the settings differ from it, or it is unknown, nothing
+  # changes until the maintainer has applied them.
+  (( UNATTENDED )) || return 0
+  STEP="settings"
+  local name="linkcast-episode-${ENVIRONMENT}" label files
+  label=$(gcloud workflows describe "$name" --location "$REGION" --project "$PROJECT_ID" \
+    --format='value(labels.commit)' 2>"$LOGDIR/settings.log") || die "could not read the workflow $name"
+  if [[ $label =~ ^[0-9a-f]{12}$ ]] && git cat-file -e "${label}^{commit}" 2>/dev/null; then
+    files=$(changed_settings "$label" "$DEPLOY_SHA") || die "could not compare the settings"
+    [[ -n $files ]] || return 0
+    say "The settings differ between the deployed commit $label and commit $COMMIT, in these files:"
+    say "$files"
+  else
+    say "The deployed commit is unknown: the settings cannot be compared."
+  fi
+  if (( SETTINGS_APPLIED )); then
+    say "Going on: the settings were said to be applied."
+    return 0
+  fi
+  die "apply the settings with ./terraform.sh --env $ENVIRONMENT services apply (from the tag, when going back), then run again with _SETTINGS=applied"
+}
+
 step_build() {
   STEP="build"
   local part image images="" missing="" parts=0 builds=0 number
@@ -430,27 +523,30 @@ step_build() {
     fi
   done
   # Counter: one line for each build and each part, the files, the checks and,
-  # for a build by the maintainer, enabling, the project number and the cleanup.
+  # for a build by the maintainer on the Mac, enabling, the project number and
+  # the cleanup.
   PROGRESS_TOTAL=$((builds + parts + 1))
-  if (( ! AGENTS )) && selected feed; then
+  if ! scoped && selected feed; then
     PROGRESS_TOTAL=$((PROGRESS_TOTAL + 1))
   fi
-  if (( ! AGENTS && builds > 0 )); then
+  if ! scoped && (( builds > 0 )); then
     PROGRESS_TOTAL=$((PROGRESS_TOTAL + 3))
   fi
   ( umask 022; git archive "$DEPLOY_SHA" | tar -x -C "$SRC" )
   (( builds > 0 )) || return 0
   CHANGING=1
   BUILT=1
-  # Agents' mode never touches the APIs: Cloud Build stays enabled (setup step 3
-  # of infra/agents-access.md). Builds run as the agents' account, with their
-  # source and logs under dev/build/ of the pipeline bucket.
+  # Agents' and unattended mode never touch the APIs: Cloud Build stays enabled
+  # (setup step 3 of infra/agents-access.md). Their builds run as their own
+  # account, with source and logs under <env>/build/ of the pipeline bucket.
   BUILD_ARGS=()
-  if (( AGENTS )); then
+  if scoped; then
+    local account=$AGENT_SA
+    (( ! UNATTENDED )) || account=$RELEASE_SA
     BUILD_ARGS=(
-      --service-account "projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"
-      --gcs-source-staging-dir "gs://${PIPELINE_BUCKET}/dev/build/source"
-      --gcs-log-dir "gs://${PIPELINE_BUCKET}/dev/build/logs"
+      --service-account "projects/${PROJECT_ID}/serviceAccounts/${account}@${PROJECT_ID}.iam.gserviceaccount.com"
+      --gcs-source-staging-dir "gs://${PIPELINE_BUCKET}/${ENVIRONMENT}/build/source"
+      --gcs-log-dir "gs://${PIPELINE_BUCKET}/${ENVIRONMENT}/build/logs"
     )
   else
     progress "Enabling the Cloud Build API (usually under 1 minute)..."
@@ -535,9 +631,10 @@ step_deploy() {
 
 step_files() {
   # The cover of the podcast and the MP3 of the checks, in the folder of the
-  # environment: uploaded if missing, never overwritten. Maintainer's mode only.
+  # environment: uploaded if missing, never overwritten. Only on the Mac, by the
+  # maintainer.
   STEP="files"
-  if (( AGENTS )) || ! selected feed; then
+  if scoped || ! selected feed; then
     return 0
   fi
   progress "Uploading the cover and the test episode if missing (a few seconds)..."
@@ -670,7 +767,7 @@ check_feed() {
     fail "could not read the address of $1"
     return 0
   fi
-  if (( ! AGENTS )); then
+  if ! scoped; then
     read_feed_token
   fi
 
@@ -697,8 +794,8 @@ check_feed() {
     else
       fail "the feed has no itunes:image"
     fi
-  elif (( AGENTS )); then
-    say "checks with the feed token skipped (agents' mode never reads it)"
+  elif scoped; then
+    say "checks with the feed token skipped (agents' mode and unattended mode never read it)"
   fi
 }
 
@@ -769,6 +866,7 @@ main() {
   step_confirm
   read_setup
   step_account
+  step_settings
   step_build
   step_deploy
   step_files

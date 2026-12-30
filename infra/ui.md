@@ -114,7 +114,7 @@ The page, the feed and the entry can each have a custom domain (#298). `linkcast
 
 4. Open "Connections" on the new address of the page: the addresses for the connector and for the extension are on the domain. Create a user ([users.md](users.md), "A new user"): the email and the link of the welcome episode are on it too.
 
-For `prod`, set them in `config/prod/gcp.env` and apply them as in [prod-deploy.md](prod-deploy.md#1-the-settings).
+For `prod`, set them in `config/prod/gcp.env` and apply them as in [prod-deploy.md](prod-deploy.md#3-if-it-stops-on-the-settings).
 
 Welcome episodes that exist keep their link. To go back, empty the lines and apply again; keep the domains working as long as someone uses an address on them.
 

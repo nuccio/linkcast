@@ -30,7 +30,7 @@ In the project of `dev`, Terraform creates these resources ([`infra/terraform-de
 | Secret `FEED_TOKEN_SECRET` (name in `config/<env>/app.env`) in Secret Manager | The maintainer's feed service token of an environment; no service reads it |
 | Artifact Registry repository `linkcast`, keeping the last 2 images of each name in `dev` and 10 in `prod` | Holds the images: the feed, the five steps (one image), the entry and the two services of the web page |
 | Cloud Run service `linkcast-feed-<env>` | Serves the feed and the MP3 files of its folder, only with the right token. Its channel title is `LinkCast (dev)` or `LinkCast Pro` |
-| Cloud Build API | Stays enabled ([`infra/agents-access.md`](../infra/agents-access.md), step 3): `deploy.sh` uses it. Its buckets (`<project id>_cloudbuild`, `<project id>_<region>_cloudbuild`, `<project number>-<region>-cloudbuild-logs`) are temporary: the maintainer's runs of `deploy.sh` delete them after a build. The image tag is the commit, and the workflow has it as the label `commit` |
+| Cloud Build API | Stays enabled ([`infra/agents-access.md`](../infra/agents-access.md), step 3): `deploy.sh` uses it, and the [release trigger](#the-release-account) runs in it. Its buckets (`<project id>_cloudbuild`, `<project id>_<region>_cloudbuild`, `<project number>-<region>-cloudbuild-logs`) are temporary: the maintainer's runs of `deploy.sh` on the Mac delete them after a build. The image tag is the commit, and the workflow has it as the label `commit` |
 
 IAM roles of `FEED_SA`: `roles/storage.objectViewer` on the feed bucket with a condition (it lists the whole bucket, so it sees the names and metadata of every object, and reads the contents under `<env>/` only) and `roles/datastore.viewer` on the project (read-only: `users` and `links`). It reads no secret. No account reads the secret `API_SECRET_NAME` of an environment: the maintainer copies its value for the scripts. `roles/run.invoker` for `allUsers` is on `linkcast-feed-<env>` and `linkcast-entry-<env>` only. No service account key is created.
 
@@ -40,7 +40,20 @@ Terraform enables every API of the foundations, Text-to-Speech (the welcome epis
 
 ## The foundations
 
-[`infra/terraform/`](../infra/terraform/foundations) describes the foundations of the project of each environment (#276, #345): the APIs, the two buckets, Firestore, the BigQuery dataset and table, the Artifact Registry repository, the six service accounts of `config/<env>/app.env` with the grants that do not depend on a service, the two secrets with no value, the two log exclusions and a budget of 10 per month, in the currency of the billing account. The buckets and Firestore are protected from deletion. It creates no service: the nine services, the workflow and who may call each service are a second module, [`infra/terraform/services`](../infra/terraform/services), with its own state (#350); `deploy.sh` puts the code in ([who owns what](../infra/terraform.md#who-owns-what)). The account of the worker sessions is in neither. A change is applied to `dev` first, then to `prod`. The maintainer runs it by hand: [`infra/terraform-dev.md`](../infra/terraform-dev.md) for `dev`, [`infra/terraform.md`](../infra/terraform.md) for `prod`.
+[`infra/terraform/`](../infra/terraform/foundations) describes the foundations of the project of each environment (#276, #345): the APIs, the two buckets, Firestore, the BigQuery dataset and table, the Artifact Registry repository, the six runtime service accounts of `config/<env>/app.env` with the grants that do not depend on a service, [the release account and its trigger](#the-release-account), the two secrets with no value, the two log exclusions and a budget of 10 per month, in the currency of the billing account. The buckets and Firestore are protected from deletion. It creates no service: the nine services, the workflow and who may call each service are a second module, [`infra/terraform/services`](../infra/terraform/services), with its own state (#350); `deploy.sh` puts the code in ([who owns what](../infra/terraform.md#who-owns-what)). The account of the worker sessions is in neither. A change is applied to `dev` first, then to `prod`. The maintainer runs it by hand: [`infra/terraform-dev.md`](../infra/terraform-dev.md) for `dev`, [`infra/terraform.md`](../infra/terraform.md) for `prod`.
+
+### The release account
+
+`RELEASE_SA` (`config/<env>/app.env`) is the service account of the build that releases the code (#356). Terraform creates it, its grants and the manual Cloud Build trigger `linkcast-release-<env>`, in the region of the project. The trigger requires approval, has no connected repository, and clones the public one. Only the maintainer runs and approves it ([prod-deploy.md](../infra/prod-deploy.md#every-release)). No new API is needed.
+
+| Role | On |
+|---|---|
+| `roles/run.developer`, `roles/workflows.editor`, `roles/cloudbuild.builds.editor`, `roles/logging.logWriter`, `roles/storage.bucketViewer` | the project |
+| `roles/artifactregistry.writer` | the repository `linkcast` |
+| `roles/storage.objectAdmin` | the pipeline bucket, `<env>/build/` only (and its listing) |
+| `roles/iam.serviceAccountUser` | `FEED_SA`, `STEP_SA`, `WORKFLOW_SA`, `ENTRY_SA`, `UI_SA`, `UI_API_SA` and itself |
+
+It has no direct role on Firestore, the feed bucket, the secrets, IAM or the Terraform state, and it cannot approve a build. The log of a release is in Cloud Logging, kept 30 days by default; the logs of its image builds are in the pipeline bucket, deleted after 30 days.
 
 ### The website
 

@@ -33,6 +33,7 @@ NAMES = {
     "ENTRY_SA": "linkcast-entry-{env}",
     "UI_SA": "linkcast-ui-{env}",
     "UI_API_SA": "linkcast-ui-api-{env}",
+    "RELEASE_SA": "linkcast-release-{env}",
 }
 # The account of the worker sessions (#233): only in config/dev/app.env.
 AGENT_NAME = "AGENT_SA"
@@ -200,7 +201,7 @@ FULL_NAME_PATTERNS = {
     "API secret": r"\blinkcast-api-secret-",
     "Notion token secret": r"\blinkcast-notion-token-",
     "service account address": (
-        r"linkcast-(?:feed|step|workflow|entry|digest|ui|ui-api)-"
+        r"linkcast-(?:feed|step|workflow|entry|digest|ui|ui-api|release)-"
         r"(?:dev|prod|<env>|\$\{?ENVIRONMENT\}?)@"
     ),
 }
@@ -347,14 +348,15 @@ def test_every_name_variable_a_script_uses_is_defined():
         used = set(re.findall(NAME_VARIABLE, read(script)))
         assert used <= set(config("dev")), (script.name, used - set(config("dev")))
     # The other names are read by Terraform: the deploy sets no account and no secret.
-    assert set(re.findall(NAME_VARIABLE, read(DEPLOY))) == {"FEED_TOKEN_SECRET", AGENT_NAME}
+    assert set(re.findall(NAME_VARIABLE, read(DEPLOY))) == {"FEED_TOKEN_SECRET", AGENT_NAME, "RELEASE_SA"}
 
 
 def test_the_script_uses_the_variables_and_the_config_holds_the_old_names():
     script = read(DEPLOY)
-    assert '"projects/${PROJECT_ID}/serviceAccounts/${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com"' in script
+    assert '"projects/${PROJECT_ID}/serviceAccounts/${account}@${PROJECT_ID}.iam.gserviceaccount.com"' in script
+    assert "local account=$AGENT_SA" in script and "account=$RELEASE_SA" in script
     assert '--secret="$FEED_TOKEN_SECRET"' in script
-    assert "SA=" not in script.replace("AGENT_SA=", "")
+    assert "SA=" not in script.replace("AGENT_SA=", "").replace("RELEASE_SA=", "").replace("account=$RELEASE_SA", "")
     assert 'IMAGE_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/linkcast"' in script
     for env in ENVIRONMENTS:
         values = config(env)
@@ -542,7 +544,7 @@ def write_gcp_env(tmp_path: Path, text: str, env: str = "dev") -> None:
 def deploy_setup(tmp_path: Path, text: str, agents: int = 0):
     write_gcp_env(tmp_path, text)
     return run_bash(
-        DEPLOY, ["read_setup"], f"ENVIRONMENT=dev; AGENTS={agents}; read_setup", tmp_path,
+        DEPLOY, ["scoped", "read_setup"], f"ENVIRONMENT=dev; AGENTS={agents}; read_setup", tmp_path,
         ["PROJECT_ID", "REGION", "BUCKET_NAME", "PIPELINE_BUCKET", "IMAGE_REPO"],
     )
 

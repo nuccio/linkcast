@@ -49,7 +49,7 @@ cd ~/Dev/LinkCast
 ./terraform.sh --env prod foundations plan
 ```
 
-Expected: `Plan: 8 to add, 0 to change, 0 to destroy.` when the foundations exist; `53 to add` on a new project. If anything is to change or destroy, stop. If Terraform reports a missing value, a line of step 2 is missing. Go back: not needed.
+Expected: `Plan: 8 to add, 0 to change, 0 to destroy.` when the foundations exist; `69 to add` on a new project. If anything is to change or destroy, stop. If Terraform reports a missing value, a line of step 2 is missing. Go back: not needed.
 
 ### 5. Apply
 
