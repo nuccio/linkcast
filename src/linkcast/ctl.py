@@ -81,10 +81,10 @@ empty, #158): a short-lived token from ``gcloud``, kept in memory and never
 printed. In a worker session the Google libraries find the impersonated
 Application Default Credentials of ``infra/agents-access.md``.
 
-``verify --env dev`` (#278, design #283) proves that ``dev`` works, with the test
-user ``TEST_USER``, and removes it (``linkcast.verify``); it also sends the start
-and the end of that episode to Speech-to-Text (#324). It accepts only
-``--env dev``, and needs ``PROJECT_ID``, ``REGION``, ``PIPELINE_BUCKET``,
+``verify --env dev|prod`` (#278, design #283; ``prod``: #357) proves that the
+environment works, with the test user ``TEST_USER``, and removes it
+(``linkcast.verify``); it also sends the start and the end of that episode to
+Speech-to-Text (#324). It asks nothing, and needs ``PROJECT_ID``, ``REGION``, ``PIPELINE_BUCKET``,
 ``BUCKET_NAME`` and ``TEST_USER``. It stops when the entry or the feed service is
 closed.
 
@@ -611,7 +611,8 @@ def verify_command(args, config: Config, build_clients, run, variables, now) -> 
             return 1
         urls.append(url)
     settings = verify.Settings(
-        config.project, config.region, config.pipeline_bucket, config.feed_bucket, address, *urls
+        config.project, config.region, config.pipeline_bucket, config.feed_bucket, address, *urls,
+        environment=args.env,
     )
     try:
         return verify.Verification(settings, build_clients(config), functools.partial(gcloud, run), now).run()
@@ -662,13 +663,13 @@ def parse_args(argv):
         command.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
     verify_parser = commands.add_parser(
         "verify",
-        help="prove that dev works, with a test user that is removed at the end",
+        help="prove that an environment works, with a test user that is removed at the end",
         description=(
             "Create the test user TEST_USER, send one article, check the episode as a podcast app "
             "would, and remove the user and what they produced. One run at a time. Runbook: infra/ctl.md."
         ),
     )
-    verify_parser.add_argument("--env", required=True, choices=("dev",), help="only dev")
+    verify_parser.add_argument("--env", required=True, choices=ENVIRONMENTS, help="the environment")
     watch_command = commands.add_parser(
         "watch",
         help="follow the links of an environment step by step (the stage each one is in)",

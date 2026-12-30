@@ -196,7 +196,7 @@ cat config/prod/gcp.env
 
 Expected: four lines with real values. To choose another id, edit the file now: 6 to 30 characters, lowercase letters, digits and hyphens. **After step 3 the id cannot change.** Go back: `rm config/prod/gcp.env`.
 
-The complete file, as in its template `config/prod/gcp.example.env`. Step 5 adds `BILLING_ACCOUNT`. Add the three `WEBSITE_` lines by hand before the first `plan`: [the website](website.md#2-load-the-values) says what they hold.
+The complete file, as in its template `config/prod/gcp.example.env`. Step 5 adds `BILLING_ACCOUNT`. Add the three `WEBSITE_` lines by hand before the first `plan`: [the website](website.md#2-load-the-values) says what they hold. `TEST_USER` is added by hand too, before the first [`verify`](ctl.md#verifying-an-environment).
 
 ```text
 PROJECT_ID="<PROJECT_ID>"
@@ -204,6 +204,7 @@ REGION="europe-west1"
 BUCKET_NAME="<BUCKET_NAME>"
 PIPELINE_BUCKET="<PIPELINE_BUCKET>"
 BILLING_ACCOUNT="<BILLING_ACCOUNT>"
+TEST_USER="<TEST_USER>"
 WEBSITE_SITE_ID="<WEBSITE_SITE_ID>"
 WEBSITE_DOMAIN="<WEBSITE_DOMAIN>"
 WEBSITE_REDIRECT_DOMAINS="<WEBSITE_REDIRECT_DOMAINS>"
@@ -267,7 +268,7 @@ Expected: `billingEnabled: true`. An error about a quota of projects means that 
 A new API takes some minutes to be usable, so enabling it now makes the first `apply` less likely to stop; Terraform accepts the APIs already enabled. Free.
 
 ```bash
-gcloud services enable aiplatform.googleapis.com artifactregistry.googleapis.com bigquery.googleapis.com billingbudgets.googleapis.com cloudbuild.googleapis.com firestore.googleapis.com iam.googleapis.com iap.googleapis.com run.googleapis.com secretmanager.googleapis.com texttospeech.googleapis.com workflowexecutions.googleapis.com workflows.googleapis.com --project "$PROJECT_ID"
+gcloud services enable aiplatform.googleapis.com artifactregistry.googleapis.com bigquery.googleapis.com billingbudgets.googleapis.com cloudbuild.googleapis.com firestore.googleapis.com iam.googleapis.com iap.googleapis.com run.googleapis.com secretmanager.googleapis.com speech.googleapis.com texttospeech.googleapis.com workflowexecutions.googleapis.com workflows.googleapis.com --project "$PROJECT_ID"
 ```
 
 Expected: `finished successfully`. Go back: not needed.
@@ -327,7 +328,7 @@ It changes nothing in the project.
 cd ~/Dev/LinkCast && ./terraform.sh --env prod foundations plan
 ```
 
-Expected: first the id of `prod`, then `Plan: 53 to add, 0 to change, 0 to destroy.` Of these, 8 are [the website](website.md): do its steps 1 and 3 first. **Firebase cannot be removed from a project afterwards.** Look for:
+Expected: first the id of `prod`, then `Plan: 54 to add, 0 to change, 0 to destroy.` Of these, 8 are [the website](website.md): do its steps 1 and 3 first. **Firebase cannot be removed from a project afterwards.** Look for:
 
 - [ ] `0 to destroy`, and nothing to change.
 - [ ] Every `project` is the id of `prod`.

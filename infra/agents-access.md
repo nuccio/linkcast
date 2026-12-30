@@ -122,15 +122,14 @@ gcloud storage buckets remove-iam-policy-binding "gs://${BUCKET_NAME}" --member=
 
 ## Speech-to-Text for verify
 
-`linkcast-ctl verify --env dev` (#324) sends the start and the end of its episode to Speech-to-Text. That needs one API and one role. Run the blocks in your own terminal, from the root of the main checkout. Each block loads the variables by itself and leaves none behind.
+`linkcast-ctl verify --env dev` (#324) sends the start and the end of its episode to Speech-to-Text. That needs one API, which Terraform enables, and one role. Run the blocks in your own terminal, from the root of the main checkout. Each block loads the variables by itself and leaves none behind.
 
-Enable and grant:
+Grant:
 
 ```bash
 (
   set -e
   set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
-  gcloud services enable speech.googleapis.com --project "$PROJECT_ID"
   gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/speech.client --condition=None
 )
 ```
@@ -153,7 +152,6 @@ Rollback:
   set -e
   set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
   gcloud projects remove-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:${AGENT_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/speech.client --condition=None
-  gcloud services disable speech.googleapis.com --project "$PROJECT_ID"
 )
 ```
 

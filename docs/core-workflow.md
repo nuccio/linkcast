@@ -15,7 +15,7 @@ Every responsibility has one owner.
 | Who the user of a request of the page is (the signed identity of IAP); regeneration of their tokens | `linkcast-ui-api-<env>` |
 | Creation of a user with their welcome episode (#267) | `linkcast.welcome`, called by `linkcast-ui-api-<env>` at the first sign-in and by `linkcast-ctl user add` |
 | Removal of a user, and reopening (#263): revoke, then delete what they produced | `linkcast-ctl user remove` and `user reopen` (`linkcast.removal`) |
-| Creation and removal of the marked test user of `dev` (#278) | `linkcast-ctl verify --env dev` (`linkcast.verify`), which creates it with `linkcast.welcome` |
+| Creation and removal of the marked test user of an environment (#278) | `linkcast-ctl verify --env dev\|prod` (`linkcast.verify`), which creates it with `linkcast.welcome` |
 | The web page: texts, date and size formats, check that an action comes from the page | `linkcast-ui-<env>` |
 | The texts of the sections a user changes (#305): save and restore, then use them in the episode | `linkcast-ui-api-<env>` stores them, `rewrite` reads them (`linkcast.pipeline.sections`) |
 | Whether a link can be retried or deleted, whether its run died, and its deletion (files, then document) | `linkcast-ui-api-<env>` |
@@ -38,7 +38,7 @@ Every responsibility has one owner.
 | The daily digest task of the Claude app: it publishes the Notion page, then calls `send_links` | `POST /mcp` | the MCP server of the entry; the connector is only its setting in the Claude app, [infra/digest-connector.md](../infra/digest-connector.md) |
 | Any Claude conversation with the connector | `POST /mcp` | the same connector |
 | The Chrome extension, one click on the page being read | `POST /links` | with no brief, [infra/chrome-extension.md](../infra/chrome-extension.md) |
-| `linkcast-ctl verify --env dev`, with the sending token of its test user | `POST /links` | one fixed article, [infra/ctl.md](../infra/ctl.md#verifying-dev) |
+| `linkcast-ctl verify --env dev\|prod`, with the sending token of its test user | `POST /links` | one fixed article, [infra/ctl.md](../infra/ctl.md#verifying-an-environment) |
 | The web page, through its backend: add and retry | `POST /links`, `POST /retry` | [Web page](#web-page) |
 
 Every route uses the daily limit of a user (#260). The page names its user to the entry with the Google identity of its backend; every other sender uses a sending token of the user (#262): the Mac scripts the maintainer's sending service token. The prompt of the digest task is not in the repository.

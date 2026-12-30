@@ -1,6 +1,6 @@
 # Runbook: the control tool (linkcast-ctl)
 
-`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl settings show|set` reads and writes the run-time settings in Firestore; `linkcast-ctl user add|limit` creates a user and sets their daily limit; `linkcast-ctl user remove|reopen` [removes a user, or closes and reopens their access](#removing-and-reopening-a-user); `linkcast-ctl welcome publish` writes the template of the welcome episode; `linkcast-ctl watch` follows the links of one environment step by step; `linkcast-ctl truncated` [lists the links whose text is possibly truncated](#possibly-truncated-links); `linkcast-ctl verify` [proves that `dev` works](#verifying-dev). **The maintainer runs it by hand**, from the checkout on the Mac. Worker sessions run it for `dev` only, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; `reset` asks first, and `--env prod`, every `user` command and `welcome` are refused when `AGENT_ROLE` is set.
+`linkcast-ctl start`, `stop` and `status` open and close the two public services of one environment; `linkcast-ctl reset` brings one environment (`dev` or `prod`) back to a clean state, by parts, without touching the other environment, the test episode or the cover; `linkcast-ctl settings show|set` reads and writes the run-time settings in Firestore; `linkcast-ctl user add|limit` creates a user and sets their daily limit; `linkcast-ctl user remove|reopen` [removes a user, or closes and reopens their access](#removing-and-reopening-a-user); `linkcast-ctl welcome publish` writes the template of the welcome episode; `linkcast-ctl watch` follows the links of one environment step by step; `linkcast-ctl truncated` [lists the links whose text is possibly truncated](#possibly-truncated-links); `linkcast-ctl verify` [proves that an environment works](#verifying-an-environment). **The maintainer runs it by hand**, from the checkout on the Mac. Worker sessions run it for `dev` only, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows; `reset` asks first, and `--env prod`, every `user` command and `welcome` are refused when `AGENT_ROLE` is set.
 
 **Help.** `./linkcast-ctl.sh --help` lists the commands; `./linkcast-ctl.sh reset --help` explains each part of the reset, what it deletes and its safeguards. The help needs no variables and touches nothing.
 
@@ -195,17 +195,17 @@ For `prod`, use `--env prod`. It prints the count, then one line per link, oldes
 
 A link with no mark is not proof that it is whole: a page that declares no length is never marked, and only links extracted since this measure was deployed have it.
 
-## Verifying dev
+## Verifying an environment
 
-`linkcast-ctl verify --env dev` (#278) creates a test user with the address `TEST_USER` and the mark `test_user`, sends one article (PEP 274), checks the episode as a podcast app would, listens to its start and its end, and removes the user and what they produced. It runs only for `dev`, costs as much as one short episode plus under one cent of Speech-to-Text, and takes a few minutes, at most about 25 when runs hang: a worker session runs it in the background. **One run at a time**: two runs delete each other's user.
+`linkcast-ctl verify --env dev|prod` (#278, #357) creates a test user with the address `TEST_USER` and the mark `test_user`, sends one article (PEP 274), checks the episode as a podcast app would, listens to its start and its end, and removes the user and what they produced. It asks nothing, costs as much as one short episode plus under one cent of Speech-to-Text, and takes a few minutes, at most about 25 when runs hang. A worker session runs it in the background, for `dev` only: **only the maintainer runs it for `prod`**. **One run at a time** in an environment: two runs delete each other's user. It does not cover the web page, the custom domains or the podcast app.
 
-Before the first run: `TEST_USER` in `config/dev/gcp.env`, an address that belongs to nobody, and [Speech-to-Text](agents-access.md#speech-to-text-for-verify): its API, and for a worker session its role. A worker session also needs [the grant on `welcome/`](agents-access.md#the-welcome-template-for-verify). Run it from the checkout that was deployed, `origin/main` or the [deployed branch](agents-access.md#deploying-a-branch):
+Before the first run: `TEST_USER` in `config/<env>/gcp.env`, an address that belongs to nobody, and the Speech-to-Text API, which Terraform enables. `prod` needs no role: the maintainer owns the project. In `dev`, a worker session also needs [the Speech-to-Text role](agents-access.md#speech-to-text-for-verify) and [the grant on `welcome/`](agents-access.md#the-welcome-template-for-verify). Run it from the checkout that was deployed, `origin/main` or, in `dev`, the [deployed branch](agents-access.md#deploying-a-branch):
 
 ```bash
 ./linkcast-ctl.sh verify --env dev
 ```
 
-It prints one progress line per phase, then one line per check, `ok`, `FAILED (reason)` or `not checked (reason)`, and never an address, token, title, text, word heard, project id or service address. It exits with `0` with no `FAILED`, `1` with at least one or when it stops, `2` for a wrong argument or a missing variable.
+For `prod`, use `--env prod`. It prints one progress line per phase, then one line per check, `ok`, `FAILED (reason)` or `not checked (reason)`, and never an address, token, title, text, word heard, project id or service address. It exits with `0` with no `FAILED`, `1` with at least one or when it stops, `2` for a wrong argument or a missing variable.
 
 | Line | `ok` when |
 |---|---|
@@ -217,19 +217,21 @@ It prints one progress line per phase, then one line per check, `ok`, `FAILED (r
 | `Voice` | Speech-to-Text hears in the first and in the last 10 seconds of the MP3 the words of the transcript: for each piece at least 8 words heard, and at least 50% of them at their place, give or take 3 words |
 | `Access` | a wrong token, a token of the other kind and an episode of another user are refused |
 | `Removal` | both tokens are refused and no user, link, counter or file is left |
-| `Logs` | the entry, feed and step services wrote no error during the run |
+| `Logs` | the entry, feed and step services wrote no error during the run (a step's retried `503` does not count) |
 
-`not checked` is normal only for `Access` when `dev` has no episode of another user.
+`Logs` is `FAILED` only for an error of the run: in the entry or the feed, in a request of `verify` (user agent `linkcast-verify`); in a step, when no link of another user was updated since the start. Any other error gives `not checked (may be of other requests: <service>: <n>)`, which leaves the exit code as it is.
+
+`not checked` is normal for `Access` when the environment has no episode of another user. For `Logs` it means: read those errors, and in `prod` before publishing.
 
 On a `FAILED` line:
 
 - `Run` names the step and its reason: look at the logs of that step.
-- `Voice` with `Speech-to-Text answered 403`: [the API or the role](agents-access.md#speech-to-text-for-verify) is missing.
+- `Voice` with `Speech-to-Text answered 403`: the API ([Terraform](terraform.md#changing-the-foundations)) or, for a worker session, [the role](agents-access.md#speech-to-text-for-verify) is missing.
 - `Voice` with a percentage or a number of words: the audio and the transcript differ at that end. From 45% to 49% the threshold is the likely cause; below 45% it is a fault (#325, section 2).
 - `Removal`: the user is still there, marked. Run the command again: it removes what is left, then verifies.
-- `Logs` names the service and the number of errors: read them with `gcloud logging read`. An error of another user in the same minutes counts too.
+- `Logs` names the service and the number of errors: read them with `gcloud logging read`.
 - It stops because the user `TEST_USER` has no mark: that address belongs to a real user. Nothing was changed; use another address.
-- It stops because a service is closed: `./linkcast-ctl.sh start --env dev`.
+- It stops because a service is closed: `./linkcast-ctl.sh start --env dev` (or `prod`).
 
 A killed process leaves the marked user: the next run removes it. Change `TEST_USER` only after a run that ended, or the old user stays.
 

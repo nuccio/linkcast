@@ -72,6 +72,12 @@ variable "WEBSITE_REDIRECT_DOMAINS" {
   type = string
 }
 
+# Terraform does not use it: it is declared only because the file has that line.
+variable "TEST_USER" {
+  type    = string
+  default = ""
+}
+
 # The custom domains (#298): the services and linkcast-ctl use them.
 variable "UI_DOMAIN" {
   type    = string
