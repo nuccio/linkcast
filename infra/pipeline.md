@@ -1,8 +1,8 @@
 # Runbook: the pipeline
 
-This runbook sets up what the core workflow needs in the GCP project, deploys the `dev` environment and checks it. Terraform creates the foundations of both environments ([terraform-dev.md](terraform-dev.md) for `dev`, [terraform.md](terraform.md) for `prod`). The rest here is for `dev`: `prod` has a project of its own. Run the sections in order: the APIs, the bucket and the dataset, the accounts with their grants, the secret, the deploy, the grants that need the deployed services, then the checks. The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from a shell and, for the deploy, from Terminal.app on the Mac. Sessions never run the runbook; worker sessions run `pipeline-deploy.sh` for `dev` only, in agents' mode, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows.
+This runbook sets up what the core workflow needs in the GCP project, deploys the `dev` environment and checks it. Terraform owns the settings of the services and of the workflow, `deploy.sh` the code ([who owns what](terraform.md#who-owns-what)). Terraform creates the foundations of both environments ([terraform-dev.md](terraform-dev.md) for `dev`, [terraform.md](terraform.md) for `prod`). The rest here is for `dev`: `prod` has a project of its own. Run the sections in order: the APIs, the bucket and the dataset, the accounts with their grants, the secret, the deploy, then the checks. The design is in [docs/core-workflow.md](../docs/core-workflow.md). **The maintainer runs it by hand**, from a shell and, for the deploy, from Terminal.app on the Mac. Sessions never run the runbook; worker sessions run `deploy.sh` for `dev` only, in agents' mode, as [the workflow document](../docs/maintainer-agent-workflow.md#gcp-access-of-the-sessions) allows.
 
-**Where the commands run.** In a shell logged in with `gcloud` as the owner of the project: Cloud Shell, or the owner's own terminal (one where `AGENT_ROLE` is empty). It needs the Google Cloud SDK with `gcloud` (its `gcloud storage` commands replace `gsutil`) and `bq`, plus `jq`, and the variables of `config/dev/gcp.env` and `config/dev/app.env` loaded. Cloud Shell has all of these tools. The deploy scripts need the checkout and run in Terminal.app on the Mac.
+**Where the commands run.** In a shell logged in with `gcloud` as the owner of the project: Cloud Shell, or the owner's own terminal (one where `AGENT_ROLE` is empty). It needs the Google Cloud SDK with `gcloud` (its `gcloud storage` commands replace `gsutil`) and `bq`, plus `jq`, and the variables of `config/dev/gcp.env` and `config/dev/app.env` loaded. Cloud Shell has all of these tools. `terraform.sh` and `deploy.sh` need the checkout and run in Terminal.app on the Mac.
 
 It uses the variables of [setup.md](setup.md) and one more, `PIPELINE_BUCKET`: a globally unique bucket name you choose, added to your local `config/dev/gcp.env` (see `config/dev/gcp.example.env`). The names of the secrets and of the service accounts are variables of `config/<env>/app.env` (`API_SECRET_NAME`, `ENTRY_SA`, `WORKFLOW_SA`, `STEP_SA`); the commands below use them, and the actual names are in that file. Three values are read from GCP into the shell and never written in a file: `ENTRY_URL`, `API_SECRET` and `EXECUTION`. Nothing real is written in this repository. In a new shell session:
 
@@ -48,7 +48,7 @@ Three accounts for each environment, no keys. Terraform creates them, `ENTRY_SA`
 | `STEP_SA` | `roles/storage.objectUser` | the pipeline bucket and the feed bucket, `<env>/` only |
 | `STEP_SA` | `roles/aiplatform.user`, `roles/datastore.viewer` | the project |
 
-The entry needs `roles/datastore.user` for the users, the links and the daily counter of each user (`daily_limits/<user id>-<YYYY-MM-DD>` in Firestore) and, for the MCP route of #200, the records of `digest_links` in the same database (no new role). `$BUCKET_NAME` is the feed bucket of `gcp.env`: its storage grant of `STEP_SA` lets the feed step write the episode and its transcript under `dev/` of the feed bucket, without listing it; `pipeline-deploy.sh` reads the name as data and passes it to the steps as `FEED_BUCKET`. `roles/aiplatform.user` lets the rewrite step call Gemini, and the read-only `roles/datastore.viewer` lets it read the document `settings/<env>` with the model name, the field `user` of the link and that user's texts in `section_texts`, never write. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
+The entry needs `roles/datastore.user` for the users, the links and the daily counter of each user (`daily_limits/<user id>-<YYYY-MM-DD>` in Firestore) and, for the MCP route of #200, the records of `digest_links` in the same database (no new role). `$BUCKET_NAME` is the feed bucket of `gcp.env`: its storage grant of `STEP_SA` lets the feed step write the episode and its transcript under `dev/` of the feed bucket, without listing it; Terraform gives the name to the steps as `FEED_BUCKET`. `roles/aiplatform.user` lets the rewrite step call Gemini, and the read-only `roles/datastore.viewer` lets it read the document `settings/<env>` with the model name, the field `user` of the link and that user's texts in `section_texts`, never write. Separately, a check and not a change: in the Billing page of the console, see that Vertex AI is covered by the existing budget and its alerts.
 
 What the storage condition allows: reading, writing and deleting the objects under `dev/`, nothing else. It gives no listing of the bucket (Cloud Storage checks `storage.objects.list` on the bucket, which the expression does not match): the steps and the workflow never list, and the check that a file `exists()` is a read of that object.
 
@@ -62,7 +62,7 @@ bq show --format=prettyjson "${PROJECT_ID}:linkcast"
 
 Expected: an entry in `access` for the workflow account with role `WRITER` (or `roles/bigquery.dataEditor`).
 
-The role `roles/run.invoker` of the workflow account on each step service is granted in "Pipeline 7", after the first deploy creates the services.
+Terraform also grants who may call each service ("Pipeline 7").
 
 ### Removed steps (optional removal)
 
@@ -94,39 +94,21 @@ The secret only lets a caller add and retry links of the maintainer. Its value i
 
 ## Pipeline 6: Deploy the environment
 
-On the Mac, in your own terminal, logged in with `gcloud`, from the checkout. `config/dev/gcp.env` must hold `PIPELINE_BUCKET` and `BUCKET_NAME`. The script never logs in or out:
+Terraform creates the services and the workflow, once: [setup.md](setup.md#step-10-create-the-services). Then, in your own terminal, from the checkout, with `PIPELINE_BUCKET` and `BUCKET_NAME` in `config/dev/gcp.env`:
 
 ```bash
-./pipeline-deploy.sh --env dev
+cd ~/Dev/LinkCast && ./deploy.sh --env dev
 ```
 
-For `prod`, follow [prod-deploy.md](prod-deploy.md), which gives the order. To deploy only some parts, name them after the environment: `workflow`, `entry`, `ui-api`, `ui` or `step:<name>` (one of `extraction`, `rewrite`, `audio`, `mp3`, `feed`), for example `./pipeline-deploy.sh --env dev workflow step:mp3`. An unknown part is refused before anything runs. Cloud Build is enabled only when an image is built: of the steps, of the entry or of the web page. The rest of this section describes a run with no part, which deploys everything but the web page: its parts are deployed only when named, after the steps of [ui.md](ui.md) (for `prod`, [prod-deploy.md](prod-deploy.md)).
+With no part it deploys everything, the web page included. To deploy only some parts, name them after the environment: `feed`, `entry`, `ui-api`, `ui`, `workflow` or `step:<name>` (one of `extraction`, `rewrite`, `audio`, `mp3`, `feed`), for example `./deploy.sh --env dev workflow step:mp3`. It asks you to type `deploy`, builds the images that the registry lacks and checks them; more in [Updating the service](setup.md#updating-the-service). For `prod`, follow [prod-deploy.md](prod-deploy.md).
 
-With the steps of "Pipeline 1" to "Pipeline 5" done, the first deploy of `dev` runs its real steps (`MOCK_STEPS` is empty in `config/dev/app.env` and `config/prod/app.env`). The step services get `FEED_BUCKET`, `TTS_VOICE` and `GOOGLE_CLOUD_PROJECT` and a request timeout of 600 seconds (a step stops itself at `STEP_TIMEOUT_SECONDS`, 540 in `dev`). The script takes the latest `main`, asks you to type `deploy` (a wrong word asks again; Enter cancels), builds the one step image (shared by the five steps; the variable `STEP` chooses the module at deploy time) and the image of the entry with Cloud Build, deploys the five step services (`linkcast-step-<step>-dev`) with the limits of `config/dev/app.env`, the workflow `linkcast-episode-dev` and the function `linkcast-entry-dev` (the workflow and the function get the commit as the label `commit`; the function has no automatic base image updates, and the script reads that back), then deletes the buckets that Google creates along the way: the Cloud Build source buckets and the regional logs bucket (named with the project number) after a run that built an image. A project that deployed the entry from source may still have the bucket and the repository of that deploy ([agents-access.md](agents-access.md#leftovers-of-the-source-deploy)). In agents' mode the script asks for no `deploy`, runs only for `dev` from a clean checkout at `origin/main` (or, with `--branch <name>`, at the pushed commit of a reviewed branch: [Deploying a branch](agents-access.md#deploying-a-branch)), refuses unless `gcloud` impersonates `AGENT_SA`, builds as `AGENT_SA` with source and logs under `dev/build/` of `PIPELINE_BUCKET`, sets no invoker policy (so it updates only services that exist, except `ui-api` and `ui`, whose first deploy creates them, private). If the cleanup fails, finish it as in "Updating the service" of [setup.md](setup.md#updating-the-service).
+The five real steps run in `dev` (`MOCK_STEPS` is empty in `config/dev/app.env` and `config/prod/app.env`). A step stops itself at `STEP_TIMEOUT_SECONDS` (540 in `dev`), before the request timeout of 600 seconds.
 
-## Pipeline 7: Let the workflow call the steps
+A value of `config/dev/app.env` or a custom domain reaches the services with `./terraform.sh --env dev services apply`, not with a deploy ([Changing a setting](terraform.md#changing-a-setting)).
 
-After the first deploy, once. The commands are for `dev`; for `prod` the script sets the grants itself ([prod-deploy.md](prod-deploy.md)):
+## Pipeline 7: Who may call the services
 
-```bash
-for step in extraction rewrite audio mp3 feed; do
-  gcloud run services add-iam-policy-binding "linkcast-step-$step-dev" \
-    --region="$REGION" \
-    --member="serviceAccount:${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-    --role="roles/run.invoker"
-done
-```
-
-Expected: the updated policy of each service. Nobody else can call the steps. The only services open to `allUsers` are `linkcast-entry-<env>` and `linkcast-feed-<env>`.
-
-The entry is the one public service of the pipeline. `pipeline-deploy.sh` deploys it with `--allow-unauthenticated`; check that the invoker `allUsers` is on it, and add it if an organisation policy stopped the deploy from doing so:
-
-```bash
-gcloud run services add-iam-policy-binding linkcast-entry-dev \
-  --region="$REGION" --member="allUsers" --role="roles/run.invoker"
-```
-
-Expected: the updated policy with `allUsers` as `roles/run.invoker`. Without the token of an active user the function answers `401`, so a public address alone starts nothing.
+Terraform grants `roles/run.invoker` ([who owns what](terraform.md#who-owns-what)): the workflow account on each step service, `UI_SA` on the backend of the page, IAP's account on the page, and `allUsers` on `linkcast-entry-<env>` and `linkcast-feed-<env>` only. Nobody else can call the steps. Without the token of an active user the entry answers `401`, so a public address alone starts nothing. Nothing to run here.
 
 ## Pipeline 8: Checks of the real steps
 
@@ -163,11 +145,11 @@ Expected: `202` and the execution id. Within a few minutes:
 
 ## Sending links from the digest
 
-`scripts/send-link.sh` sends a link to the entry by hand; it needs your sending service token and the address of the entry on the Mac. [digest-sender.md](digest-sender.md) sets it up. The entry has a second route, `POST /mcp` (#200), behind the same token check: the tool `send_links` of the digest connector, which takes at most `DIGEST_MAX_ITEMS` links per call (a variable of the entry, set by `pipeline-deploy.sh`) and counts them against the same daily limit of the user. [digest-connector.md](digest-connector.md) sets it up and switches the digest task over to it.
+`scripts/send-link.sh` sends a link to the entry by hand; it needs your sending service token and the address of the entry on the Mac. [digest-sender.md](digest-sender.md) sets it up. The entry has a second route, `POST /mcp` (#200), behind the same token check: the tool `send_links` of the digest connector, which takes at most `DIGEST_MAX_ITEMS` links per call (a variable of the entry, set by Terraform) and counts them against the same daily limit of the user. [digest-connector.md](digest-connector.md) sets it up and switches the digest task over to it.
 
 ## Pipeline teardown
 
-Only if you want to remove the pipeline. Terraform manages the dataset, the bucket, the secret, the accounts, their grants and the APIs: remove them from the module with a PR first, or leave Terraform ("Going back in `dev`" in [terraform-dev.md](terraform-dev.md)). Otherwise the next `apply` creates them again. The lines are for `dev`; for `prod`, see "Going back" in [terraform.md](terraform.md):
+Only if you want to remove the pipeline. Terraform manages the services, the workflow, the dataset, the bucket, the secret, the accounts, their grants and the APIs, and protects the services from its own deletion: leave Terraform first, both states ([terraform-dev.md](terraform-dev.md#c-going-back)). Otherwise the next `apply` creates them again. The lines are for `dev`; for `prod`, see "Going back" in [terraform.md](terraform.md):
 
 ```bash
 for step in extraction rewrite audio mp3 feed; do

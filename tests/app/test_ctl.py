@@ -846,8 +846,7 @@ def test_runbook_covers_the_steps_and_has_no_identifiers():
         "./linkcast-ctl.sh start --env dev",
         "./linkcast-ctl.sh status --env dev",
         "Aborted: nothing changed.",
-        "gcp-deploy.sh",
-        "pipeline-deploy.sh",
+        "./deploy.sh",
         "exactly `internal`",
     ):
         assert needle in body, needle

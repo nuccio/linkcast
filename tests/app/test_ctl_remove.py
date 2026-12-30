@@ -360,7 +360,7 @@ def test_the_maintainer_is_never_removed(world, flag, capsys):
 
 
 def test_a_dry_run_tells_the_maintainer_apart(world, capsys):
-    """infra/prod-deploy.md, step 8, relies on it (#288): refused, and nothing is written."""
+    """infra/prod-deploy.md, step 6, relies on it (#288): refused, and nothing is written."""
     before = world.state()
     assert world.remove("--all", "--dry-run", address=OWNER) == 1
     assert "this is the maintainer, who is never removed" in capsys.readouterr().err

@@ -144,6 +144,7 @@ def test_where_the_builds_write_is_stated():
 
 
 def test_the_leftovers_of_the_deploy_from_source_can_be_removed():
+    assert "config/prod" not in "\n".join(runbook.bash_blocks(text()))  # its block is in prod-deploy.md
     """#341: optional, for the maintainer, and only after a second deploy from an image."""
     section = text().split("## Leftovers of the source deploy", 1)[1].split("\n## ", 1)[0]
     assert "second deploy" in section
@@ -204,9 +205,9 @@ def test_deploying_a_branch_holds_the_commands_and_the_tables():
     section = body.split("## Deploying a branch", 1)[1].split("\n## ", 1)[0]
     commands = "\n".join(runbook.bash_blocks(section))
     for command in (
-        "./gcp-deploy.sh --env dev --branch issue/14/impl-1",
-        "./pipeline-deploy.sh --env dev --branch issue/14/impl-1 workflow step:mp3",
-        "gcloud run services list --format='value(metadata.name,spec.template.spec.containers[0].image.basename(),metadata.labels.commit)'",
+        "./deploy.sh --env dev --branch issue/14/impl-1\n",
+        "./deploy.sh --env dev --branch issue/14/impl-1 workflow step:mp3",
+        "gcloud run services list --format='value(metadata.name,spec.template.spec.containers[0].image.basename())'",
         "gcloud workflows list --location=europe-west1 --format='value(name.basename(),labels.commit)'",
         """gh api "repos/{owner}/{repo}/commits/$COMMIT/pulls" --jq '.[] | "\\(.number) \\(.state) \\(.merged_at)"'""",
         "./linkcast-ctl.sh verify --env dev",
@@ -216,10 +217,10 @@ def test_deploying_a_branch_holds_the_commands_and_the_tables():
     ):
         assert command in commands, command
     for row in (
-        "| `Dockerfile` (of the root), `src/linkcast/app.py`, `src/linkcast/feed.py` | the feed service (`gcp-deploy.sh`) |",
+        "| `Dockerfile` (of the root), `src/linkcast/app.py`, `src/linkcast/feed.py` | `feed` |",
         "| `workflow.yaml` | `workflow` |",
         "| `src/linkcast/pipeline/entry/` (its `Dockerfile` included), except `users.py` | `entry` |",
-        "| `entry/users.py` | the feed service, `entry`, `step:rewrite`, `ui-api`, `ui` |",
+        "| `entry/users.py` | `feed`, `entry`, `step:rewrite`, `ui-api`, `ui` |",
         "| `src/linkcast/pipeline/Dockerfile` | every `step:<name>` |",
         "| `src/linkcast/ui/Dockerfile` | `ui-api` and `ui` |",
         "| `extraction.py`, `rewrite.py`, `mp3.py`, `feed.py` of the pipeline | that step |",

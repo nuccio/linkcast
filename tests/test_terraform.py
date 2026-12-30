@@ -15,9 +15,17 @@ import pytest
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TERRAFORM_DIR = REPO_ROOT / "infra" / "terraform"
 FOUNDATIONS = TERRAFORM_DIR / "foundations"
-# The roots, one for each environment, and the providers each one needs.
-PROVIDERS = {"dev": ("google",), "prod": ("google", "google-beta")}
-ENVIRONMENTS = tuple(PROVIDERS)
+SERVICES = TERRAFORM_DIR / "services"
+ENVIRONMENTS = ("dev", "prod")
+# The roots, two for each environment (foundations and services, #350), and the
+# providers each one needs.
+PROVIDERS = {
+    "dev": ("google",),
+    "prod": ("google", "google-beta"),
+    "services-dev": ("google",),
+    "services-prod": ("google",),
+}
+ROOTS = tuple(PROVIDERS)
 # Lines of a gcp.env that a plan must not ask for: Terraform does not use them in
 # dev, and a file of prod written before #298 has no domain.
 DOMAINS = ("UI_DOMAIN", "FEED_DOMAIN", "ENTRY_DOMAIN")
@@ -32,13 +40,21 @@ def code(folder: Path = TERRAFORM_DIR) -> str:
     return re.sub(r"^\s*#.*$", "", text, flags=re.MULTILINE)
 
 
+def code_of(path: Path) -> str:
+    """One file, without the comment lines."""
+    return re.sub(r"^\s*#.*\n", "", path.read_text(encoding="utf-8"), flags=re.MULTILINE)
+
+
+def app_env(env: str) -> dict[str, str]:
+    text = (REPO_ROOT / "config" / env / "app.env").read_text(encoding="utf-8")
+    return dict(re.findall(r"^([A-Z][A-Z0-9_]*)=(.*)$", text, flags=re.MULTILINE))
+
+
 def config_names(env: str) -> dict[str, str]:
     """The names of the service accounts and of the secrets the foundations of an environment use."""
-    text = (REPO_ROOT / "config" / env / "app.env").read_text(encoding="utf-8")
-    values = dict(re.findall(r"^([A-Z][A-Z0-9_]*)=(.*)$", text, flags=re.MULTILINE))
     names = {
         name: value
-        for name, value in values.items()
+        for name, value in app_env(env).items()
         # The account of the sessions (dev only) is not managed by Terraform.
         if name.endswith(("_SA", "_SECRET", "_SECRET_NAME")) and name != "AGENT_SA"
     }
@@ -67,9 +83,13 @@ def test_the_terraform_code_is_formatted(tmp_path):
     terraform(tmp_path, "fmt", "-check", "-diff", "-recursive", "infra/terraform")
 
 
-@pytest.mark.parametrize("env", ENVIRONMENTS)
-def test_the_terraform_code_is_valid(env, tmp_path):
-    chdir = f"-chdir={(TERRAFORM_DIR / env).relative_to(REPO_ROOT).as_posix()}"
+@pytest.mark.parametrize("root", ROOTS)
+def test_the_terraform_code_is_valid(root, tmp_path, tmp_path_factory, monkeypatch):
+    # One download of each provider for the four roots; the lock file still checks it.
+    cache = tmp_path_factory.getbasetemp() / "terraform-providers"
+    cache.mkdir(exist_ok=True)
+    monkeypatch.setenv("TF_PLUGIN_CACHE_DIR", str(cache))
+    chdir = f"-chdir={(TERRAFORM_DIR / root).relative_to(REPO_ROOT).as_posix()}"
     terraform(tmp_path, chdir, "init", "-backend=false", "-lockfile=readonly", "-input=false")
     terraform(tmp_path, chdir, "validate")
 
@@ -77,8 +97,8 @@ def test_the_terraform_code_is_valid(env, tmp_path):
 # ---------------------------------------------------------------- the names
 
 
-def used_names() -> set[str]:
-    return set(re.findall(r'local\.config\["(\w+)"\]', code()))
+def used_names(folder: Path) -> set[str]:
+    return set(re.findall(r'local\.config\["(\w+)"\]', code(folder)))
 
 
 @pytest.mark.parametrize("env", ENVIRONMENTS)
@@ -88,26 +108,45 @@ def test_no_name_of_the_config_file_is_written_in_the_code(env):
 
 
 @pytest.mark.parametrize("env", ENVIRONMENTS)
-def test_every_name_the_code_asks_for_is_in_the_config_file(env):
-    assert used_names() <= set(config_names(env))
+def test_every_name_the_foundations_ask_for_is_an_account_or_a_secret(env):
+    assert used_names(FOUNDATIONS) <= set(config_names(env))
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+def test_every_name_the_services_ask_for_is_in_the_config_file(env):
+    assert used_names(SERVICES) <= set(app_env(env))
+
+
+def test_only_the_two_modules_read_the_config_file():
+    assert used_names(TERRAFORM_DIR) == used_names(FOUNDATIONS) | used_names(SERVICES)
 
 
 @pytest.mark.parametrize("env", ENVIRONMENTS)
 def test_every_account_and_secret_of_the_config_file_is_used(env):
-    assert set(config_names(env)) <= used_names()
+    assert set(config_names(env)) <= used_names(FOUNDATIONS)
 
 
-@pytest.mark.parametrize("env", ENVIRONMENTS)
-def test_both_environments_use_the_same_module(env):
-    modules = re.findall(r'^module "(\w+)" \{\n(.*?)^\}', code(TERRAFORM_DIR / env), flags=re.MULTILINE | re.DOTALL)
-    assert [name for name, _ in modules] == ["foundations"]
-    assert re.search(r'^\s*source\s*=\s*"\.\./foundations"$', modules[0][1], flags=re.MULTILINE)
+@pytest.mark.parametrize("root", ROOTS)
+def test_both_environments_use_the_same_module(root):
+    env = root.removeprefix("services-")
+    module = "services" if root.startswith("services-") else "foundations"
+    modules = re.findall(r'^module "(\w+)" \{\n(.*?)^\}', code(TERRAFORM_DIR / root), flags=re.MULTILINE | re.DOTALL)
+    assert [name for name, _ in modules] == [module]
+    assert re.search(rf'^\s*source\s*=\s*"\.\./{module}"$', modules[0][1], flags=re.MULTILINE)
     assert re.search(rf'^\s*environment\s*=\s*"{env}"$', modules[0][1], flags=re.MULTILINE)
+
+
+def test_the_two_roots_of_the_services_differ_only_in_the_environment():
+    for name in ("main.tf", "imports.tf"):
+        dev = code_of(TERRAFORM_DIR / "services-dev" / name)
+        prod = code_of(TERRAFORM_DIR / "services-prod" / name)
+        assert dev.replace('"dev"', '"prod"') == prod, name
 
 
 @pytest.mark.parametrize("env", ENVIRONMENTS)
 def test_every_line_of_the_file_of_the_environment_is_declared(env):
-    # Terraform reads config/<env>/gcp.env (-var-file) and warns about a name it does not know.
+    # terraform.sh gives every line of config/<env>/gcp.env as TF_VAR_<NAME>: the
+    # foundations declare all of them, and none that the file does not have.
     template = (REPO_ROOT / "config" / env / "gcp.example.env").read_text(encoding="utf-8")
     names = set(re.findall(r"^([A-Z_]+)=", template, flags=re.MULTILINE))
     declared = dict(
@@ -191,12 +230,25 @@ def test_the_agents_google_account_is_only_an_unused_variable_of_dev():
     [
         "google_secret_manager_secret_version",
         "google_service_account_key",
-        "allUsers",
         "allAuthenticatedUsers",
     ],
 )
-def test_no_secret_value_no_key_and_no_public_grant(word):
+def test_no_secret_value_no_key_and_no_grant_to_every_account(word):
     assert word not in code()
+
+
+def test_the_one_public_grant_is_the_one_of_the_feed_and_the_entry():
+    # "allUsers" is written once in all the code, as the member of this block.
+    assert code().count("allUsers") == 1
+    grant = resource("google_cloud_run_v2_service_iam_member", "public")
+    assert grant in code_of(SERVICES / "access.tf")
+    assert re.search(r'^\s*member\s*=\s*"allUsers"$', grant, flags=re.MULTILINE)
+    assert re.search(r'^\s*role\s*=\s*"roles/run\.invoker"$', grant, flags=re.MULTILINE)
+    assert re.search(r"^\s*for_each\s*=\s*local\.public_services$", grant, flags=re.MULTILINE)
+    assert re.search(
+        r"^\s*name\s*=\s*google_cloud_run_v2_service\.public\[each\.key\]\.name$", grant, flags=re.MULTILINE
+    )
+    assert list(entries("public_services")) == ["feed", "entry"]
 
 
 # ---------------------------------------------------------------- deletion
@@ -228,27 +280,174 @@ def test_firestore_has_its_own_delete_protection():
     assert re.search(r'delete_protection_state\s*=\s*"DELETE_PROTECTION_ENABLED"', body)
 
 
+# ---------------------------------------------------------------- the services (#350)
+
+
+STEPS = ("extraction", "rewrite", "audio", "mp3", "feed")
+# The blocks of the nine services, and what each one ignores besides the fields
+# that gcloud writes.
+BLOCKS = {"public": ("ingress",), "internal": (), "ui": ()}
+WRITTEN_BY_GCLOUD = ("client", "client_version", "template[0].containers[0].image", "template[0].labels")
+ENV_NAMES = {
+    "feed": ("AUDIO_BUCKET", "AUDIO_PREFIX", "FEED_TITLE", "COVER_FILE"),
+    "entry": ("WORKFLOW", "ENVIRONMENT", "DAILY_EPISODE_LIMIT", "DIGEST_MAX_ITEMS", "BACKEND_ACCOUNT"),
+    "step": (
+        "STEP", "ENVIRONMENT", "MOCK_STEPS", "PIPELINE_BUCKET", "FEED_BUCKET", "TTS_VOICE", "REWRITE_MODEL",
+        "GOOGLE_CLOUD_PROJECT",
+    ),
+    "ui_api": (
+        "ENVIRONMENT", "PIPELINE_BUCKET", "FEED_BUCKET", "ENTRY_URL", "IAP_AUDIENCE", "PAGE_URL",
+        "DAILY_EPISODE_LIMIT", "GOOGLE_CLOUD_PROJECT",
+    ),
+    "ui": ("ENVIRONMENT", "API_URL", "FEED_URL", "ENTRY_URL"),
+}
+
+
+def entries(local: str) -> dict[str, str]:
+    """The entries written by name in a map of the services, each with its text."""
+    text = code_of(SERVICES / "run.tf")
+    if local == "public_services":
+        block = re.search(r"^  public_services = \{\n(.*?)^  \}\n", text, flags=re.DOTALL | re.MULTILINE)
+        return dict(re.findall(r"^    (\w+) = \{\n(.*?)^    \}\n", block.group(1), flags=re.DOTALL | re.MULTILINE))
+    block = re.search(r"^  internal_services = merge\(\n(.*?)^  \)\n", text, flags=re.DOTALL | re.MULTILINE)
+    named = dict(re.findall(r"^      (\w+) = \{\n(.*?)^      \}\n", block.group(1), flags=re.DOTALL | re.MULTILINE))
+    step = re.search(r"^      for step in local\.steps : step => \{\n(.*?)^      \}\n", block.group(1), flags=re.DOTALL | re.MULTILINE)
+    return {"step": step.group(1), **named}
+
+
+def env_of(body: str) -> list[str]:
+    block = re.search(r"^ +env = \{\n(.*?)^ +\}\n", body, flags=re.DOTALL | re.MULTILINE)
+    return re.findall(r"^ +([A-Z_]+)\s*=", block.group(1), flags=re.MULTILINE)
+
+
+def test_each_service_has_the_variables_of_the_deploy_and_no_other():
+    services = {**entries("public_services"), **entries("internal_services")}
+    found = {name: env_of(body) for name, body in services.items()}
+    found["ui"] = re.findall(r'\benv \{\n\s*name\s*=\s*"(\w+)"', resource("google_cloud_run_v2_service", "ui"))
+    assert found == {name: list(variables) for name, variables in ENV_NAMES.items()}
+    for name in ("public", "internal"):
+        body = resource("google_cloud_run_v2_service", name)
+        assert re.findall(r'dynamic "env" \{\n\s*for_each\s*=\s*each\.value\.env$', body, flags=re.MULTILINE)
+        assert len(re.findall(r"\benv\b \{", body)) == 0
+
+
+def test_no_service_receives_a_secret():
+    text = code(SERVICES)
+    for word in ("value_source", "secret_key_ref", "volumes", "google_secret_manager", "API_SECRET", "FEED_TOKEN"):
+        assert word not in text, word
+
+
+def test_the_entry_serves_one_request_at_a_time_on_one_instance():
+    assert re.search(r"^\s*concurrency\s*=\s*1$", entries("public_services")["entry"], flags=re.MULTILINE)
+    body = resource("google_cloud_run_v2_service", "public")
+    assert re.search(r"max_instance_request_concurrency\s*=\s*each\.value\.concurrency", body)
+    # Both maxima: the one of the service and the one of the revision (#174).
+    assert re.findall(r"max_instance_count\s*=\s*(\S+)", body) == ["1", "1"]
+
+
+def ignored(body: str) -> list[str]:
+    block = re.search(r"ignore_changes\s*=\s*\[(.*?)\]\n", body, flags=re.DOTALL)
+    assert block
+    return sorted(item.strip() for item in block.group(1).split(",") if item.strip())
+
+
+@pytest.mark.parametrize("name", BLOCKS)
+def test_an_apply_keeps_the_images_and_the_ingress_that_it_does_not_own(name):
+    body = resource("google_cloud_run_v2_service", name)
+    assert ignored(body) == sorted((*WRITTEN_BY_GCLOUD, *BLOCKS[name]))
+
+
+def test_an_apply_keeps_the_source_of_the_workflow():
+    assert ignored(resource("google_workflows_workflow", "episode")) == ["source_contents"]
+
+
+def test_iap_is_on_for_the_page_only():
+    assert re.search(r"^\s*iap_enabled\s*=\s*true$", resource("google_cloud_run_v2_service", "ui"), flags=re.MULTILINE)
+    assert code().count("iap_enabled") == 1
+
+
+def test_the_services_and_the_workflow_are_protected_from_deletion():
+    bodies = [resource("google_cloud_run_v2_service", name) for name in BLOCKS]
+    bodies.append(resource("google_workflows_workflow", "episode"))
+    for body in bodies:
+        assert re.search(r"^\s*deletion_protection\s*=\s*true$", body, flags=re.MULTILINE)
+
+
+def test_the_module_has_these_services_and_grants_and_no_other_resource():
+    kinds = re.findall(r'^resource "(\w+)" "(\w+)"', code(SERVICES), flags=re.MULTILINE)
+    assert sorted(kinds) == sorted(
+        [("google_cloud_run_v2_service", name) for name in BLOCKS]
+        + [("google_workflows_workflow", "episode")]
+        + [("google_cloud_run_v2_service_iam_member", name) for name in ("step", "ui_api", "iap", "public")]
+    )
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+def test_the_nine_imports_are_the_services_and_no_workflow_or_grant(env):
+    found = []
+    for body in re.findall(r"^import \{\n(.*?)^\}", code(TERRAFORM_DIR / f"services-{env}"), flags=re.MULTILINE | re.DOTALL):
+        fields = dict(re.findall(r'^\s*(\w+)\s*=\s*"?(.*?)"?$', body, flags=re.MULTILINE))
+        found.append((fields["to"].removeprefix("module.services."), fields.get("for_each"), fields["id"]))
+    location = "projects/${var.PROJECT_ID}/locations/${var.REGION}"
+    service = "google_cloud_run_v2_service"
+    assert sorted(found, key=lambda item: item[0]) == [
+        (f"{service}.internal[each.key]", "module.services.internal", f"{location}/services/${{each.value}}"),
+        (f"{service}.public[each.key]", "module.services.public", f"{location}/services/${{each.value}}"),
+        (f"{service}.ui", None, f"{location}/services/${{module.services.ui}}"),
+    ]
+    # The two blocks with for_each stand for the feed and the entry (2), the five
+    # steps and the backend (6): with the page, 9. The provider cannot import a
+    # workflow: it is deleted and created again.
+    steps = re.search(r"^\s*steps\s*=\s*\[(.*)\]$", code(SERVICES), flags=re.MULTILINE).group(1)
+    assert re.findall(r'"(\w+)"', steps) == list(STEPS)
+    assert list(entries("internal_services")) == ["step", "ui_api"]
+    assert len(entries("public_services")) + len(STEPS) + 1 + 1 == 9
+    outputs = code_of(SERVICES / "outputs.tf")
+    assert re.search(r"for step in local\.steps :", outputs) and "ui_api" in outputs
+
+
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+def test_the_provider_of_the_services_adds_no_label(env):
+    # deploy.sh replaces the labels of the workflow: the next plan would differ.
+    assert re.search(r"^\s*add_terraform_attribution_label\s*=\s*false$", code(TERRAFORM_DIR / f"services-{env}"), re.MULTILINE)
+
+
+@pytest.mark.parametrize("env, kept", [("dev", 2), ("prod", 10)])
+def test_the_number_of_images_kept(env, kept):
+    assert re.search(rf"^\s*images_kept\s*=\s*{kept}$", code(TERRAFORM_DIR / env), flags=re.MULTILINE)
+    repository = resource("google_artifact_registry_repository", "linkcast")
+    assert re.search(r"keep_count\s*=\s*var\.images_kept", repository)
+    # dev keeps the policy it has: its id comes from the number.
+    assert '"keep-last-${var.images_kept}"' in repository
+
+
 # ---------------------------------------------------------------- versions
 
 
-@pytest.mark.parametrize("env", ENVIRONMENTS)
-def test_terraform_and_the_providers_are_pinned_to_one_version(env):
-    main = (TERRAFORM_DIR / env / "main.tf").read_text(encoding="utf-8")
+@pytest.mark.parametrize("root", ROOTS)
+def test_terraform_and_the_providers_are_pinned_to_one_version(root):
+    main = (TERRAFORM_DIR / root / "main.tf").read_text(encoding="utf-8")
     assert re.search(r'required_version\s*=\s*"= 1\.17\.3"', main)
-    assert re.findall(r'source\s*=\s*"hashicorp/([\w-]+)"', main) == list(PROVIDERS[env])
-    assert len(re.findall(r'^\s*version\s*=\s*"= 8\.12\.0"', main, re.MULTILINE)) == len(PROVIDERS[env])
+    assert re.findall(r'source\s*=\s*"hashicorp/([\w-]+)"', main) == list(PROVIDERS[root])
+    assert len(re.findall(r'^\s*version\s*=\s*"= 8\.12\.0"', main, re.MULTILINE)) == len(PROVIDERS[root])
 
 
-def locked(env: str) -> dict[str, str]:
-    """The provider blocks of the lock file of an environment."""
-    lock = (TERRAFORM_DIR / env / ".terraform.lock.hcl").read_text(encoding="utf-8")
+@pytest.mark.parametrize("env", ENVIRONMENTS)
+def test_the_state_of_the_services_is_not_the_one_of_the_foundations(env):
+    for root, prefix in ((env, "linkcast"), (f"services-{env}", "linkcast-services")):
+        assert re.findall(r'^\s*prefix\s*=\s*"([\w-]+)"$', code(TERRAFORM_DIR / root), re.MULTILINE) == [prefix]
+
+
+def locked(root: str) -> dict[str, str]:
+    """The provider blocks of the lock file of a root."""
+    lock = (TERRAFORM_DIR / root / ".terraform.lock.hcl").read_text(encoding="utf-8")
     return dict(re.findall(r'^provider "([^"]+)" \{\n(.*?)^\}', lock, flags=re.DOTALL | re.MULTILINE))
 
 
-@pytest.mark.parametrize("env", ENVIRONMENTS)
-def test_the_lock_file_has_the_providers_for_the_two_platforms(env):
-    blocks = locked(env)
-    assert set(blocks) == {f"registry.terraform.io/hashicorp/{name}" for name in PROVIDERS[env]}
+@pytest.mark.parametrize("root", ROOTS)
+def test_the_lock_file_has_the_providers_for_the_two_platforms(root):
+    blocks = locked(root)
+    assert set(blocks) == {f"registry.terraform.io/hashicorp/{name}" for name in PROVIDERS[root]}
     for block in blocks.values():
         assert re.search(r'version\s*=\s*"8\.12\.0"', block)
         # One "h1" hash for each platform: the Mac (darwin_arm64) and CI (linux_amd64).
@@ -257,7 +456,8 @@ def test_the_lock_file_has_the_providers_for_the_two_platforms(env):
 
 def test_dev_and_prod_lock_the_same_provider():
     google = "registry.terraform.io/hashicorp/google"
-    assert locked("dev")[google] == locked("prod")[google]
+    assert locked("services-dev")[google] == locked("services-prod")[google]
+    assert len({locked(root)[google] for root in ROOTS}) == 1
 
 
 # ---------------------------------------------------------------- the website (#291)

@@ -36,9 +36,9 @@ def test_the_links_resolve():
 def test_it_covers_the_set_up_and_names_the_repository_of_the_page():
     text = commands()
     for command in (
-        "terraform init ",
-        "terraform plan ",
-        "terraform apply prod.tfplan",
+        "./terraform.sh --env prod foundations plan",
+        "./terraform.sh --env prod foundations apply",
+        "terraform apply -refresh-only",
         "terraform output website_dns",
     ):
         assert command in text, command

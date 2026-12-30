@@ -33,16 +33,20 @@ def test_it_says_who_runs_each_part():
 
 
 def test_every_role_of_the_design_is_granted():
-    # The roles on the project and on the buckets are granted by Terraform, the
-    # others by the runbook (and the old secret role is removed by it).
+    # The roles on the project, on the buckets and who may call each service are
+    # granted by Terraform, the others by the runbook (and the old secret role
+    # is removed by it).
     assert ("ui_api", "roles/datastore.user") in runbook.project_grants()
     assert any(g["role"] == "roles/storage.objectUser" for g in runbook.bucket_grants().values())
     code = blocks()
     for role in ("roles/secretmanager.secretAccessor", "roles/iam.serviceAccountUser",
-                 "roles/run.invoker", "roles/iap.httpsResourceAccessor"):
+                 "roles/iap.httpsResourceAccessor"):
         assert role in code, role
     assert "allUsers" not in code and "--allow-unauthenticated" not in code
-    assert "./pipeline-deploy.sh --env dev workflow entry step:extraction step:feed ui-api ui" in code
+    assert "roles/run.invoker" not in code
+    assert "./deploy.sh --env dev" in code
+    # A page never holds a command that changes the other environment.
+    assert "--env prod" not in code
 
 
 def backend_grants() -> dict[str, dict[str, str]]:
