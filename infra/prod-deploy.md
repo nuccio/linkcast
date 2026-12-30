@@ -252,8 +252,10 @@ The check does not see a change made only in `config/prod/gcp.env`, such as a cu
 
 ### 4. Check
 
+The trigger does not update the checkout on the Mac, and `verify` must run from the released code:
+
 ```bash
-cd ~/Dev/LinkCast && ./linkcast-ctl.sh status --env prod
+cd ~/Dev/LinkCast && git switch main && git pull --ff-only && ./linkcast-ctl.sh status --env prod
 ```
 
 Expected: `entry` and `feed` open, each serving its new revision at 100%. Then [verify](ctl.md#verifying-an-environment), which needs `TEST_USER` in `config/prod/gcp.env`:
@@ -291,7 +293,7 @@ Then run again with `_TAG` as the tag and `_SETTINGS` as `applied`.
 After the release, run `verify` from `main`, because an older tag may not have the command:
 
 ```bash
-cd ~/Dev/LinkCast && git switch main && ./linkcast-ctl.sh verify --env prod
+cd ~/Dev/LinkCast && git switch main && git pull --ff-only && ./linkcast-ctl.sh verify --env prod
 ```
 
 A tag made before #350 has no Terraform code for the services. The settings were the same then: use `applied`, unless one changed since (revert it with a PR and apply first).

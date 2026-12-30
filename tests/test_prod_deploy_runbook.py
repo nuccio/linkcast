@@ -73,7 +73,8 @@ def test_every_release_runs_the_trigger_checks_and_tags():
     order = [
         "./terraform.sh --env prod foundations plan", "./terraform.sh --env prod foundations apply",
         "press **Run**", "press **Approve**", "./terraform.sh --env prod services plan",
-        "./terraform.sh --env prod services apply", "`_SETTINGS` as `applied`", "./linkcast-ctl.sh status --env prod",
+        "./terraform.sh --env prod services apply", "`_SETTINGS` as `applied`",
+        "git switch main && git pull --ff-only && ./linkcast-ctl.sh status --env prod",
         "./linkcast-ctl.sh verify --env prod", "Castamatic", "Generate release notes", "Publish release",
         "`verify` printed any `FAILED` line, create no tag",
     ]
@@ -92,7 +93,7 @@ def test_going_back_deploys_a_tag_and_closes():
     back = text().split("## Going back", 1)[1].split("\n## ", 1)[0]
     for item in (
         "git ls-remote --tags origin 'prod-*'", "`_TAG` as the tag", "`applied`",
-        "git switch --detach FETCH_HEAD", "git switch main && ./linkcast-ctl.sh verify --env prod",
+        "git switch --detach FETCH_HEAD", "git switch main && git pull --ff-only && ./linkcast-ctl.sh verify --env prod",
         "./linkcast-ctl.sh stop --env prod", "changes to the data",
     ):
         assert item in back, item
