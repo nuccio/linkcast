@@ -230,7 +230,7 @@ In [the Google Cloud console](https://console.cloud.google.com/), **first check 
 1. Open **Cloud Build**, **Triggers**, with the region of the project. On `linkcast-release-prod` press **Run**. Leave `_TAG` as `none` and `_SETTINGS` as `unchanged`. The build waits as "pending".
 2. Open **History**, the pending build, and press **Approve**.
 
-It releases the latest `main` of the moment it starts: the first line of the log is that commit. About 15 minutes when every image is built. Expected: `check ok` for every check, the image tag, and at the end a line `Release: <link>`. If it fails, the log ends with the last lines of the failed command: correct the cause and run it again.
+It releases the latest `main` of the moment it starts: the first line of the log is that commit. About 15 minutes when every image is built. Expected: `check ok` for every check, the image tag, and at the end a line `Release: <link>`. If a command fails, the log ends with its last lines. If a check fails, look for `check FAILED` above the last lines, which belong to an earlier command. Correct the cause and run it again.
 
 ### 3. If it stops on the settings
 

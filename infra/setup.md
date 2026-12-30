@@ -349,7 +349,7 @@ gcloud storage ls | grep _cloudbuild
 
 The `grep` should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too. If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
 
-Terraform manages the bucket, Firestore, the secret, the repository, the account, the grants, the exclusions, the budget and the services. **Leave Terraform first, both states** ("Going back" in [terraform-dev.md](terraform-dev.md#c-going-back)), or the next `apply` creates them again.
+Terraform manages the bucket, Firestore, the secret, the repository, the account, the grants, the exclusions, the budget, the services, the release trigger and its account. **Leave Terraform first, both states** ("Going back" in [terraform-dev.md](terraform-dev.md#c-going-back)), or the next `apply` creates them again.
 
 Then, in this order (these lines are for `dev`; for `prod`, see "Going back" in [terraform.md](terraform.md); remove the [pipeline](pipeline.md#pipeline-teardown) first if it was set up):
 
@@ -364,7 +364,7 @@ gcloud firestore databases delete --database='(default)'
 gcloud iam service-accounts delete "${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount.com"
 ```
 
-Then in the console: delete the Logging exclusions `linkcast-request-log` and `linkcast-ui-address` from the `_Default` sink, delete the budget `LinkCast dev`, and optionally disable the APIs of the foundations. The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.
+Then in the console: delete the Logging exclusions `linkcast-request-log` and `linkcast-ui-address` from the `_Default` sink, delete the budget `LinkCast dev`, delete the release trigger `linkcast-release-dev` and the service account `RELEASE_SA`, and optionally disable the APIs of the foundations. The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.
 
 At the end, delete the local files that held the real values:
 
