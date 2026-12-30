@@ -346,7 +346,7 @@ If a line differs, do not go on.
 cd ~/Dev/LinkCast && ./terraform.sh --env prod foundations apply
 ```
 
-It shows the plan again and asks you to type `prod`. Expected: `Apply complete! Resources: 53 added, 0 changed, 0 destroyed.`
+It shows the plan again and asks you to type `prod`. Expected: `Apply complete! Resources: 54 added, 0 changed, 0 destroyed.`
 
 ### 4. Check that nothing is left to do
 

@@ -5,7 +5,7 @@
 ``python -m linkcast.ctl settings show|set ... --env dev|prod``,
 ``python -m linkcast.ctl user add|limit|remove|reopen ... --env dev|prod``,
 ``python -m linkcast.ctl welcome publish <file> --env dev|prod [--dry-run]``,
-``python -m linkcast.ctl verify --env dev`` (#278, ``linkcast.verify``),
+``python -m linkcast.ctl verify --env dev|prod`` (#278, ``linkcast.verify``),
 ``python -m linkcast.ctl watch --env dev|prod [link_id]`` (follows the links step by step) and
 ``python -m linkcast.ctl truncated --env dev|prod`` (#6, lists the links possibly truncated).
 

@@ -221,7 +221,7 @@ For `prod`, use `--env prod`. It prints one progress line per phase, then one li
 
 `Logs` is `FAILED` only for an error of the run: in the entry or the feed, in a request of `verify` (user agent `linkcast-verify`); in a step, when no link of another user was updated since the start. Any other error gives `not checked (may be of other requests: <service>: <n>)`, which leaves the exit code as it is.
 
-`not checked` is normal for `Access` when the environment has no episode of another user. For `Logs` it means: read those errors, and in `prod` before publishing.
+`not checked` is normal for `Access` when the environment has no episode of another user. For `Logs` it means: [read those errors](#reading-the-errors), and in `prod` before publishing.
 
 On a `FAILED` line:
 
@@ -229,13 +229,26 @@ On a `FAILED` line:
 - `Voice` with `Speech-to-Text answered 403`: the API ([Terraform](terraform.md#changing-the-foundations)) or, for a worker session, [the role](agents-access.md#speech-to-text-for-verify) is missing.
 - `Voice` with a percentage or a number of words: the audio and the transcript differ at that end. From 45% to 49% the threshold is the likely cause; below 45% it is a fault (#325, section 2).
 - `Removal`: the user is still there, marked. Run the command again: it removes what is left, then verifies.
-- `Logs` names the service and the number of errors: read them with `gcloud logging read`.
+- `Logs` names the service and the number of errors: [read them](#reading-the-errors). If another user deleted a link during the run, an error of its step counts too.
 - It stops because the user `TEST_USER` has no mark: that address belongs to a real user. Nothing was changed; use another address.
 - It stops because a service is closed: `./linkcast-ctl.sh start --env dev` (or `prod`).
 
 A killed process leaves the marked user: the next run removes it. Change `TEST_USER` only after a run that ended, or the old user stays.
 
 What stays after a run: the runs of the workflow (user id, article address) 90 days, Cloud Logging 30 days, the deleted files in Cloud Storage 7 days, old versions of the Firestore documents 1 hour, and the run history in BigQuery (link ids, times, results) with no end.
+
+### Reading the errors
+
+The errors of the last hour in `prod`; for `dev`, change the two paths:
+
+```bash
+(
+  set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
+  gcloud logging read 'resource.type="cloud_run_revision" AND (severity>=ERROR OR textPayload=~"^(ERROR|Traceback)" OR textPayload:"[ERROR]")' --project "$PROJECT_ID" --freshness=1h --format='table(timestamp, resource.labels.service_name, httpRequest.status, textPayload)'
+)
+```
+
+Never paste the output on GitHub or in a session.
 
 ## The streaming buffer
 
