@@ -219,7 +219,7 @@ For `prod`, use `--env prod`. It prints one progress line per phase, then one li
 | `Removal` | both tokens are refused and no user, link, counter or file is left |
 | `Logs` | the entry, feed and step services wrote no error during the run (a step's retried `503` does not count) |
 
-`Logs` is `FAILED` only for an error of the run: in the entry or the feed, in a request of `verify` (user agent `linkcast-verify`); in a step, when no link of another user was updated since the start. Any other error gives `not checked (may be of other requests: <service>: <n>)`, which leaves the exit code as it is.
+`Logs` is `FAILED` only for an error of the run: in the entry, in a request of `verify` (user agent `linkcast-verify`); in a step, when no link of another user was updated since the start. Any other error gives `not checked (may be of other requests: <service>: <n>)`, which leaves the exit code as it is. An error of the feed is always one of these: its requests are not logged, because their address holds the token. A request of `verify` that the feed fails is `FAILED` in its own check.
 
 `not checked` is normal for `Access` when the environment has no episode of another user. For `Logs` it means: [read those errors](#reading-the-errors), and in `prod` before publishing.
 
