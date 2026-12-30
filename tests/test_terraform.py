@@ -26,10 +26,11 @@ PROVIDERS = {
     "services-prod": ("google",),
 }
 ROOTS = tuple(PROVIDERS)
-# Lines of a gcp.env that a plan must not ask for: Terraform does not use them in
-# dev, and a file of prod written before #298 has no domain.
+# Lines of a gcp.env that a plan must not ask for: Terraform does not use
+# TEST_USER nor, in dev, AGENT_GOOGLE_ACCOUNT, and a file of prod written before
+# #298 has no domain.
 DOMAINS = ("UI_DOMAIN", "FEED_DOMAIN", "ENTRY_DOMAIN")
-OPTIONAL = {"dev": ("AGENT_GOOGLE_ACCOUNT", "TEST_USER", *DOMAINS), "prod": DOMAINS}
+OPTIONAL = {"dev": ("AGENT_GOOGLE_ACCOUNT", "TEST_USER", *DOMAINS), "prod": ("TEST_USER", *DOMAINS)}
 
 
 def code(folder: Path = TERRAFORM_DIR) -> str:

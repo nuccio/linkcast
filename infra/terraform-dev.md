@@ -199,7 +199,7 @@ Expected: `No changes.`, with the services closed. The session opens them again.
 
 ## `dev`: import what exists
 
-Once, for #345. `imports.tf` tells Terraform which 16 resources exist already. The 13 APIs and the 15 grants are added: enabling an enabled API, or adding a grant that exists, changes nothing. The budget is new. No data, address, token or connector changes. The account of the worker sessions and its grants stay out of Terraform ([agents-access.md](agents-access.md)).
+Once, for #345. `imports.tf` tells Terraform which 16 resources exist already. The 14 APIs and the 15 grants are added: enabling an enabled API, or adding a grant that exists, changes nothing. The budget and the 16 resources of the release trigger (#356) are new. No data, address, token or connector changes. The account of the worker sessions and its grants stay out of Terraform ([agents-access.md](agents-access.md)).
 
 Paste one block at a time, and compare the result before the next. The blocks assume the checkout is in `~/Dev/LinkCast`.
 
@@ -229,10 +229,10 @@ Expected: the id of `dev`. Compare it with the console. **If it is another id, o
 
 ### 3. Enable the APIs
 
-The 13 APIs of `foundations/apis.tf`, and the two that Terraform needs to start. Free. Those already enabled are not affected.
+The 14 APIs of `foundations/apis.tf`, and the two that Terraform needs to start. Free. Those already enabled are not affected.
 
 ```bash
-gcloud services enable aiplatform.googleapis.com artifactregistry.googleapis.com bigquery.googleapis.com billingbudgets.googleapis.com cloudbuild.googleapis.com firestore.googleapis.com iam.googleapis.com iap.googleapis.com run.googleapis.com secretmanager.googleapis.com texttospeech.googleapis.com workflowexecutions.googleapis.com workflows.googleapis.com cloudresourcemanager.googleapis.com cloudbilling.googleapis.com --project "$PROJECT_ID"
+gcloud services enable aiplatform.googleapis.com artifactregistry.googleapis.com bigquery.googleapis.com billingbudgets.googleapis.com cloudbuild.googleapis.com firestore.googleapis.com iam.googleapis.com iap.googleapis.com run.googleapis.com secretmanager.googleapis.com speech.googleapis.com texttospeech.googleapis.com workflowexecutions.googleapis.com workflows.googleapis.com cloudresourcemanager.googleapis.com cloudbilling.googleapis.com --project "$PROJECT_ID"
 ```
 
 Expected: `finished successfully`. Go back: not needed.
@@ -315,7 +315,7 @@ The enabled APIs:
 gcloud services list --enabled --project "$PROJECT_ID" --format="value(config.name)" | sort
 ```
 
-Expected: the 13 of step 3, `cloudresourcemanager`, `cloudbilling`, `speech`, and those that Google enables by default or as dependencies (such as `logging`, `storage` or `serviceusage`).
+Expected: the 14 of step 3, `cloudresourcemanager`, `cloudbilling`, and those that Google enables by default or as dependencies (such as `logging`, `storage` or `serviceusage`).
 
 The grants of `AGENT_SA` on the buckets are expected: they belong to [agents-access.md](agents-access.md). `roles/cloudtranslate.user` and `translate.googleapis.com` are known leftovers ([Removed steps](pipeline.md#removed-steps-optional-removal)). Remove any other extra with its runbook, or note it with its reason. A missing grant is added by the `apply`.
 
@@ -329,7 +329,7 @@ git switch main && git pull --ff-only
 ./terraform.sh --env dev foundations plan
 ```
 
-Expected: first the id of `dev`. **If it is another project, stop.** Then `Plan: 16 to import, 29 to add, 10 to change, 0 to destroy.` These are the 10 changes, all in place:
+Expected: first the id of `dev`. **If it is another project, stop.** Then `Plan: 16 to import, 46 to add, 10 to change, 0 to destroy.` These are the 10 changes, all in place:
 
 - [ ] `display_name` of five service accounts: `entry`, `feed`, `step`, `ui`, `ui_api`. Only a label.
 - [ ] `filter` of the two log exclusions. The request log one then names only `linkcast-feed-dev`.
@@ -346,7 +346,7 @@ After an `apply` that stopped halfway, the numbers are lower, because the plan h
 cd ~/Dev/LinkCast && ./terraform.sh --env dev foundations apply
 ```
 
-It shows the plan again and asks you to type `dev`. Expected: `Apply complete! Resources: 16 imported, 29 added, 10 changed, 0 destroyed.` If it stops, look up the message in [If the `apply` stops](terraform.md#if-the-apply-stops), then repeat steps 7 and 8. Then:
+It shows the plan again and asks you to type `dev`. Expected: `Apply complete! Resources: 16 imported, 46 added, 10 changed, 0 destroyed.` If it stops, look up the message in [If the `apply` stops](terraform.md#if-the-apply-stops), then repeat steps 7 and 8. Then:
 
 ```bash
 cd ~/Dev/LinkCast && ./terraform.sh --env dev foundations plan

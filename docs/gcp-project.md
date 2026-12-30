@@ -36,7 +36,7 @@ IAM roles of `FEED_SA`: `roles/storage.objectViewer` on the feed bucket with a c
 
 The runbook takes the project id, the region and the bucket names from shell variables, and the names of the secrets and of the service accounts from `config/<env>/app.env`. For `dev`, the maintainer copies [`config/dev/gcp.example.env`](../config/dev/gcp.example.env) to a local `config/dev/gcp.env`, fills it in and loads it with the line of "Loading the variables" in the runbook. `prod` has its own file, `config/prod/gcp.env`. Git ignores both; they hold the real values and are never committed.
 
-Terraform enables every API of the foundations, Text-to-Speech (the welcome episode, #267) and Vertex AI (the rewrite step) included. Cloud Translation (`translate.googleapis.com`) is no longer used and is not set up; a note in "Pipeline 4" says how to remove it. In `dev`, [`infra/agents-access.md`](../infra/agents-access.md#speech-to-text-for-verify) enables `speech.googleapis.com` for `linkcast-ctl verify` (#324). The rewrite step calls Gemini on Vertex AI (location `global`); they need `roles/aiplatform.user` and the read-only `roles/datastore.viewer` for the account `STEP_SA` of `config/<env>/app.env`. The runbook [`infra/setup.md`](../infra/setup.md) ends with the Castamatic test and a teardown section that removes everything.
+Terraform enables every API of the foundations, Text-to-Speech (the welcome episode, #267) and Vertex AI (the rewrite step) included. Cloud Translation (`translate.googleapis.com`) is no longer used and is not set up; a note in "Pipeline 4" says how to remove it. `speech.googleapis.com` is for `linkcast-ctl verify` (#324). The rewrite step calls Gemini on Vertex AI (location `global`); they need `roles/aiplatform.user` and the read-only `roles/datastore.viewer` for the account `STEP_SA` of `config/<env>/app.env`. The runbook [`infra/setup.md`](../infra/setup.md) ends with the Castamatic test and a teardown section that removes everything.
 
 ## The foundations
 
@@ -86,7 +86,7 @@ The web page of #15 adds, in each environment (`dev` shown here): the services `
 
 The history of links deleted from the page stays with no end: link ids, times and results, no address and no article. Emails sent and episodes already downloaded are outside the project.
 
-A run of `linkcast-ctl verify --env dev` (#278) leaves the same copies of its test user, without the access in IAP, and its rows of the run history, with no end.
+A run of `linkcast-ctl verify --env dev|prod` (#278) leaves the same copies of its test user, without the access in IAP, and its rows of the run history, with no end.
 
 ## The agents' account
 

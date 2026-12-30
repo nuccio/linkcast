@@ -510,7 +510,7 @@ def test_the_rules_say_what_verify_sends_to_speech_to_text():
     assert "start executions outside the daily limit; send any audio to Speech-to-Text, which costs money;" in security
     claude = CLAUDE_MD.read_text(encoding="utf-8")
     assert (
-        "`verify.py` (#278: `linkcast-ctl verify --env dev`, the check of `dev` with a marked test user that it "
+        "`verify.py` (#278: `linkcast-ctl verify --env dev|prod`, the check of an environment with a marked test user that it "
         "removes; #324: it also compares the start and the end of the audio with the transcript, through "
         "Speech-to-Text)"
     ) in claude

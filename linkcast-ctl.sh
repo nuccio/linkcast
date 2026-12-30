@@ -10,7 +10,7 @@
 #        ./linkcast-ctl.sh user remove <address> --env dev|prod --access-only|--all [--dry-run]
 #        ./linkcast-ctl.sh user reopen <address> --env dev|prod
 #        ./linkcast-ctl.sh welcome publish <file> --env dev|prod [--dry-run]
-#        ./linkcast-ctl.sh verify --env dev
+#        ./linkcast-ctl.sh verify --env dev|prod
 #        ./linkcast-ctl.sh truncated --env dev|prod
 #
 # Worker sessions (AGENT_ROLE set) may use --env dev only; the tool refuses prod,
@@ -29,8 +29,8 @@
 # addresses it shows are on UI_DOMAIN and FEED_DOMAIN of that file, when they are set.
 # user remove needs PROJECT_ID, REGION and BUCKET_NAME, user reopen PROJECT_ID and
 # REGION; remove --all stops while a link is in progress: run it again later.
-# verify proves that dev works, with the test user TEST_USER, and removes it; it needs
-# PROJECT_ID, REGION, PIPELINE_BUCKET, BUCKET_NAME and TEST_USER.
+# verify proves that the environment works, with the test user TEST_USER, and removes it;
+# it needs PROJECT_ID, REGION, PIPELINE_BUCKET, BUCKET_NAME and TEST_USER.
 # Runbook: infra/ctl.md.
 set -euo pipefail
 

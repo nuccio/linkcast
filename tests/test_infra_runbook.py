@@ -361,8 +361,8 @@ def step(number: int) -> str:
 
 
 def test_the_dev_plan_imports_adds_and_changes_what_was_read():
-    assert "Plan: 16 to import, 29 to add, 10 to change, 0 to destroy." in step(7)
-    assert "16 imported, 29 added, 10 changed, 0 destroyed." in step(8)
+    assert "Plan: 16 to import, 46 to add, 10 to change, 0 to destroy." in step(7)
+    assert "16 imported, 46 added, 10 changed, 0 destroyed." in step(8)
 
 
 def test_no_block_destroys_or_imports_with_a_command():

@@ -256,11 +256,17 @@ The check does not see a change made only in `config/prod/gcp.env`, such as a cu
 cd ~/Dev/LinkCast && ./linkcast-ctl.sh status --env prod
 ```
 
-Expected: `entry` and `feed` open, each serving its new revision at 100%. Send one article as in step 11 and watch it to `processed`. Open the page, and listen to the start of the episode in Castamatic.
+Expected: `entry` and `feed` open, each serving its new revision at 100%. Then [verify](ctl.md#verifying-an-environment), which needs `TEST_USER` in `config/prod/gcp.env`:
+
+```bash
+cd ~/Dev/LinkCast && ./linkcast-ctl.sh verify --env prod
+```
+
+Expected: every line `ok`; `Access` can be `not checked` when `prod` has no episode of another user. If `Logs` is `not checked`, read those errors before publishing. `verify` covers neither the page, nor the custom domains, nor the app: open the page and refresh the feed in Castamatic.
 
 ### 5. Publish
 
-Open the link at the end of the log, press "Generate release notes", then "Publish release". This creates the tag `prod-<date>`. **If step 2 or 4 failed, create no tag** and [go back](#going-back).
+Open the link at the end of the log, press "Generate release notes", then "Publish release". This creates the tag `prod-<date>`. **If step 2 or 4 failed, or `verify` printed any `FAILED` line, create no tag** and [go back](#going-back). One exception: after a `FAILED` `Removal` alone, [run `verify` again](ctl.md#verifying-an-environment) first.
 
 ## Going back
 
@@ -281,6 +287,12 @@ git switch main
 ```
 
 Then run again with `_TAG` as the tag and `_SETTINGS` as `applied`.
+
+After the release, run `verify` from `main`, because an older tag may not have the command:
+
+```bash
+cd ~/Dev/LinkCast && git switch main && ./linkcast-ctl.sh verify --env prod
+```
 
 A tag made before #350 has no Terraform code for the services. The settings were the same then: use `applied`, unless one changed since (revert it with a PR and apply first).
 
@@ -305,7 +317,7 @@ cd ~/Dev/LinkCast
 printf 'Tag: '; read -r TAG; ./deploy.sh --env prod --tag "$TAG"
 ```
 
-If the settings changed after the tag, the script lists the files and asks you to type `applied`, which says that the settings of the tag are in place.
+If the settings changed after the tag, the script lists the files and asks you to type `applied`, which says that the settings of the tag are in place. Then run `verify`, as in [Going back](#going-back).
 
 ## If the cleanup fails
 
