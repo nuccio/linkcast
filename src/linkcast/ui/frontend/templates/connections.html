@@ -36,6 +36,8 @@
 
 {% block link %}{% if not welcome %}<a class="connections-link" href="{{ url_for('index') }}">{{ t['connections.back'] }}</a>{% endif %}{% endblock %}
 
+{% block account_links %}{% if not welcome %}{{ super() }}{% endif %}{% endblock %}
+
 {% block main %}
   <h2>{{ t['connections.title'] }}</h2>
   {% if unavailable %}

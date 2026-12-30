@@ -61,13 +61,6 @@
     </li>
 {%- endmacro %}
 
-{% block link %}
-    <span class="header-links">
-      <a class="connections-link" href="{{ url_for('customize') }}">{{ t['customize.link'] }}</a>
-      <a class="connections-link" href="{{ url_for('connections') }}">{{ t['connections.title'] }}</a>
-    </span>
-{% endblock %}
-
 {% block main %}
 {% set page = listing.page if listing else 1 %}
   <form class="add" method="post" action="{{ url_for('add') }}">

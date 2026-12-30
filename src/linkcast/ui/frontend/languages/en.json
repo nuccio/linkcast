@@ -1,6 +1,9 @@
 {
   "lang": "en",
   "title": "LinkCast",
+  "account.menu": "Account menu",
+  "account.signed_in_as": "Signed in as",
+  "account.switch": "Switch account",
   "url_label": "Link to an article",
   "add": "Add link",
   "retry": "Retry",

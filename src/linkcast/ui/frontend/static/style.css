@@ -2,11 +2,10 @@
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--background); color: var(--text); font: 16px/1.4 var(--font); color-scheme: dark; }
 main { max-width: 49rem; margin: 0 auto; padding: 2rem 2.25rem; }
-header { display: flex; align-items: center; gap: .75rem; margin-bottom: 2rem; }
+/* The right padding is the place of the account button, at the top right also when the header wraps. */
+header { position: relative; display: flex; align-items: center; gap: .75rem; min-height: 2.75rem; margin-bottom: 2rem; padding-right: 3.5rem; }
 h1 { margin: 0; font-size: var(--size-heading); }
 .connections-link { margin-left: auto; color: var(--text); font-size: var(--size-control); }
-.header-links { display: flex; gap: 1.25rem; margin-left: auto; }
-.header-links .connections-link { margin-left: 0; }
 .environment { color: var(--text-quiet); font-size: var(--size-small); margin-top: .3rem; }
 p { margin: 0; }
 :focus-visible { outline: var(--focus-width) solid var(--focus); outline-offset: var(--focus-offset); }
@@ -18,6 +17,22 @@ button, .button {
 .disabled { color: var(--text-quiet); border-color: var(--line); cursor: default; }
 .primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .danger { background: var(--danger); border-color: var(--danger); color: var(--on-danger); }
+.account-button { position: absolute; top: 0; right: 0; display: grid; place-items: center; width: 2.75rem; height: 2.75rem; padding: 0; border-color: var(--line); border-radius: 50%; background: var(--surface-raised); }
+/* The menu is in the top layer: under the button, at the right edge of the column of main. No display here, or it would never hide. */
+.account-menu {
+  position: absolute; inset: auto; margin: 0; top: 5rem; right: max(2.25rem, (100% - 49rem) / 2 + 2.25rem);
+  width: max-content; min-width: 12rem; max-width: min(20rem, 100% - 4.5rem); padding: var(--space-1);
+  background: var(--surface-raised); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-control);
+  font-size: var(--size-control); overflow-wrap: anywhere;
+}
+.account-menu .who { padding: var(--space-1) var(--space-2); color: var(--text-quiet); font-size: var(--size-small); }
+.account-menu .who span { display: block; color: var(--text); }
+.account-menu ul { margin: 0; border: 0; }
+.account-menu li { border: 0; padding: 0; }
+.account-menu .who + ul, .account-menu li + .switch { border-top: 1px solid var(--line); }
+.account-menu a { display: flex; align-items: center; min-height: 2.75rem; padding: 0 var(--space-2); color: inherit; border-radius: var(--radius-control); text-decoration: none; }
+.account-menu a:hover { background: var(--background); }
+.account-menu a:focus-visible { outline-offset: calc(-1 * var(--focus-width)); }
 .add { display: grid; grid-template-columns: 1fr auto; gap: .5rem; }
 .add label { grid-column: 1 / -1; }
 .add input[type=url] { min-width: 0; padding: .75rem .9rem; background: var(--surface); border: 1px solid var(--line-strong); color: var(--text); }
@@ -101,7 +116,8 @@ nav { display: flex; align-items: center; justify-content: space-between; color:
   .failed .actions { width: 100%; justify-content: flex-end; }
   .confirm { flex-wrap: wrap; justify-content: flex-end; }
   .confirm p { flex-basis: 100%; }
-  header { flex-wrap: wrap; }
+  header { flex-wrap: wrap; row-gap: .25rem; }
+  .account-menu { top: 4.25rem; right: .9rem; max-width: calc(100% - 1.8rem); }
   .foot .note { flex-basis: 100%; }
   .field { flex-wrap: wrap; }
   .field code { flex-basis: 100%; }

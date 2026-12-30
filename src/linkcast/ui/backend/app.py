@@ -13,12 +13,16 @@ episode (``linkcast.welcome``, #267), whose link is the address of the page,
 ``PAGE_URL``, when there is one. To the entry it
 proves its own identity (``X-LinkCast-Backend``) and names the user; it holds no
 secret. With Google's keys or Firestore unreadable the answer is ``503``.
+Once the identity is valid, every answer names the verified address in
+``X-LinkCast-Address``, percent-encoded, for the menu of the page (#354); it is
+never logged.
 """
 
 import functools
 import os
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 import httpx
 from flask import Response, g, jsonify, request
@@ -110,10 +114,17 @@ def create_app(
             return _error("unavailable", 503)
         if address is None:
             return _error("unauthorized", 401)
+        g.address = address
         user = users.get(database, config.environment, users.user_id(config.environment, address))
         if user is not None and not user.active:
             return _error("revoked", 403)
-        g.address, g.user = address, user
+        g.user = user
+
+    @app.after_request
+    def name_the_account(response: Response) -> Response:
+        if "address" in g:
+            response.headers["X-LinkCast-Address"] = quote(g.address, safe="@")
+        return response
 
     def of_a_user(view):
         """A route that only a user who exists may call."""
