@@ -426,6 +426,12 @@ def assert_recreates_the_workflow(section: str, env: str) -> None:
     )
     places = [commands.rindex(command) for command in order]
     assert places == sorted(places), places
+    assert commands.index("git status --short") < commands.index(f"gcloud workflows delete linkcast-episode-{env}")
+    assert "state=(ACTIVE QUEUED)" in commands
+    # The code must not change between the plan that was read and the apply.
+    stop = commands.rindex(f"linkcast-ctl.sh stop --env {env}")
+    plan = commands.rindex(f"./terraform.sh --env {env} services plan", 0, stop)
+    assert "git pull" not in commands[plan : commands.rindex(f"./terraform.sh --env {env} services apply")]
     assert "--quiet" not in commands and " -q " not in commands
     assert "9 imported, 10 added, 0 destroyed" in section and "`409`" in section
     other = "prod" if env == "dev" else "dev"

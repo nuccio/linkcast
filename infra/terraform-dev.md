@@ -62,18 +62,19 @@ cd ~/Dev/LinkCast && ./linkcast-ctl.sh stop --env dev
 
 Expected: `linkcast-entry-dev: ingress internal` and `linkcast-feed-dev: ingress internal`.
 
-Look for running executions:
+Look for running executions, and for local changes, which would stop the `apply` after the deletion:
 
 ```bash
 cd ~/Dev/LinkCast
+git status --short
 (
   set -eu
   set -a; source config/dev/gcp.env; source config/dev/app.env; set +a
-  gcloud workflows executions list linkcast-episode-dev --filter="state=ACTIVE" --project "$PROJECT_ID" --location "$REGION"
+  gcloud workflows executions list linkcast-episode-dev --filter="state=(ACTIVE QUEUED)" --project "$PROJECT_ID" --location "$REGION"
 )
 ```
 
-Expected: `Listed 0 items.` If an execution is listed, wait and run it again.
+Expected: only `Listed 0 items.` If an execution is listed, wait and run it again. If a file is listed, move it away first: `terraform.sh apply` refuses a checkout that is not clean.
 
 Delete the workflow. **It cannot be undone.** Only its execution history in the Workflows console is lost, which Google keeps 90 days; episodes, links, users and the history in BigQuery stay. Compare the id printed first before you answer: Enter confirms, `n` keeps the workflow.
 
@@ -95,7 +96,7 @@ Apply:
 cd ~/Dev/LinkCast && ./terraform.sh --env dev services apply
 ```
 
-It shows the plan again: compare it, then type `dev`. Expected: `9 imported, 10 added, 0 destroyed`.
+It shows the plan again: compare it, then type `dev`. Expected: `9 imported, 10 added, 0 destroyed`. The line also has a `changed` count, the same as in the `plan`.
 
 - If it says that the workflow already exists (`409`), it was not deleted: delete it and apply again.
 - If it fails after the deletion, the workflow is missing and no episode can be produced until an `apply` succeeds. Correct the cause and repeat it; the services stay closed.
