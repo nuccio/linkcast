@@ -34,10 +34,12 @@ def link(**fields) -> dict:
 class Backend:
     """A fake backend: the list it holds, the answer to an action, the requests."""
 
-    def __init__(self, links=(), answer=(202, None), pages=(1, 1), down=False, in_progress=(), user="exists", refuses=None):
+    def __init__(self, links=(), answer=(202, None), pages=(1, 1), down=False, in_progress=(), user="exists", refuses=None, account=None):
         self.links, self.answer, self.pages, self.down = list(links), answer, pages, down
         # ``refuses``: the answer of the backend to every request, as (status, code).
         self.user, self.refuses = user, refuses
+        # The address the backend names in every answer; None: a backend not yet updated.
+        self.account = account
         # None: the answer of a backend not yet updated, without the field.
         self.in_progress = None if in_progress is None else list(in_progress)
         self.requests, self.responses = [], []
@@ -47,6 +49,12 @@ class Backend:
         ]
 
     def __call__(self, request):
+        response = self.answer_of(request)
+        if self.account:
+            response.headers["X-LinkCast-Address"] = quote(self.account, safe="@")
+        return response
+
+    def answer_of(self, request):
         self.requests.append(request)
         if self.down:
             raise httpx.ConnectError("https://secret.example")
@@ -222,7 +230,7 @@ def test_the_position_and_the_two_page_buttons():
 
 def test_a_backend_that_does_not_answer_leaves_the_form_and_an_error():
     html = page(down=True)
-    assert "The list is not available" in html and 'name="url"' in html and "<ul>" not in html
+    assert "The list is not available" in html and 'name="url"' in html and 'class="row"' not in html
 
 
 @pytest.mark.parametrize("path", ACTIONS)
@@ -419,7 +427,7 @@ def test_the_list_of_a_new_user_redirects_to_connections_and_creates_nothing():
 
 
 def test_the_list_links_to_connections():
-    assert 'href="/connections">Connections</a>' in page(link())
+    assert 'href="/connections">Connections</a>' in menu(page(link()))
 
 
 # ------------------------------------------------------------- "Connections"
@@ -586,7 +594,7 @@ def customize(backend=None) -> str:
 
 
 def test_the_list_links_to_customize():
-    assert 'href="/customize">Customize</a>' in page(link())
+    assert 'href="/customize">Customize</a>' in menu(page(link()))
 
 
 def test_customize_shows_eleven_boxes_in_the_order_heard_with_name_state_and_maximum():
@@ -681,3 +689,106 @@ def test_an_unknown_part_is_not_sent_to_the_backend(path):
     backend = Backend()
     assert client(backend).post(path, json={"text": "x"}, headers=SAME_ORIGIN).status_code == 404
     assert backend.requests == []
+
+
+# ------------------------------------------------------- the account menu (#354)
+
+ACCOUNT = "name@example.com"
+SWITCH = 'href="/?gcp-iap-mode=CLEAR_LOGIN_COOKIE">Switch account</a>'
+PAGES = ["/", "/connections", "/customize"]
+
+
+def menu(html: str) -> str:
+    """The popover of the account, the one of the page."""
+    assert html.count("popover>") == 1
+    return html.split("popover>")[1].split("</div>")[0]
+
+
+def button(html: str) -> str:
+    found = re.findall(r'<button type="button" class="account-button".*?</button>', html, re.DOTALL)
+    assert len(found) == 1
+    assert 'popovertarget="account-menu"' in found[0] and 'aria-label="Account menu"' in found[0]
+    return found[0]
+
+
+def shown(path: str, **options) -> str:
+    return client(Backend(**options)).get(path).get_data(as_text=True)
+
+
+@pytest.mark.parametrize("path", PAGES)
+def test_every_page_has_the_menu_with_the_address_and_the_three_links(path):
+    html = shown(path, account=ACCOUNT)
+    assert ">N</span>" in button(html)
+    inside = menu(html)
+    assert "Signed in as" in inside and ACCOUNT in inside and html.count(ACCOUNT) == 1
+    assert re.findall(r'href="([^"]*)"', inside) == [
+        "/customize", "/connections", "/?gcp-iap-mode=CLEAR_LOGIN_COOKIE",
+    ]
+    assert SWITCH in inside and 'role="menu' not in html
+
+
+@pytest.mark.parametrize("path", PAGES)
+def test_the_links_are_in_the_menu_only(path):
+    html = shown(path, account=ACCOUNT)
+    assert html.count('href="/customize"') == 1 and html.count('href="/connections"') == 1
+    assert ('class="connections-link"' in html) == (path != "/")
+
+
+@pytest.mark.parametrize(
+    "path, options",
+    [
+        ("/", {"refuses": (403, "revoked")}),
+        ("/", {"refuses": (401, "unauthorized")}),
+        ("/connections", {"refuses": (403, "revoked")}),
+        ("/customize", {"refuses": (403, "revoked")}),
+        ("/connections", {"user": "none"}),
+    ],
+)
+def test_a_notice_and_the_first_sign_in_offer_only_to_switch_account(path, options):
+    html = shown(path, account=ACCOUNT, **options)
+    inside = menu(html)
+    assert ACCOUNT in inside and SWITCH in inside
+    assert re.findall(r'href="([^"]*)"', inside) == ["/?gcp-iap-mode=CLEAR_LOGIN_COOKIE"]
+    assert 'href="/customize"' not in html and 'href="/connections"' not in html
+
+
+@pytest.mark.parametrize("path", PAGES)
+def test_without_an_address_the_button_shows_a_person(path):
+    html = shown(path)
+    assert "<svg" in button(html) and "<span" not in button(html)
+    inside = menu(html)
+    assert "Signed in as" not in inside and SWITCH in inside and 'href="/customize"' in inside
+
+
+@pytest.mark.parametrize("path", PAGES)
+def test_without_the_backend_the_menu_is_whole_and_without_address(path):
+    html = shown(path, down=True, account=ACCOUNT)
+    inside = menu(html)
+    assert ACCOUNT not in html and "Signed in as" not in inside
+    assert 'href="/customize"' in inside and 'href="/connections"' in inside and SWITCH in inside
+
+
+def test_the_address_is_plain_text():
+    html = shown("/", account='"><script>x</script>@example.com')
+    assert "<script>x" not in html and '"><script' not in html
+    assert "&lt;script&gt;x&lt;/script&gt;@example.com" in menu(html)
+
+
+def test_a_non_ascii_address_is_shown_as_it_is():
+    html = shown("/", account="\u00e8va+a%41@example.com")
+    assert "\u00e8va+a%41@example.com" in menu(html) and ">\u00c8</span>" in button(html)
+
+
+@pytest.mark.parametrize("path", PAGES + [f"/links/{ID}/audio"])
+def test_the_header_with_the_address_does_not_reach_the_browser(path):
+    response = client(Backend(account=ACCOUNT)).get(path)
+    assert "X-LinkCast-Address" not in response.headers
+
+
+def test_no_log_line_holds_the_address_of_the_account(caplog):
+    caplog.set_level(logging.DEBUG, logger="linkcast.ui")
+    for path in PAGES:
+        shown(path, account=ACCOUNT)
+    shown("/", account=ACCOUNT, refuses=(403, "revoked"))
+    assert "request method=GET route=/ status=200" in caplog.text
+    assert ACCOUNT not in caplog.text and "name%40" not in caplog.text

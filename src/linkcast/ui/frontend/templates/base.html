@@ -17,6 +17,20 @@
     <h1>{{ t.title }}</h1>
     <span class="environment">{{ environment }}</span>
     {% block link %}{% endblock %}
+    <button type="button" class="account-button" popovertarget="account-menu" aria-label="{{ t['account.menu'] }}">
+      {%- if account %}<span aria-hidden="true">{{ account[:1]|upper }}</span>
+      {%- else %}<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4.5 4.5-6 8-6s7 1.5 8 6"/></svg>
+      {%- endif %}</button>
+    <div id="account-menu" class="account-menu" popover>
+      {% if account %}<p class="who">{{ t['account.signed_in_as'] }} <span>{{ account }}</span></p>{% endif %}
+      <ul>
+        {% block account_links %}
+        <li><a href="{{ url_for('customize') }}">{{ t['customize.link'] }}</a></li>
+        <li><a href="{{ url_for('connections') }}">{{ t['connections.title'] }}</a></li>
+        {% endblock %}
+        <li class="switch"><a href="{{ url_for('index') }}?gcp-iap-mode=CLEAR_LOGIN_COOKIE">{{ t['account.switch'] }}</a></li>
+      </ul>
+    </div>
   </header>
 {% block main %}{% endblock %}
 </main>

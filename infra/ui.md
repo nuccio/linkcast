@@ -94,6 +94,12 @@ After block B. The page must still open and add a link.
 gcloud secrets remove-iam-policy-binding "$API_SECRET_NAME" --project "$PROJECT_ID" --member="serviceAccount:${UI_API_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --role=roles/secretmanager.secretAccessor
 ```
 
+## Switch account
+
+The round button at the top right of every page opens a menu. It shows the signed-in address, then "Customize", "Connections" and "Switch account". The notices and the first sign-in show only the address and "Switch account", so a closed account can change account too.
+
+"Switch account" opens `/?gcp-iap-mode=CLEAR_LOGIN_COOKIE`. [IAP answers it](https://docs.cloud.google.com/iap/docs/special-urls-and-headers-howto): it clears its cookies for the page and Google asks for an account. It is not a sign-out from Google. With one account in the browser, Google might sign in again without asking; in a trial in `dev` on 2026-12-30 it asked.
+
 ## Custom domains: the maintainer
 
 The page, the feed and the entry can each have a custom domain (#298). `linkcast-ctl user add`, `scripts/feed-url.sh`, the link of the welcome episode and "Connections" then use it. The addresses of Cloud Run keep working, and the services still use them between themselves.
@@ -148,6 +154,7 @@ If the field is empty, the address was not an `http` or `https` one. A very long
 - [ ] The maintainer: add a link from the page, see it become processed, listen to it and seek, find the episode in the feed, delete it, check that it is gone from the list and from the feed, then retry a link that failed.
 - [ ] The maintainer: send an article with more than 760 words of prose, change one part of the body in "Customize", send the same article again and hear the difference. A shorter article has no parts of the body. Write a text with Markdown and check that the episode is read normally. Restore the default. With a second account, its episodes still use the defaults.
 - [ ] The maintainer: use the bookmark on the Mac and the shortcut on the iPhone, on an ordinary article, on a GitHub page and on an address with parameters, once signed in and once signed out. The whole address is in the field, and nothing is added before "Add link".
+- [ ] The maintainer: with two Google accounts in the browser, "Switch account" leads to the account chooser, and the list is then that of the chosen user. Starting with one account, "Switch account" and "Use another account" lead to the list of the second user.
 - [ ] A worker session deploys `ui` again and the checks pass; then a `services plan` of the maintainer says `No changes`.
 - [ ] A worker session reads the logs of the two services and checks that they hold no URL, title or article text. For the bookmark and the shortcut, it searches the request log of the frontend for the host of a test article, also after a sign-in.
 
@@ -157,6 +164,7 @@ If the field is empty, the address was not an `http` or `https` one. A very long
 - The list stays on the page named in its address, also after a deletion or a reload. A link in progress is at the top of every page; once it has finished, it is on page 1 with the newest ones.
 - A retry uses the results of the steps that finished. After a fix to an earlier step, delete the link and add it again.
 - While `linkcast-ctl stop` keeps the entry closed, adding and retrying give the temporary error.
+- After "Switch account", another open tab still shows the old list. Its next action runs as the new user: a link added there goes to the new user, and the links of the old one are refused. A reload corrects it.
 
 ## Rollback: the maintainer
 

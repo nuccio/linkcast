@@ -686,6 +686,50 @@ def test_an_account_with_no_user_is_told_so_and_nothing_is_created(method, path)
     assert world.entry.calls == [] and world.store.log == []
 
 
+# ------------------------------------------- the address for the page (#354)
+
+ADDRESS_HEADER = "X-LinkCast-Address"
+
+
+@pytest.mark.parametrize("path", ["/user", "/links", "/sections"])
+def test_an_answer_names_the_signed_in_address(path):
+    response = World().client.get(path)
+    assert (response.status_code, response.headers[ADDRESS_HEADER]) == (200, ALICE)
+
+
+def test_a_closed_account_and_one_with_no_user_are_named_too():
+    world = two_users()
+    world.user()["state"] = "revoked"
+    response = world.client.get("/links")
+    assert (response.status_code, response.headers[ADDRESS_HEADER]) == (403, ALICE)
+    response = world.of(CAROL).get("/links")
+    assert (response.status_code, response.headers[ADDRESS_HEADER]) == (403, CAROL)
+
+
+def test_firestore_unreadable_still_names_the_verified_address():
+    world = World()
+    world.store.people.down = True
+    response = world.client.get("/links")
+    assert (response.status_code, response.headers[ADDRESS_HEADER]) == (503, ALICE)
+
+
+def test_an_address_that_is_not_ascii_is_percent_encoded():
+    response = World().of("\u00e8va+x@example.com").get("/user")
+    assert response.headers[ADDRESS_HEADER] == "%C3%A8va%2Bx@example.com"
+
+
+@pytest.mark.parametrize("case", ["missing", "expired", "wrong-key", "audience", "garbage"])
+def test_an_invalid_identity_names_no_address(case, signed):
+    response = World().of(None).get("/user", headers=bad_identity(signed, case))
+    assert response.status_code == 401 and ADDRESS_HEADER not in response.headers
+
+
+def test_keys_that_cannot_be_read_name_no_address(signed):
+    signed.down = True
+    response = World().client.get("/user")
+    assert response.status_code == 503 and ADDRESS_HEADER not in response.headers
+
+
 # ------------------------------------------------------- the first sign-in (#262)
 
 

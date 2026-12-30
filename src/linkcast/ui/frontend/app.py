@@ -3,7 +3,9 @@
 Run with gunicorn `linkcast.ui.frontend.app:create_app()`. It holds no data:
 everything goes through the private backend, called with an ID token. It forwards
 IAP's assertion in ``X-LinkCast-Identity`` and decides nothing from it: the
-backend does (#262). "Connections" (``/connections``) always arrives masked; only
+backend does (#262). The menu of every page shows the address the backend
+names in its answer (``X-LinkCast-Address``), and "Switch account", which IAP
+answers (#354). "Connections" (``/connections``) always arrives masked; only
 the answer to a ``POST`` holds a new token. "Customize" (``/customize``) shows
 the text of each part of an episode and saves or restores one at a time (#305). ``/extension.zip`` is
 ``chrome-extension/`` of the same commit. Every ``POST`` is accepted only from the
@@ -19,10 +21,11 @@ import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import unquote
 from zoneinfo import ZoneInfo
 
 import httpx
-from flask import Response, redirect, render_template, request, url_for
+from flask import Response, g, redirect, render_template, request, url_for
 
 from linkcast.pipeline import sections
 from linkcast.ui.web import guarded, logger, metadata_token, new_app
@@ -164,7 +167,11 @@ def create_app(config: Config | None = None, http: httpx.Client | None = None, t
             if assertion:
                 headers["X-LinkCast-Identity"] = assertion
             built = http.build_request(method, config.api_url + path, headers=headers, **options)
-            return http.send(built, stream=stream)
+            response = http.send(built, stream=stream)
+            # For the menu only: the page decides nothing from it.
+            if address := response.headers.get("X-LinkCast-Address"):
+                g.account = unquote(address)
+            return response
         except httpx.HTTPError as exc:
             logger.error("backend call failed exception=%s", type(exc).__name__)
             return None
@@ -177,7 +184,9 @@ def create_app(config: Config | None = None, http: httpx.Client | None = None, t
             return otherwise
 
     def html(template: str, status: int = 200, **values) -> Response:
-        body = render_template(template, t=texts, environment=config.environment, **values)
+        body = render_template(
+            template, t=texts, environment=config.environment, account=g.get("account", ""), **values
+        )
         return Response(body, status=status, headers=PAGE_HEADERS)
 
     def refused(response):
