@@ -206,6 +206,8 @@ def terraform_text(path: Path) -> str:
     for digest in TERRAFORM_SHA256:
         body = body.replace(digest, "")
     body = re.sub(r"\bgoogle_[a-z0-9_]+", "", body)  # names of resource types
+    # The digest that pins the step image of the release trigger (#356).
+    body = re.sub(r"(google-cloud-cli:[\d.]+-slim@sha256:)[0-9a-f]{64}", r"\1", body)
     # The runbook builds the id of a new project and its bucket names from it.
     body = re.sub(r'^(PROJECT_ID|BUCKET_NAME|PIPELINE_BUCKET)="\$\{NEW_ID\}(-feed|-pipeline)?"$', "", body, flags=re.MULTILINE)
     # The services: IAP's own account and the address of the page, built from the
@@ -359,8 +361,8 @@ def step(number: int) -> str:
 
 
 def test_the_dev_plan_imports_adds_and_changes_what_was_read():
-    assert "Plan: 16 to import, 30 to add, 10 to change, 0 to destroy." in step(7)
-    assert "16 imported, 30 added, 10 changed, 0 destroyed." in step(8)
+    assert "Plan: 16 to import, 46 to add, 10 to change, 0 to destroy." in step(7)
+    assert "16 imported, 46 added, 10 changed, 0 destroyed." in step(8)
 
 
 def test_no_block_destroys_or_imports_with_a_command():

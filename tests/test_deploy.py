@@ -1,7 +1,7 @@
 """Checks on the deploy script ``deploy.sh``.
 
 The script is run by the maintainer by hand, and by a worker session for ``dev``
-in agents' mode (#233). A test never runs the whole script: the harness reads it
+in agents' mode (#233), and by the release trigger in unattended mode (#356). A test never runs the whole script: the harness reads it
 without its last line, which calls ``main``, and runs only some functions, with a
 fake ``gcloud`` and ``curl`` and in temporary repositories with a local ``origin``.
 """
@@ -160,7 +160,7 @@ def test_the_steps_run_in_their_order():
     main = code()[code().index("main() {") :]
     names = [
         "step_terminal", "step_checkout", "read_config", "step_commit", "step_confirm", "read_setup",
-        "step_account", "step_build", "step_deploy", "step_files", "step_checks", "step_result",
+        "step_account", "step_settings", "step_build", "step_deploy", "step_files", "step_checks", "step_result",
     ]
     places = [main.index(f"  {name}") for name in names]
     assert places == sorted(places)
@@ -406,7 +406,7 @@ def test_without_a_branch_only_origin_main_passes(tmp_path):
 def test_the_maintainer_runs_the_pulled_copy_and_agents_never_switch():
     body = function_body("step_checkout")
     assert body.index("git pull --ff-only") < body.index('exec bash "$root/deploy.sh" "$@"')
-    agents = body[body.index("if (( AGENTS )); then") :].split("\n  fi\n", 1)[0]
+    agents = body[body.index("if scoped; then") :].split("\n  fi\n", 1)[0]
     for text in (agents, function_body("check_branch")):
         assert "git switch" not in text and "git pull" not in text and "exec bash" not in text
     assert "DEPLOY_PULLED_AT" not in function_body("step_confirm")
@@ -501,12 +501,13 @@ case "$*" in
       denied) echo "ERROR: PERMISSION_DENIED" >&2; exit 1 ;;
       *) echo "ERROR: (gcloud.artifacts.docker.images.describe) Image not found." >&2; exit 1 ;;
     esac ;;
+  "builds submit"*) [[ ${BUILD_FAILS:-} ]] && { seq 1 50; exit 1; } ;;
   "run services update "*) image=${5#--image=}; printf '%s' "$image" > "$STATE/$name" ;;
   "run services describe "*"containers[0].image"*) cat "$STATE/$name" 2>/dev/null ;;
   "run services describe "*"status.traffic"*) printf '%s-001\t%s\n' "$name" "${PERCENT:-100}" ;;
   "run services describe "*"RevisionName"*) echo "$name-001" ;;
   "run services describe "*"status.url"*) echo "https://$name.example.invalid" ;;
-  "workflows describe "*"labels.commit"*) cat "$STATE/label" 2>/dev/null ;;
+  "workflows describe "*"labels.commit"*) [[ ${LABEL_FAILS:-} ]] && exit 1; cat "$STATE/label" 2>/dev/null ;;
   "workflows describe "*) echo ACTIVE ;;
   "workflows deploy "*) args="$*"; label=${args##*--labels=commit=}; printf '%s' "$label" > "$STATE/label" ;;
   "projects describe"*) echo 123456789012 ;;
@@ -546,7 +547,7 @@ def cloud(tmp_path: Path, call: str, agents: int = 1, parts: str = "", env_name:
             commit_file(repo, name, name)
     variables = (
         f"AGENTS={agents}; parse_args --env {env_name} {parts}\n"
-        "PROJECT_ID=p REGION=r BUCKET_NAME=b PIPELINE_BUCKET=pb AGENT_SA=agent FEED_TOKEN_SECRET=feed-token\n"
+        "PROJECT_ID=p REGION=r BUCKET_NAME=b PIPELINE_BUCKET=pb AGENT_SA=agent RELEASE_SA=release FEED_TOKEN_SECRET=feed-token\n"
         'IMAGE_REPO=repo/linkcast COMMIT=abc123 DEPLOY_SHA=$(git rev-parse HEAD)\n'
         f'WORK="{state}" LOGDIR="{state / "logs"}" SRC="{state / "src"}"\n'
     )
@@ -731,6 +732,172 @@ def test_the_cover_of_the_checks_is_the_one_of_the_configuration(value, cover, t
     result = cloud(tmp_path, call, parts="feed")
     assert result.returncode == 0, result.stderr
     assert f"/feed/wrong-token/{cover}" in result.stdout.splitlines()
+
+
+# ------------------------------------------------ unattended mode (#356)
+
+
+NO_CLAUDE = {"AGENT_ROLE": "", "CLAUDECODE": "", "AGENT_GH_LOGIN": ""}
+RELEASE = "step_settings; " + RUN
+
+
+def unattended(
+    tmp_path: Path, call: str = RELEASE, args: str = "", label: str | None = None, env_name: str = "dev", **env
+):
+    """``cloud`` in unattended mode; ``label`` is the one of the deployed workflow, HEAD by default."""
+    cloud(tmp_path, ":")
+    state = tmp_path / "state"
+    (state / "label").write_text(git(tmp_path / "repo", "rev-parse", "--short=12", "HEAD") if label is None else label)
+    (state / "gcloud.log").unlink(missing_ok=True)
+    return cloud(tmp_path, call, agents=0, env_name=env_name, parts=f"--unattended {args}", **env)
+
+
+def changes(tmp_path: Path) -> list[str]:
+    return [line for start in ("builds", "run services update", "workflows deploy") for line in calls(tmp_path, start)]
+
+
+@pytest.mark.parametrize("env_name", ["dev", "prod"])
+def test_an_unattended_run_reads_no_secret_uploads_nothing_and_enables_no_api(env_name, tmp_path):
+    result = unattended(tmp_path, env_name=env_name)
+    assert result.returncode == 0, result.stdout + result.stderr
+    builds = calls(tmp_path, "builds submit")
+    assert len(builds) == 5
+    for line in builds:
+        assert "--service-account projects/p/serviceAccounts/release@p.iam.gserviceaccount.com" in line
+        assert f"--gcs-source-staging-dir gs://pb/{env_name}/build/source" in line
+        assert f"--gcs-log-dir gs://pb/{env_name}/build/logs" in line
+    assert len(calls(tmp_path, "run services update ")) == 9
+    for start in ("services enable", "projects", "storage", "secrets"):
+        assert calls(tmp_path, start) == [], start
+    assert "never read it" in result.stdout and "Type" not in result.stdout
+    numbers = re.findall(r"^\[(\d+)/(\d+) ", result.stdout, flags=re.MULTILINE)
+    assert int(numbers[-1][0]) == int(numbers[-1][1]) == len(numbers)
+
+
+def test_an_unattended_run_needs_no_terminal_and_asks_nothing(tmp_path):
+    result = run(tmp_path, 'step_terminal "$@"; echo "$UNATTENDED $AGENTS"', "--env", "prod", "--unattended", env=NO_CLAUDE)
+    assert result.stdout == "1 0\n", result.stderr
+    result = run(tmp_path, "UNATTENDED=1; ENVIRONMENT=dev; SEL=feed; step_confirm; echo continued")
+    assert result.returncode == 0 and "continued" in result.stdout and "Type" not in result.stdout
+
+
+@pytest.mark.parametrize("name", NO_CLAUDE)
+def test_unattended_mode_is_refused_in_a_claude_shell(name, tmp_path):
+    result = run(tmp_path, 'step_terminal "$@"', "--env", "dev", "--unattended", env={**NO_CLAUDE, name: "1"})
+    assert_stopped(result, "refusing to run inside a Claude Code shell or a session preset")
+
+
+def test_unattended_arguments(tmp_path):
+    args = ("--env", "prod", "--unattended", "--settings-applied", "--tag", "prod-2026-01-01")
+    result = run(tmp_path, 'parse_args "$@"; echo "$UNATTENDED $SETTINGS_APPLIED $TAG"; echo "$SEL"', *args)
+    assert result.stdout == f"1 1 prod-2026-01-01\n{ALL}\n", result.stderr
+    tag = arguments(tmp_path, 0, "--env", "prod", "--unattended", "--tag", "main")
+    assert_stopped(tag, "--tag takes a tag such as prod-YYYY-MM-DD")
+    for extra in (["feed"], ["--settings-applied", "workflow"]):
+        result = arguments(tmp_path, 0, "--env", "dev", "--unattended", *extra)
+        assert_stopped(result, "unattended mode is always complete: give no branch and no part")
+    result = arguments(tmp_path, 0, "--env", "dev", "--unattended", "--branch", BRANCH)
+    assert_stopped(result, "--branch is for a worker session, for dev only")
+    # --settings-applied alone is not a flag of the script.
+    result = arguments(tmp_path, 0, "--env", "dev", "--settings-applied")
+    assert result.returncode == 1 and result.stderr.startswith("deploy: usage:")
+
+
+def test_unattended_mode_takes_only_origin_main(tmp_path):
+    repo = branch_repo(tmp_path)
+    program = repo / "harness.sh"
+    program.write_text(library() + 'parse_args "$@"\nstep_checkout "$@"\necho passed\n', encoding="utf-8")
+
+    def release_checkout():
+        return subprocess.run(
+            ["bash", str(program), "--env", "prod", "--unattended"], cwd=repo, env=git_env(),
+            capture_output=True, text=True, check=False, timeout=60,
+        )
+
+    assert_stopped(release_checkout(), "HEAD is not origin/main")
+    git(repo, "switch", "-q", "main")
+    result = release_checkout()
+    assert result.returncode == 0 and "passed" in result.stdout, result.stderr
+
+
+@pytest.mark.parametrize("accounts, ok", [
+    ("release@p.iam.gserviceaccount.com", True),
+    ("owner@example.com", False),
+    ("", False),
+])
+def test_unattended_mode_needs_the_release_account(accounts, ok, tmp_path):
+    result = unattended(tmp_path, "step_account; echo passed", ACCOUNTS=accounts)
+    assert (result.returncode == 0) == ok, result.stderr
+    assert "@" not in result.stdout + result.stderr
+    assert calls(tmp_path, "config") == []
+
+
+def change_setting(tmp_path: Path, name: str) -> str:
+    """A deployed commit, then a commit that changes ``name``."""
+    cloud(tmp_path, ":")
+    deployed = git(tmp_path / "repo", "rev-parse", "--short=12", "HEAD")
+    commit_file(tmp_path / "repo", name, "changed\n")
+    return deployed
+
+
+@pytest.mark.parametrize("name", [
+    "config/dev/app.env", "infra/terraform/services/main.tf", "infra/terraform/services-dev/main.tf",
+])
+def test_changed_settings_stop_an_unattended_run_before_any_change(name, tmp_path):
+    deployed = change_setting(tmp_path, name)
+    result = unattended(tmp_path, label=deployed)
+    assert result.returncode == 1
+    assert name in result.stdout.splitlines()
+    assert "terraform.sh --env dev services apply" in result.stderr and "_SETTINGS=applied" in result.stderr
+    assert changes(tmp_path) == []
+    result = unattended(tmp_path, label=deployed, args="--settings-applied")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert name in result.stdout.splitlines() and changes(tmp_path)
+
+
+def test_other_changes_do_not_stop_an_unattended_run(tmp_path):
+    deployed = change_setting(tmp_path, "config/prod/app.env")
+    result = unattended(tmp_path, label=deployed)
+    assert result.returncode == 0 and "settings" not in result.stdout, result.stdout + result.stderr
+
+
+@pytest.mark.parametrize("label", ["", "abc123", "not a commit", "0123456789ab"])
+def test_an_unknown_deployed_commit_stops_an_unattended_run(label, tmp_path):
+    result = unattended(tmp_path, label=label)
+    assert result.returncode == 1 and "The deployed commit is unknown" in result.stdout
+    assert changes(tmp_path) == []
+    result = unattended(tmp_path, label=label, args="--settings-applied")
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_a_workflow_that_cannot_be_read_is_an_error(tmp_path):
+    result = unattended(tmp_path, args="--settings-applied", LABEL_FAILS="1")
+    assert_stopped(result, "could not read the workflow linkcast-episode-dev")
+    assert changes(tmp_path) == []
+
+
+def test_the_other_modes_read_no_label_before_the_build(tmp_path):
+    for agents in (0, 1):
+        result = cloud(tmp_path, "step_settings; echo passed", agents=agents)
+        assert result.returncode == 0 and result.stdout == "passed\n"
+    assert calls(tmp_path) == []
+
+
+def test_an_unattended_tag_run_neither_asks_nor_stops_on_the_tag(tmp_path):
+    repo, commit = tagged_repo(tmp_path, "config/dev/app.env")
+    result = run(repo, f'UNATTENDED=1; ENVIRONMENT=dev; TAG={TAG}; step_commit; echo "sha=$DEPLOY_SHA"')
+    assert result.stdout == f"sha={commit}\n", result.stderr
+
+
+def test_a_failed_unattended_run_prints_the_end_of_the_last_log(tmp_path):
+    call = f'trap on_exit EXIT; {RELEASE}'
+    result = unattended(tmp_path, call, BUILD_FAILS="1")
+    assert result.returncode == 1
+    lines = result.stderr.splitlines()
+    assert "Last lines of build-linkcast-pipeline.log:" in lines
+    assert lines[-40:] == [str(number) for number in range(11, 51)]
+    assert "Logs kept in" not in result.stderr
+    assert calls(tmp_path, "storage") == []
 
 
 # ------------------------------------------------ the release link

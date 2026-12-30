@@ -4,7 +4,7 @@
 
 This is the runbook of `prod` and of what the two environments share: the modules, the states, [who owns what](#who-owns-what), [Changing the foundations](#changing-the-foundations), [a setting](#changing-a-setting) and [a version](#changing-a-version).
 
-Each environment has a GCP project of its own (#274). Its foundations are described once, in the module `infra/terraform/foundations/`: APIs, buckets, Firestore, BigQuery, Artifact Registry, service accounts and their grants, two secrets with no value, two log exclusions and a budget. It creates no service: the settings of the services and of the workflow, and who may call each service, are a second module, `infra/terraform/services/`, with its own state. `prod` was created with the foundations (#276). `dev` existed before: it was [imported](terraform-dev.md), not created again (#345). A change reaches [`dev` first, then `prod`](#changing-the-foundations). Terraform also creates the site and the domains of [the website](website.md) (#291), in `prod` only.
+Each environment has a GCP project of its own (#274). Its foundations are described once, in the module `infra/terraform/foundations/`: APIs, buckets, Firestore, BigQuery, Artifact Registry, service accounts and their grants, two secrets with no value, two log exclusions, a budget and the release trigger with its account. It creates no service: the settings of the services and of the workflow, and who may call each service, are a second module, `infra/terraform/services/`, with its own state. `prod` was created with the foundations (#276). `dev` existed before: it was [imported](terraform-dev.md), not created again (#345). A change reaches [`dev` first, then `prod`](#changing-the-foundations). Terraform also creates the site and the domains of [the website](website.md) (#291), in `prod` only.
 
 **Only the maintainer runs it**, with `./terraform.sh`, from their own terminal, logged in with `gcloud` as the owner of the project. Sessions only format and validate the code. They never run `terraform.sh`, `plan` or `apply`.
 
@@ -35,7 +35,7 @@ Paste one block at a time, and compare the result before the next. The blocks as
 | `config/prod/gcp.example.env` | Its template |
 | `config/prod/app.env` | The names of the service accounts and of the secrets. Terraform reads them there |
 
-The code is deployed into the services with `deploy.sh` ([prod-deploy.md](prod-deploy.md)).
+The code is deployed into the services with `deploy.sh` ([prod-deploy.md](prod-deploy.md)). The release trigger holds a copy of its step, `foundations/release.sh`: a change of it reaches a project with an `apply` of the foundations.
 
 The credentials are a token of your `gcloud` login, which `terraform.sh` gives to Terraform only. It lasts one hour and is written in no file.
 
@@ -47,7 +47,8 @@ Each environment has two states, in the bucket `<project id>-tfstate` of its own
 |---|---|
 | Variables, account, memory, CPU, instances, concurrency, timeout; variables and account of the workflow | Terraform |
 | Who may call a service (`roles/run.invoker`), IAP on for the page | Terraform |
-| Image of each service, source of the workflow and its label `commit` | `deploy.sh` |
+| Image of each service, source of the workflow and its label `commit` | `deploy.sh`, run by the release trigger or on the Mac |
+| Release trigger of Cloud Build, its account and grants | Terraform |
 | Ingress of the feed and of the entry | `linkcast-ctl start` and `stop` |
 | Who may open the page | `linkcast-ctl user` |
 | OAuth client of IAP, values of the secrets | the maintainer, by hand |
@@ -77,7 +78,7 @@ git switch main && git pull --ff-only
 ./terraform.sh --env prod foundations apply
 ```
 
-Expected: `1 to change`, the cleanup policy of the repository, and nothing else. Type `prod`. Then the services:
+Expected: `1 to change`, the cleanup policy of the repository, the 16 additions of [the release trigger](prod-deploy.md#the-first-time) if they are not applied yet, and nothing else. Type `prod`. Then the services:
 
 ```bash
 cd ~/Dev/LinkCast && ./terraform.sh --env prod services plan
@@ -328,7 +329,7 @@ It changes nothing in the project.
 cd ~/Dev/LinkCast && ./terraform.sh --env prod foundations plan
 ```
 
-Expected: first the id of `prod`, then `Plan: 54 to add, 0 to change, 0 to destroy.` Of these, 8 are [the website](website.md): do its steps 1 and 3 first. **Firebase cannot be removed from a project afterwards.** Look for:
+Expected: first the id of `prod`, then `Plan: 70 to add, 0 to change, 0 to destroy.` Of these, 8 are [the website](website.md): do its steps 1 and 3 first. **Firebase cannot be removed from a project afterwards.** Look for:
 
 - [ ] `0 to destroy`, and nothing to change.
 - [ ] Every `project` is the id of `prod`.
@@ -346,7 +347,7 @@ If a line differs, do not go on.
 cd ~/Dev/LinkCast && ./terraform.sh --env prod foundations apply
 ```
 
-It shows the plan again and asks you to type `prod`. Expected: `Apply complete! Resources: 54 added, 0 changed, 0 destroyed.`
+It shows the plan again and asks you to type `prod`. Expected: `Apply complete! Resources: 70 added, 0 changed, 0 destroyed.`
 
 ### 4. Check that nothing is left to do
 
@@ -413,3 +414,5 @@ The counts in this runbook are for the first run: read each plan.
 ## Changing a version
 
 Terraform and the providers are pinned, and updated by hand with an issue. There are four roots: `infra/terraform/dev`, `prod`, `services-dev` and `services-prod`, each with the version in its `main.tf` and its lock file. The version and the SHA-256 of Terraform are also in `.github/workflows/tests.yml` and step 9 above. Remake the four lock files for both platforms, with `terraform providers lock -platform=darwin_arm64 -platform=linux_amd64` in each folder.
+
+The image of the step of the release trigger is in `infra/terraform/foundations/release.tf`: the `-slim` image of the Google Cloud CLI, pinned by version and digest. It is updated by hand, with an issue, and reaches a project with an `apply` of the foundations.

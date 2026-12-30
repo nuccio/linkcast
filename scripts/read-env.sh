@@ -10,7 +10,7 @@
 
 APP_ENV_NAMES="ENVIRONMENT MOCK_STEPS STEP_MAX_RETRIES STEP_TIMEOUT_SECONDS STEP_RETRY_WAIT_SECONDS
   STEP_MAX_INSTANCES STEP_CONCURRENCY DAILY_EPISODE_LIMIT TTS_VOICE REWRITE_MODEL FEED_TITLE COVER_FILE DIGEST_MAX_ITEMS
-  FEED_TOKEN_SECRET API_SECRET_NAME FEED_SA STEP_SA WORKFLOW_SA ENTRY_SA UI_SA UI_API_SA AGENT_SA"
+  FEED_TOKEN_SECRET API_SECRET_NAME FEED_SA STEP_SA WORKFLOW_SA ENTRY_SA UI_SA UI_API_SA AGENT_SA RELEASE_SA"
 GCP_ENV_NAMES="PROJECT_ID REGION BUCKET_NAME PIPELINE_BUCKET BILLING_ACCOUNT WEBSITE_SITE_ID WEBSITE_DOMAIN WEBSITE_REDIRECT_DOMAINS AGENT_GOOGLE_ACCOUNT TEST_USER UI_DOMAIN FEED_DOMAIN ENTRY_DOMAIN"
 ENV_ERROR=""
 
@@ -93,7 +93,7 @@ read_app_env() {
       REWRITE_MODEL) pattern='^[a-z0-9][a-z0-9.-]{0,63}$' ;;
       # Names of secrets and service accounts (short names, no project id).
       FEED_TOKEN_SECRET | API_SECRET_NAME) pattern='^[a-z][a-z0-9-]{4,98}[a-z0-9]$' hint=" (lower-case letters, digits and hyphens)" ;;
-      FEED_SA | STEP_SA | WORKFLOW_SA | ENTRY_SA | UI_SA | UI_API_SA | AGENT_SA) pattern='^[a-z][a-z0-9-]{4,28}[a-z0-9]$' hint=" (lower-case letters, digits and hyphens)" ;;
+      FEED_SA | STEP_SA | WORKFLOW_SA | ENTRY_SA | UI_SA | UI_API_SA | AGENT_SA | RELEASE_SA) pattern='^[a-z][a-z0-9-]{4,28}[a-z0-9]$' hint=" (lower-case letters, digits and hyphens)" ;;
       *)
         ENV_ERROR="line $number of $file sets $P_NAME, which is not a known variable"
         return 1

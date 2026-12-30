@@ -48,7 +48,7 @@ A service is **closed** only when its ingress is exactly `internal`. Any other v
 
 For `prod`, use `--env prod` (and type `prod` for `stop`). If gcloud fails on one service, the tool names it, still tries the other one and ends with an error: run `status`, then the same command again.
 
-**Deploys.** Run `start` before a deploy with `./deploy.sh`: its checks call the public URLs. Neither a deploy nor a Terraform `apply` changes the ingress, so closed services stay closed.
+**Deploys.** Run `start` before a deploy with `./deploy.sh` or with the release trigger: its checks call the public URLs. Neither a deploy nor a Terraform `apply` changes the ingress, so closed services stay closed.
 
 **Check (acceptance run on `dev`).** After `stop`, from outside the project the feed URL and `POST /links` of the entry are refused, and `status` says `closed` for both; after `start`, both answer again.
 

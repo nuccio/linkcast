@@ -2,6 +2,40 @@
 
 **Only the maintainer runs it**, from their own terminal, in a new Terminal window, logged in with `gcloud` as the owner of the project. Never paste an id or the output of `plan` and `apply` on GitHub or in a session. `./terraform.sh` reads the values of `dev` itself. The modules, the two states, who owns what and `prod` are in [terraform.md](terraform.md).
 
+## `dev`: try the release trigger, once
+
+For #356, after the merge. The trigger `linkcast-release-dev` deploys as the release trigger of `prod` does ([prod-deploy.md](prod-deploy.md#every-release)). A trigger with no repository is documented as possible, but unproven until this trial. **If the `apply` or a run refuses it, stop and report.** The logs of the builds are private: never paste them on GitHub or in a session.
+
+Do it before a session deploys `main` to `dev`: otherwise the run of step 4 does not stop. The checks need the public services open (`./linkcast-ctl.sh status --env dev`).
+
+1. Read the plan:
+
+   ```bash
+   cd ~/Dev/LinkCast && git switch main && git pull --ff-only && ./terraform.sh --env dev foundations plan
+   ```
+
+   Expected: `Plan: 16 to add, 0 to change, 0 to destroy.`
+
+2. Apply, then type `dev`:
+
+   ```bash
+   cd ~/Dev/LinkCast && ./terraform.sh --env dev foundations apply
+   ```
+
+   Expected: `16 added, 0 changed, 0 destroyed`.
+
+3. Ask the session to check that `dev` runs no unmerged branch. If it does, decide whether to go on.
+4. In the console, project of `dev`: **Cloud Build**, **Triggers**, region of the project. Press **Run** on `linkcast-release-dev` with the values as they are, then **Approve** the pending build in **History**. Expected: it **stops** on the settings, listing `config/dev/app.env` or saying that the deployed commit is unknown. Nothing changed.
+5. **Run** again with `_SETTINGS` as `applied`, and **Approve**. Expected: it builds the images, deploys, and says `check ok` for every check.
+6. List the tags:
+
+   ```bash
+   cd ~/Dev/LinkCast && git ls-remote --tags origin 'prod-*'
+   ```
+
+7. **Run** with `_TAG` as the last tag and `_SETTINGS` as `applied`, and **Approve**. Expected: every check `ok`, and `Image tag:` is the commit of the tag.
+8. Tell the session. It deploys `main` again and runs `linkcast-ctl verify --env dev`. Expected: `ok`.
+
 ## `dev`: import the services, once
 
 For #350. Terraform takes over the settings of the 9 services and of the workflow, and who may call each service ([who owns what](terraform.md#who-owns-what)). It imports the services that exist and creates the workflow again: no code, data, address or token changes. `config/dev/gcp.env` must hold `PIPELINE_BUCKET`, and the `UI_DOMAIN`, `FEED_DOMAIN` and `ENTRY_DOMAIN` that the services use today.
@@ -165,7 +199,7 @@ Expected: `No changes.`, with the services closed. The session opens them again.
 
 ## `dev`: import what exists
 
-Once, for #345. `imports.tf` tells Terraform which 16 resources exist already. The 14 APIs and the 15 grants are added: enabling an enabled API, or adding a grant that exists, changes nothing. The budget is new. No data, address, token or connector changes. The account of the worker sessions and its grants stay out of Terraform ([agents-access.md](agents-access.md)).
+Once, for #345. `imports.tf` tells Terraform which 16 resources exist already. The 14 APIs and the 15 grants are added: enabling an enabled API, or adding a grant that exists, changes nothing. The budget and the 16 resources of the release trigger (#356) are new. No data, address, token or connector changes. The account of the worker sessions and its grants stay out of Terraform ([agents-access.md](agents-access.md)).
 
 Paste one block at a time, and compare the result before the next. The blocks assume the checkout is in `~/Dev/LinkCast`.
 
@@ -295,7 +329,7 @@ git switch main && git pull --ff-only
 ./terraform.sh --env dev foundations plan
 ```
 
-Expected: first the id of `dev`. **If it is another project, stop.** Then `Plan: 16 to import, 30 to add, 10 to change, 0 to destroy.` These are the 10 changes, all in place:
+Expected: first the id of `dev`. **If it is another project, stop.** Then `Plan: 16 to import, 46 to add, 10 to change, 0 to destroy.` These are the 10 changes, all in place:
 
 - [ ] `display_name` of five service accounts: `entry`, `feed`, `step`, `ui`, `ui_api`. Only a label.
 - [ ] `filter` of the two log exclusions. The request log one then names only `linkcast-feed-dev`.
@@ -312,7 +346,7 @@ After an `apply` that stopped halfway, the numbers are lower, because the plan h
 cd ~/Dev/LinkCast && ./terraform.sh --env dev foundations apply
 ```
 
-It shows the plan again and asks you to type `dev`. Expected: `Apply complete! Resources: 16 imported, 30 added, 10 changed, 0 destroyed.` If it stops, look up the message in [If the `apply` stops](terraform.md#if-the-apply-stops), then repeat steps 7 and 8. Then:
+It shows the plan again and asks you to type `dev`. Expected: `Apply complete! Resources: 16 imported, 46 added, 10 changed, 0 destroyed.` If it stops, look up the message in [If the `apply` stops](terraform.md#if-the-apply-stops), then repeat steps 7 and 8. Then:
 
 ```bash
 cd ~/Dev/LinkCast && ./terraform.sh --env dev foundations plan
