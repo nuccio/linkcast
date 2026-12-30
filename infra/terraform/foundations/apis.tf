@@ -12,6 +12,7 @@ resource "google_project_service" "api" {
     "iap.googleapis.com",
     "run.googleapis.com",
     "secretmanager.googleapis.com",
+    "speech.googleapis.com",
     "texttospeech.googleapis.com",
     "workflowexecutions.googleapis.com",
     "workflows.googleapis.com",

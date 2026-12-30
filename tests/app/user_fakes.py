@@ -88,11 +88,23 @@ class Query:
         self.store, self.name, self.filters = store, name, filters
 
     def where(self, filter):
-        assert filter.op_string == "=="
-        return Query(self.store, self.name, (*self.filters, (filter.field_path, filter.value)))
+        """``==`` is kept as (field, value); ``>=`` as (field, value, ">=")."""
+        assert filter.op_string in ("==", ">=")
+        added = (filter.field_path, filter.value) + ((">=",) if filter.op_string == ">=" else ())
+        return Query(self.store, self.name, (*self.filters, added))
 
     def select(self, fields):
+        self.store.selects.append((self.name, list(fields)))
         return self
+
+    def matches(self, data):
+        for field, value, *least in self.filters:
+            if least:
+                if data.get(field) is None or data[field] < value:
+                    return False
+            elif data.get(field) != value:
+                return False
+        return True
 
     def stream(self, **options):
         self.store.check(options)
@@ -100,7 +112,7 @@ class Query:
         found = [
             Snapshot(self.store, self.name, id)
             for id, data in sorted(documents.items())
-            if all(data.get(field) == value for field, value in self.filters)
+            if self.matches(data)
         ]
         self.store.queries.append((self.name, self.filters))
         return found
@@ -119,7 +131,7 @@ class FakeFirestore:
 
     def __init__(self, data=None):
         self.data = data or {}
-        self.queries, self.reads, self.down = [], [], False
+        self.queries, self.selects, self.reads, self.down = [], [], [], False
         self.versions = {}
 
     def changed(self, name, id):

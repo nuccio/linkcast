@@ -178,7 +178,7 @@ def test_a_mismatch_revokes_both_logins_and_run_6_is_recorded():
 
 
 def test_speech_to_text_has_its_grant_its_check_and_its_rollback():
-    """``verify`` calls Speech-to-Text (#324): one API and one role."""
+    """``verify`` calls Speech-to-Text (#324): one role; Terraform enables the API (#357)."""
     body = text()
     section = body.split("## Speech-to-Text for verify", 1)[1].split("\n## ", 1)[0]
     enable, check, undo = runbook.bash_blocks(section)
@@ -187,12 +187,11 @@ def test_speech_to_text_has_its_grant_its_check_and_its_rollback():
         # Each block loads the variables by itself, in a subshell.
         assert block.strip().startswith("(") and block.strip().endswith(")")
         assert "set -a; source config/dev/gcp.env; source config/dev/app.env; set +a" in block
-    assert "gcloud services enable speech.googleapis.com" in enable
+    assert "gcloud services enable" not in section and "gcloud services disable" not in section
     assert f"add-iam-policy-binding \"$PROJECT_ID\" {member} --condition=None" in enable
     assert 'gcloud services list --enabled' in check and "config.name=speech.googleapis.com" in check
     assert "bindings.role=roles/speech.client" in check
     assert f"remove-iam-policy-binding \"$PROJECT_ID\" {member} --condition=None" in undo
-    assert "gcloud services disable speech.googleapis.com" in undo
     assert "roles/speech.editor" not in body
     assert f"{member} --condition=None" in body.split("## Stopping and rollback", 1)[1]
     assert "(agents-access.md#speech-to-text-for-verify)" in body.split("4. Storage", 1)[1].split("5. BigQuery", 1)[0]

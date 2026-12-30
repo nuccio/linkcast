@@ -1,4 +1,4 @@
-"""``linkcast-ctl verify --env dev`` (#278, design #283): prove that ``dev`` works.
+"""``linkcast-ctl verify --env dev|prod`` (#278, design #283; ``prod``: #357): prove that it works.
 
 It creates a test user with the mark ``test_user``, sends one article, checks
 the episode as a podcast app would, and removes the user and what they produced.
@@ -7,6 +7,10 @@ episode to Speech-to-Text and compares what it heard with the transcript.
 It deletes only a user with that mark. The creation is ``welcome.create_user``,
 the deletion of a link ``Links.delete`` of the page, the one of the counters
 ``removal.delete_counters``.
+
+``Logs`` is ``FAILED`` only for an error that is ours: of entry or feed, one in a
+request with our user agent; of a step, one when no link of another user was
+updated since the start. Any other error is ``not checked``: others use ``prod``.
 
 It never prints an address, a token, a title, a text, a word heard, a project id
 or a service address: of an unexpected error, only its type.
@@ -20,6 +24,7 @@ import re
 import subprocess
 import time
 import unicodedata
+from collections import Counter
 from dataclasses import dataclass
 from xml.etree import ElementTree
 
@@ -45,6 +50,7 @@ RUN_TIME, RUN_WAIT = 600, 10  # seconds: the limit of a run, the pause between t
 STOP_TIME, STOP_WAIT = 300, 5
 CALL_TIMEOUT = 30  # of one `gcloud workflows executions` call
 LOG_WAIT = 30
+USER_AGENT = "linkcast-verify"  # of our requests: the logs tell them from those of others
 RANGE = (100, 199)
 PODCAST_TRANSCRIPT = "{https://podcastindex.org/namespace/1.0}transcript"
 CUE = re.compile(r"^(\d\d):(\d\d):(\d\d)\.(\d{3}) --> (\d\d):(\d\d):(\d\d)\.(\d{3})", re.MULTILINE)
@@ -72,7 +78,7 @@ clock = time.monotonic
 def http_client():
     import httpx
 
-    return httpx.Client(timeout=60)
+    return httpx.Client(timeout=60, headers={"User-Agent": USER_AGENT})
 
 
 class Failed(Exception):
@@ -92,12 +98,16 @@ class Settings:
     address: str  # TEST_USER, normalized
     entry_url: str
     feed_url: str
-    environment: str = "dev"
+    environment: str
 
 
 def expect(condition, reason: str) -> None:
     if not condition:
         raise Failed(reason)
+
+
+def counts(errors: Counter) -> str:
+    return ", ".join(f"{name}: {count}" for name, count in sorted(errors.items()))
 
 
 def services(environment: str) -> list[str]:
@@ -453,7 +463,9 @@ class Verification:
             expect(status == 401, f"the entry answered {status} to {what}")
         name = self.another_episode()
         if name is None:
-            raise NotChecked("no episode of another user in dev; the other refusals passed")
+            raise NotChecked(
+                f"no episode of another user in {self.settings.environment}; the other refusals passed"
+            )
         for extension in ("mp3", "vtt"):
             address = f"{self.settings.feed_url}/feed/{feed}/episodes/{name}.{extension}"
             status = self.http.request("GET", address).status_code
@@ -547,13 +559,30 @@ class Verification:
             entries = None
         if entries is None:
             raise NotChecked("the logs could not be read")
-        errors: dict[str, int] = {}
+        ours, others, steps = Counter(), Counter(), Counter()
         for entry in entries:
             service = entry["resource"]["labels"]["service_name"]
+            request = entry.get("httpRequest") or {}
+            step = service.startswith("linkcast-step-")
             # The workflow retries a 503 of a step: if the retries fail, Run fails.
-            retried = (
-                service.startswith("linkcast-step-") and (entry.get("httpRequest") or {}).get("status") == 503
-            )
-            if is_error(entry) and not retried:
-                errors[service] = errors.get(service, 0) + 1
-        expect(not errors, ", ".join(f"{name}: {count}" for name, count in sorted(errors.items())))
+            if not is_error(entry) or (step and request.get("status") == 503):
+                continue
+            found = steps if step else ours if request.get("userAgent") == USER_AGENT else others
+            found[service] += 1
+        # A step request is the workflow's: it is ours unless a link of another user moved.
+        if steps:
+            (others if self.others_ran(started) else ours).update(steps)
+        expect(not ours, counts(ours))
+        if others:
+            raise NotChecked(f"may be of other requests: {counts(others)}")
+
+    def others_ran(self, started) -> bool:
+        """Whether a link of another user of the environment was updated since the start."""
+        since = started.replace(microsecond=0)  # as in the query of the logs
+        query = self.database.collection("links").where(
+            filter=self.clients.field_filter("updated", ">=", since)
+        )
+        return any(
+            link.id not in self.seen and link.to_dict().get("environment") == self.settings.environment
+            for link in query.select(["environment", "updated"]).stream()
+        )

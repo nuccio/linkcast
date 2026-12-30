@@ -72,7 +72,7 @@ def test_every_release_applies_the_settings_deploys_checks_and_tags():
     release = text().split("## Every release", 1)[1].split("## Going back", 1)[0]
     order = [
         "./terraform.sh --env prod services plan", "./deploy.sh --env prod\n", "./linkcast-ctl.sh status --env prod",
-        "Castamatic", "Generate release notes", "Publish release",
+        "./linkcast-ctl.sh verify --env prod", "Castamatic", "Generate release notes", "Publish release",
     ]
     positions = [release.index(item) for item in order]
     assert positions == sorted(positions)
@@ -82,7 +82,8 @@ def test_going_back_deploys_a_tag_and_closes():
     back = text().split("## Going back", 1)[1].split("\n## ", 1)[0]
     for item in (
         "git ls-remote --tags origin 'prod-*'", './deploy.sh --env prod --tag "$TAG"', "`applied`",
-        "git switch --detach FETCH_HEAD", "./linkcast-ctl.sh stop --env prod", "changes to the data",
+        "git switch --detach FETCH_HEAD", "git switch main && ./linkcast-ctl.sh verify --env prod",
+        "./linkcast-ctl.sh stop --env prod", "changes to the data",
     ):
         assert item in back, item
 

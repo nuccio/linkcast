@@ -1,4 +1,4 @@
-"""``linkcast-ctl verify --env dev`` (#278, design #283), with fake stores.
+"""``linkcast-ctl verify --env dev|prod`` (#278, design #283; ``prod``: #357), with fake stores.
 
 Nothing here touches the network or the real GCP project: Firestore, the two
 buckets, the entry, ``gcloud`` and the HTTP client are fakes. The feed is served
@@ -9,7 +9,7 @@ import base64
 import json
 import re
 import subprocess
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
 import pytest
@@ -149,7 +149,8 @@ class Response:
 class World:
     """One world: stores, the two public services, ``gcloud`` and the clock."""
 
-    def __init__(self):
+    def __init__(self, env="dev"):
+        self.env, self.uid, self.now = env, users.user_id(env, ADDRESS), NOW
         self.db, self.storage = Database(), Storage()
         self.feed_bucket = self.storage.buckets["feed-b"]
         self.pipeline_bucket = self.storage.buckets["pipe-b"]
@@ -159,18 +160,18 @@ class World:
             (welcome.MP3, mp3(20), {"title": "Welcome", "duration": "20"}),
         ):
             self.put("feed-b", name, data, metadata)
-        add_user(self.db, OTHER, feed_token="other-feed", sending_token="other-send")
+        add_user(self.db, OTHER, env, feed_token="other-feed", sending_token="other-send")
         self.db.data["links"] = {
-            OTHER_LINK: {"environment": "dev", "user": OTHER, "status": "processed", "execution": "old"}
+            OTHER_LINK: {"environment": env, "user": OTHER, "status": "processed", "execution": "old"}
         }
-        self.put("feed-b", f"dev/{OTHER_LINK}.mp3", mp3(5))
-        self.put("feed-b", f"dev/{OTHER_LINK}.vtt", b"WEBVTT\n")
-        self.put("feed-b", "dev/test-episode.mp3", mp3(5))
-        self.db.data["daily_limits"] = {f"{users.user_id('dev', OTHER)}-2026-12-24": {"count": 1}}
+        self.put("feed-b", f"{env}/{OTHER_LINK}.mp3", mp3(5))
+        self.put("feed-b", f"{env}/{OTHER_LINK}.vtt", b"WEBVTT\n")
+        self.put("feed-b", f"{env}/test-episode.mp3", mp3(5))
+        self.db.data["daily_limits"] = {f"{users.user_id(env, OTHER)}-2026-12-24": {"count": 1}}
 
         app = create_app(
-            Config(audio_bucket="feed-b", audio_prefix="dev/", feed_title="LinkCast"),
-            AudioStorage(self.feed_bucket, "dev/"),
+            Config(audio_bucket="feed-b", audio_prefix=f"{env}/", feed_title="LinkCast"),
+            AudioStorage(self.feed_bucket, f"{env}/"),
             self.db,
         )
         self.feed = app.test_client()
@@ -207,7 +208,7 @@ class World:
     def query(self, sql, env, **arrays):
         raise AssertionError("verify runs no query")
 
-    def clients(self, config):
+    def clients(self, config, credentials=None):
         return ctl.Clients(
             storage=self.storage, firestore=self.db, query=self.query, field_filter=field_filter,
             recognition=self.recognition,
@@ -240,7 +241,7 @@ class World:
 
     def entry(self, method, url, headers, body):
         token = headers.get("Authorization", "").removeprefix("Bearer ")
-        user = users.find(self.db, "dev", "sending", token)
+        user = users.find(self.db, self.env, "sending", token)
         if user is None:
             return Response(401)
         if body is None:
@@ -248,12 +249,12 @@ class World:
         assert body == {"url": verify.ARTICLE_URL, "brief": ""}
         self.executions[EXECUTION] = "ACTIVE"
         self.db.data["links"][RUN_LINK] = {
-            "environment": "dev", "user": user.email, "status": "running", "stage": "rewrite",
+            "environment": self.env, "user": user.email, "status": "running", "stage": "rewrite",
             "execution": EXECUTION, "metadata": {}, "url": body["url"],
         }
         self.db.data.setdefault("daily_limits", {})[f"{user.id}-2026-12-24"] = {"count": 1}
         for folder in ("request", "rewrite", "audio"):
-            self.put("pipe-b", f"dev/{folder}/{RUN_LINK}.txt", b"x")
+            self.put("pipe-b", f"{self.env}/{folder}/{RUN_LINK}.txt", b"x")
         return Response(202, dumps({"execution": EXECUTION}))
 
     def finish_run(self):
@@ -268,8 +269,8 @@ class World:
         link.update(status="processed", stage="feed", metadata=dict(self.metadata))
         # No cue covers the final pause (#304).
         transcript = webvtt([(SPOKEN, mp3_seconds(self.audio) - episode.FINAL_PAUSE)])
-        self.put("feed-b", f"dev/{RUN_LINK}.mp3", self.audio, {"title": "Secret title", "duration": "100"})
-        self.put("feed-b", f"dev/{RUN_LINK}.vtt", self.vtt or transcript.encode())
+        self.put("feed-b", f"{self.env}/{RUN_LINK}.mp3", self.audio, {"title": "Secret title", "duration": "100"})
+        self.put("feed-b", f"{self.env}/{RUN_LINK}.vtt", self.vtt or transcript.encode())
         self.executions[EXECUTION] = self.end_state or "SUCCEEDED"
         link.update(self.end_link)
 
@@ -315,7 +316,7 @@ class World:
                 self.failed_describes -= 1
                 return subprocess.CompletedProcess(argv, 1, "", f"ERROR: proj-secret {ADDRESS}")
             execution = argv[4]
-            assert "--workflow=linkcast-episode-dev" in argv
+            assert f"--workflow=linkcast-episode-{self.env}" in argv
             if execution == EXECUTION and self.executions.get(execution) == "ACTIVE" and execution not in self.cancelled:
                 if self.states:
                     out = self.states.pop(0)
@@ -347,20 +348,20 @@ class World:
 
     def main(self, *argv, environ=ENVIRON):
         return ctl.main(
-            list(argv) or ["verify", "--env", "dev"],
+            list(argv) or ["verify", "--env", self.env],
             environ=environ,
             build_clients=self.clients,
             run=self.run,
-            now=lambda: NOW,
+            now=lambda: self.now,
         )
 
     def mine(self):
         """Everything of the test user that is still stored."""
         links = [i for i, d in self.db.data["links"].items() if d.get("user") == ADDRESS]
         files = [n for b in self.storage.buckets.values() for n in b.blobs if RUN_LINK in n]
-        counters = [i for i in self.db.data.get("daily_limits", {}) if i.startswith(UID)]
-        entry = [UID] if UID in self.db.data["users"] else []
-        texts = [i for i in self.db.data.get("section_texts", {}) if i.startswith(UID)]
+        counters = [i for i in self.db.data.get("daily_limits", {}) if i.startswith(self.uid)]
+        entry = [self.uid] if self.uid in self.db.data["users"] else []
+        texts = [i for i in self.db.data.get("section_texts", {}) if i.startswith(self.uid)]
         return links + files + counters + entry + texts
 
 
@@ -377,15 +378,28 @@ def field_filter(field, op, value):
     return Filter(field, op, value)
 
 
-@pytest.fixture
-def world(monkeypatch):
-    w = World()
+def installed(monkeypatch, w):
     monkeypatch.setattr(verify, "http_client", lambda: w)
     monkeypatch.setattr(verify, "sleep", w.sleep)
     monkeypatch.setattr(verify, "clock", lambda: w.time)
+    return w
+
+
+@pytest.fixture
+def world(monkeypatch):
     # In a worker session the tool uses the application default credentials.
     monkeypatch.setitem(ENVIRON, "AGENT_ROLE", "worker")
-    return w
+    return installed(monkeypatch, World())
+
+
+@pytest.fixture(params=["dev", "prod"])
+def env_world(request, monkeypatch):
+    """Each environment; ``prod`` is the maintainer's, with the login of ``gcloud``."""
+    if request.param == "dev":
+        monkeypatch.setitem(ENVIRON, "AGENT_ROLE", "worker")
+    else:
+        monkeypatch.setattr(ctl.GcloudToken, "credentials", lambda self, project: None)
+    return installed(monkeypatch, World(request.param))
 
 
 def lines(out: str) -> dict[str, str]:
@@ -416,7 +430,8 @@ def assert_private_stays_private(text, world):
 # ------------------------------------------------------------------ the good run
 
 
-def test_a_good_run_passes_every_check_and_leaves_nothing(world, capsys):
+def test_a_good_run_passes_every_check_and_leaves_nothing(env_world, capsys):
+    world, env = env_world, env_world.env
     other_before = dict(world.db.data["links"])
     code, result, text = run(world, capsys)
     assert code == 0, text
@@ -426,9 +441,17 @@ def test_a_good_run_passes_every_check_and_leaves_nothing(world, capsys):
         assert value.startswith("ok"), (name, value)
     assert world.mine() == []
     assert set(world.db.data["links"]) == set(other_before)
-    assert f"dev/{OTHER_LINK}.mp3" in world.feed_bucket.blobs
-    assert f"dev/test-episode.mp3" in world.feed_bucket.blobs
+    assert f"{env}/{OTHER_LINK}.mp3" in world.feed_bucket.blobs
+    assert f"{env}/test-episode.mp3" in world.feed_bucket.blobs
     assert len(world.db.data["daily_limits"]) == 1
+    # The services, the workflow and the files are those of the environment.
+    described = [argv[4] for argv in world.gcloud if argv[1:4] == ["run", "services", "describe"]]
+    assert described == [f"linkcast-entry-{env}", f"linkcast-feed-{env}"]
+    workflows = {a for argv in world.gcloud for a in argv if a.startswith("--workflow=")}
+    assert workflows == {f"--workflow=linkcast-episode-{env}"}
+    assert all(name.startswith((f"{env}/", "welcome/")) for name in world.feed_bucket.blobs)
+    # No step error: the links of other users are not read.
+    assert not [s for s in world.db.selects if s == ("links", ["environment", "updated"])]
     assert "What stays" in text and "no end" in text
     assert 30 in world.sleeps
     assert_private_stays_private(text, world)
@@ -463,28 +486,34 @@ def test_a_user_created_in_the_normal_way_has_no_mark():
 # ------------------------------------------------------------------ refusals
 
 
-@pytest.mark.parametrize("role", [None, "worker"], ids=["owner", "worker"])
-def test_prod_is_refused(world, role, capsys):
-    environ = {name: value for name, value in ENVIRON.items() if name != "AGENT_ROLE"}
-    if role:
-        environ["AGENT_ROLE"] = role
-    try:
-        code = world.main("verify", "--env", "prod", environ=environ)
-    except SystemExit as stop:
-        code = stop.code
-    assert code == 2
+def test_a_worker_session_never_verifies_prod(monkeypatch, capsys):
+    world = installed(monkeypatch, World("prod"))
+    built = []
+    world.clients = lambda *args, **kwargs: built.append(1)
+    assert world.main(environ={**ENVIRON, "AGENT_ROLE": "worker"}) == 2
+    assert world.gcloud == [] and world.requests == [] and built == []
+    assert "prod" in capsys.readouterr().err
+
+
+def test_an_unknown_environment_is_a_wrong_argument(world):
+    with pytest.raises(SystemExit) as stop:
+        world.main("verify", "--env", "test")
+    assert stop.value.code == 2
     assert world.gcloud == [] and world.requests == []
 
 
-def test_a_missing_or_invalid_test_user_stops_with_code_2(world, capsys):
+def test_a_missing_or_invalid_test_user_stops_with_code_2(env_world, capsys):
+    world = env_world
     for value in ("", "not an address"):
-        assert world.main(environ={**ENVIRON, "AGENT_ROLE": "w", "TEST_USER": value}) == 2
+        assert world.main(environ={**ENVIRON, "TEST_USER": value}) == 2
     assert world.requests == [] and world.db.data["links"].keys() == {OTHER_LINK}
+    assert_private_stays_private("".join(capsys.readouterr()), world)
 
 
-def test_a_user_without_the_mark_is_left_alone(world, capsys):
-    add_user(world.db, ADDRESS, feed_token="real", sending_token="real2")
-    world.db.data["links"]["20261201-100000-cccccc"] = {"environment": "dev", "user": ADDRESS}
+def test_a_user_without_the_mark_is_left_alone(env_world, capsys):
+    world = env_world
+    add_user(world.db, ADDRESS, world.env, feed_token="real", sending_token="real2")
+    world.db.data["links"]["20261201-100000-cccccc"] = {"environment": world.env, "user": ADDRESS}
     before = json.dumps(world.db.data, default=str, sort_keys=True)
     objects = [set(b.blobs) for b in world.storage.buckets.values()]
     code, result, text = run(world, capsys)
@@ -510,11 +539,14 @@ def test_the_mark_gone_before_the_last_deletion_keeps_the_entry(world, capsys, m
     assert result["Removal"].startswith("FAILED")
 
 
-def test_a_closed_service_stops_before_anything_is_created(world, capsys):
+def test_a_closed_service_stops_before_anything_is_created(env_world, capsys):
+    world = env_world
     world.ingress = "internal"
     code, result, text = run(world, capsys)
-    assert code == 1 and "linkcast-ctl start" in text
-    assert world.requests == [] and UID not in world.db.data["users"]
+    assert code == 1 and f"linkcast-ctl start --env {world.env}" in text
+    assert world.requests == [] and world.uid not in world.db.data["users"]
+    assert [argv[1:4] for argv in world.gcloud if argv[1] != "auth"] == [["run", "services", "describe"]]
+    assert_private_stays_private(text, world)
 
 
 # ------------------------------------------------------------------ the checks
@@ -822,11 +854,12 @@ def test_access_check_fails_on_a_token_of_the_other_kind(world, capsys, service,
     assert result["Access"] == f"FAILED ({line})"
 
 
-def test_access_without_an_episode_of_another_user_is_not_checked(world, capsys):
+def test_access_without_an_episode_of_another_user_is_not_checked(env_world, capsys):
+    world = env_world
     del world.db.data["links"][OTHER_LINK]
     code, result, _ = run(world, capsys)
     assert code == 0
-    assert result["Access"] == "not checked (no episode of another user in dev; the other refusals passed)"
+    assert result["Access"] == f"not checked (no episode of another user in {world.env}; the other refusals passed)"
 
 
 # ------------------------------------------------------------------ the voice (#324)
@@ -1026,16 +1059,17 @@ def test_an_execution_that_does_not_stop_keeps_everything(world, capsys):
     assert UID in world.db.data["users"] and RUN_LINK in world.db.data["links"]
 
 
-def test_the_next_run_removes_what_an_interrupted_one_left(world, capsys):
-    add_user(world.db, ADDRESS, feed_token="old-f", sending_token="old-s", test_user=True)
+def test_the_next_run_removes_what_an_interrupted_one_left(env_world, capsys):
+    world = env_world
+    add_user(world.db, ADDRESS, world.env, feed_token="old-f", sending_token="old-s", test_user=True)
     old = "20261223-100000-bbbbbb"
     world.db.data["links"][old] = {
-        "environment": "dev", "user": ADDRESS, "status": "running", "execution": "exec-old",
+        "environment": world.env, "user": ADDRESS, "status": "running", "execution": "exec-old",
     }
     world.executions["exec-old"] = "ACTIVE"
-    world.put("feed-b", f"dev/{old}.mp3", mp3(5))
-    world.put("pipe-b", f"dev/audio/{old}.mp3", b"x")
-    world.db.data["daily_limits"][f"{UID}-2026-12-23"] = {"count": 1}
+    world.put("feed-b", f"{world.env}/{old}.mp3", mp3(5))
+    world.put("pipe-b", f"{world.env}/audio/{old}.mp3", b"x")
+    world.db.data["daily_limits"][f"{world.uid}-2026-12-23"] = {"count": 1}
     code, result, text = run(world, capsys)
     assert code == 0, text
     assert world.cancelled == ["exec-old"]
@@ -1043,13 +1077,14 @@ def test_the_next_run_removes_what_an_interrupted_one_left(world, capsys):
     assert world.mine() == []
 
 
-def test_the_files_and_links_of_another_user_are_never_deleted(world, capsys):
-    world.put("pipe-b", f"dev/audio/{OTHER_LINK}.mp3", b"x")
+def test_the_files_and_links_of_another_user_are_never_deleted(env_world, capsys):
+    world, env = env_world, env_world.env
+    world.put("pipe-b", f"{env}/audio/{OTHER_LINK}.mp3", b"x")
     run(world, capsys)
     assert OTHER_LINK in world.db.data["links"]
-    assert f"dev/{OTHER_LINK}.mp3" in world.feed_bucket.blobs
-    assert f"dev/audio/{OTHER_LINK}.mp3" in world.pipeline_bucket.blobs
-    assert users.user_id("dev", OTHER) in world.db.data["users"]
+    assert f"{env}/{OTHER_LINK}.mp3" in world.feed_bucket.blobs
+    assert f"{env}/audio/{OTHER_LINK}.mp3" in world.pipeline_bucket.blobs
+    assert users.user_id(env, OTHER) in world.db.data["users"]
 
 
 def test_a_removal_that_leaves_something_is_failed(world, capsys, monkeypatch):
@@ -1122,45 +1157,147 @@ def test_an_entry_that_changed_after_the_last_read_is_not_deleted(world, capsys)
 # ------------------------------------------------------------------ logs
 
 
-def log(service, severity="ERROR", text="", status=None):
+def log(service, severity="ERROR", text="", status=None, agent=None):
     entry = {"severity": severity, "resource": {"labels": {"service_name": service}}, "textPayload": text}
-    if status:
-        entry["httpRequest"] = {"status": status}
+    if status or agent:
+        entry["httpRequest"] = {key: value for key, value in (("status", status), ("userAgent", agent)) if value}
     return entry
 
 
+OURS = "linkcast-verify"
+MAYBE = "not checked (may be of other requests: {})"
+
+
 @pytest.mark.parametrize(
-    "entry,counted",
+    "entry,line",
     [
-        (log("linkcast-feed-dev", "WARNING", "", 404), False),
-        (log("linkcast-entry-dev", "WARNING", "", 401), False),
-        (log("linkcast-step-audio-dev", "ERROR", "", 503), False),
-        (log("linkcast-step-audio-dev", "ERROR", "", 500), True),
-        (log("linkcast-feed-dev", "ERROR", "", 503), True),
-        (log("linkcast-feed-dev", "DEFAULT", "ERROR error route=feed exception=X"), True),
-        (log("linkcast-entry-dev", "DEFAULT", "Traceback (most recent call last):"), True),
-        (log("linkcast-step-mp3-dev", "DEFAULT", "2026 [ERROR] worker"), True),
+        (log("linkcast-feed-dev", "WARNING", "", 404), "ok"),
+        (log("linkcast-entry-dev", "WARNING", "", 401, OURS), "ok"),
+        (log("linkcast-step-audio-dev", "ERROR", "", 503), "ok"),
+        (log("linkcast-step-audio-dev", "ERROR", "", 500), "FAILED (linkcast-step-audio-dev: 1)"),
+        (log("linkcast-feed-dev", "ERROR", "", 503, OURS), "FAILED (linkcast-feed-dev: 1)"),
+        (log("linkcast-entry-dev", "ERROR", "", 500, OURS), "FAILED (linkcast-entry-dev: 1)"),
+        (log("linkcast-feed-dev", "ERROR", "", 500, "Castamatic"), MAYBE.format("linkcast-feed-dev: 1")),
+        (log("linkcast-entry-dev", "ERROR", "", 500), MAYBE.format("linkcast-entry-dev: 1")),
+        (log("linkcast-feed-dev", "DEFAULT", "ERROR error route=feed exception=X"), MAYBE.format("linkcast-feed-dev: 1")),
+        (log("linkcast-entry-dev", "DEFAULT", "Traceback (most recent call last):"), MAYBE.format("linkcast-entry-dev: 1")),
+        (log("linkcast-step-mp3-dev", "DEFAULT", "2026 [ERROR] worker"), "FAILED (linkcast-step-mp3-dev: 1)"),
     ],
 )
-def test_which_log_entries_are_errors(world, capsys, entry, counted):
+def test_which_log_entries_are_errors(world, capsys, entry, line):
     world.logs = [entry]
+    code, result, text = run(world, capsys)
+    assert result["Logs"] == line, text
+    assert code == (1 if line.startswith("FAILED") else 0)
+
+
+def other_link(world, updated, environment=None, user=OTHER):
+    world.db.data["links"]["20261224-115900-dddddd"] = {
+        "environment": environment or world.env, "user": user, "updated": updated,
+    }
+
+
+@pytest.mark.parametrize(
+    "updated,environment,line",
+    [
+        (None, None, "FAILED (linkcast-step-audio-{env}: 1)"),
+        (timedelta(seconds=40), None, MAYBE.format("linkcast-step-audio-{env}: 1")),
+        (timedelta(0), None, MAYBE.format("linkcast-step-audio-{env}: 1")),
+        (-timedelta(seconds=1), None, "FAILED (linkcast-step-audio-{env}: 1)"),
+        (timedelta(seconds=40), "another", "FAILED (linkcast-step-audio-{env}: 1)"),
+    ],
+    ids=["no other link", "updated since", "updated at the start", "updated before", "other environment"],
+)
+def test_a_step_error_is_ours_unless_another_link_moved(env_world, capsys, updated, environment, line):
+    world, env = env_world, env_world.env
+    if updated is not None:
+        other = {"dev": "prod", "prod": "dev"}[env] if environment else None
+        other_link(world, NOW + updated, other)
+    world.logs = [log(f"linkcast-step-audio-{env}", status=500), log(f"linkcast-step-mp3-{env}", status=503)]
+    code, result, text = run(world, capsys)
+    assert result["Logs"] == line.format(env=env), text
+    assert code == (1 if line.startswith("FAILED") else 0)
+    assert ("links", ["environment", "updated"]) in world.db.selects
+    assert ("links", (("updated", NOW, ">="),)) in world.db.queries
+    assert_private_stays_private(text, world)
+
+
+def test_the_start_is_cut_to_the_second_as_in_the_log_query(world, capsys):
+    world.now = NOW.replace(microsecond=500_000)
+    other_link(world, NOW.replace(microsecond=200_000))
+    world.logs = [log("linkcast-step-audio-dev", status=500)]
+    _, result, _ = run(world, capsys)
+    assert result["Logs"] == MAYBE.format("linkcast-step-audio-dev: 1")
+
+
+def test_a_link_of_the_test_user_is_not_a_link_of_another_user(world, capsys):
+    world.hang, world.cancel_ends = True, False  # nothing is deleted: the link stays
+    original = world.entry
+
+    def entry(*args):
+        response = original(*args)
+        if RUN_LINK in world.db.data["links"]:
+            world.db.data["links"][RUN_LINK]["updated"] = NOW
+        return response
+
+    world.entry = entry
+    world.logs = [log("linkcast-step-audio-dev", status=500)]
+    _, result, _ = run(world, capsys)
+    assert RUN_LINK in world.db.data["links"]
+    assert result["Logs"] == "FAILED (linkcast-step-audio-dev: 1)"
+
+
+@pytest.mark.parametrize(
+    "moved,line",
+    [
+        (False, "FAILED (linkcast-feed-{env}: 1, linkcast-step-audio-{env}: 2)"),
+        (True, "FAILED (linkcast-feed-{env}: 1)"),
+    ],
+    ids=["no other link", "another link moved"],
+)
+def test_only_our_errors_are_failed_when_both_are_there(env_world, capsys, moved, line):
+    world, env = env_world, env_world.env
+    if moved:
+        other_link(world, NOW)
+    world.logs = [
+        log(f"linkcast-feed-{env}", status=500, agent=OURS),
+        log(f"linkcast-feed-{env}", status=500, agent="Castamatic"),
+        log(f"linkcast-entry-{env}", status=500),
+        log(f"linkcast-step-audio-{env}", status=500),
+        log(f"linkcast-step-audio-{env}", status=500),
+    ]
     code, result, _ = run(world, capsys)
-    if counted:
-        assert code == 1 and result["Logs"] == f"FAILED ({entry['resource']['labels']['service_name']}: 1)"
-    else:
-        assert code == 0 and result["Logs"] == "ok"
+    assert code == 1
+    assert result["Logs"] == line.format(env=env)
 
 
-def test_the_log_read_covers_the_seven_services_of_the_run(world, capsys):
-    run(world, capsys)
+def test_the_requests_carry_the_user_agent_of_verify():
+    with verify.http_client() as client:
+        assert client.headers["User-Agent"] == OURS
+
+
+@pytest.mark.parametrize("env", ["dev", "prod"])
+def test_the_log_read_covers_the_seven_services_of_the_run(env, monkeypatch, capsys):
+    monkeypatch.setattr(ctl.GcloudToken, "credentials", lambda self, project: None)
+    world = installed(monkeypatch, World(env))
+    assert world.main(environ={k: v for k, v in ENVIRON.items() if k != "AGENT_ROLE"}) == 0
     argv = next(a for a in world.gcloud if a[1:3] == ["logging", "read"])
     query = argv[3]
-    names = ["linkcast-entry-dev", "linkcast-feed-dev"] + [
-        f"linkcast-step-{step}-dev" for step in ("extraction", "rewrite", "audio", "mp3", "feed")
+    names = [f"linkcast-entry-{env}", f"linkcast-feed-{env}"] + [
+        f"linkcast-step-{step}-{env}" for step in ("extraction", "rewrite", "audio", "mp3", "feed")
     ]
-    for name in names:
-        assert name in query
-    assert "linkcast-ui" not in query and "severity>=ERROR" in query and "2026-12-24T12:00:00" in query
+    assert re.findall(r'"(linkcast-[^"]+)"', query) == names
+    assert "severity>=ERROR" in query and "2026-12-24T12:00:00" in query
+
+
+def test_a_failed_check_exits_with_1_and_prints_nothing_private(env_world, capsys):
+    world = env_world
+    world.fail_run = ("rewrite", "HTTP 503")
+    code, result, text = run(world, capsys)
+    assert code == 1
+    assert result["Run"] == "FAILED (rewrite: HTTP 503)"
+    assert world.mine() == []
+    assert_private_stays_private(text, world)
 
 
 def test_logs_that_cannot_be_read_are_not_checked(world, capsys):
