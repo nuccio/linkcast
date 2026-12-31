@@ -317,7 +317,7 @@ gcloud services list --enabled --project "$PROJECT_ID" --format="value(config.na
 
 Expected: the 14 of step 3, `cloudresourcemanager`, `cloudbilling`, and those that Google enables by default or as dependencies (such as `logging`, `storage` or `serviceusage`).
 
-The grants of `AGENT_SA` on the buckets are expected: they belong to [agents-access.md](agents-access.md). `roles/cloudtranslate.user` and `translate.googleapis.com` are known leftovers ([Removed steps](pipeline.md#removed-steps-optional-removal)). Remove any other extra with its runbook, or note it with its reason. A missing grant is added by the `apply`.
+The grants of `AGENT_SA` on the buckets are expected: they belong to [agents-access.md](agents-access.md). Remove any other extra with its runbook, or note it with its reason. A missing grant is added by the `apply`.
 
 ### 7. Read the plan
 

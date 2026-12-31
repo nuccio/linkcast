@@ -64,28 +64,6 @@ Expected: an entry in `access` for the workflow account with role `WRITER` (or `
 
 Terraform also grants who may call each service ("Pipeline 7").
 
-### Removed steps (optional removal)
-
-The pipeline no longer uses Cloud Translation: the rewrite step replaced it (#177). A project that still has the old service, its grant or the API can remove them, once, after the loading line; leaving them costs nothing but clutter:
-
-```bash
-gcloud run services delete linkcast-step-translation-dev --region="$REGION" --quiet
-gcloud projects remove-iam-policy-binding "$PROJECT_ID" \
-  --member="serviceAccount:${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com" \
-  --role="roles/cloudtranslate.user" --condition=None
-gcloud services disable translate.googleapis.com
-```
-
-Expected: the service deleted, the project policy without the Cloud Translation binding for the step account, the API disabled. The old files `translation/<link id>.txt` in the pipeline bucket stay until you reset the environment (`work`, [ctl.md](ctl.md)).
-
-The service of the removed abstract step may be in the project too, unused:
-
-```bash
-gcloud run services delete linkcast-step-abstract-dev --region="$REGION" --quiet
-```
-
-Expected: the service deleted. The old files `abstract/<link id>.txt` also stay until that reset.
-
 ## Pipeline 5: The API secret (#3)
 
 The entry is public and checks the token of the user by its hash in Firestore ([users.md](users.md)): it reads no secret. The secret `API_SECRET_NAME`, one per environment, holds the maintainer's sending service token, which no service reads: the local file of `send-link.sh` holds its value ([digest-sender.md](digest-sender.md)). Terraform creates it empty, with automatic replication ([terraform-dev.md](terraform-dev.md)): `./linkcast-ctl.sh user add --service-tokens` writes its first version.
@@ -155,7 +133,6 @@ Only if you want to remove the pipeline. Terraform manages the services, the wor
 for step in extraction rewrite audio mp3 feed; do
   gcloud run services delete "linkcast-step-$step-dev" --region="$REGION" --quiet
 done
-gcloud run services delete linkcast-step-abstract-dev --region="$REGION" --quiet
 gcloud run services delete linkcast-entry-dev --region="$REGION" --quiet
 gcloud workflows delete linkcast-episode-dev --location="$REGION" --quiet
 bq rm -r -f --dataset "${PROJECT_ID}:linkcast"
@@ -173,4 +150,4 @@ gcloud iam service-accounts delete "${WORKFLOW_SA}@${PROJECT_ID}.iam.gserviceacc
 gcloud iam service-accounts delete "${STEP_SA}@${PROJECT_ID}.iam.gserviceaccount.com" --quiet
 ```
 
-The Firestore documents of the collection `links` are deleted from the console. The images are in the repository `linkcast` of [setup.md](setup.md). For what a deploy from source left, see [agents-access.md](agents-access.md#leftovers-of-the-source-deploy). If the project still has Cloud Translation, remove it as in "Removed steps" of "Pipeline 4".
+The Firestore documents of the collection `links` are deleted from the console. The images are in the repository `linkcast` of [setup.md](setup.md). For what a deploy from source left, see [agents-access.md](agents-access.md#leftovers-of-the-source-deploy).
