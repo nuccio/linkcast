@@ -338,16 +338,11 @@ Expected: one variable of `linkcast-feed-dev` changes. Run the cover check of st
 
 ## Teardown
 
-If the project is abandoned, remove every resource of this runbook. Start with Cloud Build, which `deploy.sh` uses: disable the API and delete the bucket that a build may have left. The first line prints an error if one of the variables is empty (for example after skipping the loading line). In an interactive shell it does not stop the lines pasted after it, so if you see the error, stop, run the loading line and start again; the `:?` in the bucket address then refuses an empty name as well:
+If the project is abandoned, remove every resource of this runbook. The first line prints an error if one of the variables is empty (for example after skipping the loading line). In an interactive shell it does not stop the lines pasted after it: if you see the error, stop, run the loading line and start again.
 
 ```bash
 : "${PROJECT_ID:?}" "${REGION:?}" "${BUCKET_NAME:?}"
-gcloud services disable cloudbuild.googleapis.com
-gcloud storage rm --recursive "gs://${PROJECT_ID:?}_cloudbuild"
-gcloud storage ls | grep _cloudbuild
 ```
-
-The `grep` should print nothing: if it prints a bucket (recent gcloud versions may name it `<project id>_<region>_cloudbuild`), delete that one too. If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
 
 Terraform manages the bucket, Firestore, the secret, the repository, the account, the grants, the exclusions, the budget, the services, the release trigger and its account. **Leave Terraform first, both states** ("Going back" in [terraform-dev.md](terraform-dev.md#c-going-back)), or the next `apply` creates them again.
 
@@ -365,6 +360,19 @@ gcloud iam service-accounts delete "${FEED_SA}@${PROJECT_ID}.iam.gserviceaccount
 ```
 
 Then in the console: delete the Logging exclusions `linkcast-request-log` and `linkcast-ui-address` from the `_Default` sink, delete the budget `LinkCast dev`, delete the release trigger `linkcast-release-dev` and the service account `RELEASE_SA`, and optionally disable the APIs of the foundations. The `delete` commands ask for confirmation; `gcloud storage rm` does not, so read the bucket name before you press Enter. The bucket and secret bindings disappear with the bucket and the secret.
+
+Then Cloud Build, which holds the trigger: disable the API and delete the buckets that a build may have left. A command for a bucket that does not exist prints an error, which is fine:
+
+```bash
+NUMBER=$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')
+gcloud services disable cloudbuild.googleapis.com
+gcloud storage rm --recursive "gs://${PROJECT_ID:?}_cloudbuild"
+gcloud storage rm --recursive "gs://${PROJECT_ID:?}_${REGION:?}_cloudbuild"
+gcloud storage rm --recursive "gs://${NUMBER:?}-${REGION:?}-cloudbuild-logs"
+gcloud storage ls | grep cloudbuild
+```
+
+The `grep` should print nothing. If gcloud refuses to disable the API because another service depends on it, check what depends on it before using `--force`, which also disables the services that depend on it.
 
 At the end, delete the local files that held the real values:
 

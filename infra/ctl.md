@@ -18,7 +18,7 @@ If the file was created with `gcloud auth login --update-adc`, revoking it may a
 
 ## Opening and closing the public services
 
-`stop` closes the two public services of one environment, the entry function `linkcast-entry-<env>` and the feed service `linkcast-feed-<env>`, by setting their ingress to `internal`: the podcast app can no longer refresh the feed and `scripts/send-link.sh` gets an error. `start` sets the ingress back to `all`. `status` shows, for each of the two, open or closed, its URL and the revisions serving traffic. They use `gcloud run services update --ingress=...` and `gcloud run services describe`; they never touch the steps or the workflow, nor the other environment. Cloud Run already scales to zero: this is about the open public addresses, not cost.
+`stop` closes the two public services of one environment, the entry function `linkcast-entry-<env>` and the feed service `linkcast-feed-<env>`, by setting their ingress to `internal`: the podcast app can no longer refresh the feed and `scripts/send-link.sh` gets an error. The web page stays open behind IAP, but it cannot add or retry a link: both go through the entry. `start` sets the ingress back to `all`. `status` shows, for each of the two, open or closed, its URL and the revisions serving traffic. They use `gcloud run services update --ingress=...` and `gcloud run services describe`; they never touch the steps or the workflow, nor the other environment. Cloud Run already scales to zero: this is about the open public addresses, not cost.
 
 A service is **closed** only when its ingress is exactly `internal`. Any other value, or one that cannot be read, counts as open; `reset` uses the same rule.
 
