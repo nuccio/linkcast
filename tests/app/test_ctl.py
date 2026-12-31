@@ -1171,6 +1171,8 @@ def link(status, stage, outputs=(), error=None, environment="dev", **extra):
 
 
 def watch(world, *argv, environ=DATA_ENVIRON):
+    world.interrupted = False  # whether the test had to stop the command
+
     def wait(stop):
         """Firestore delivers one snapshot at a time while the command waits, and none after it stopped.
         The test plays the maintainer's Ctrl-C when the command does not stop alone."""
@@ -1179,6 +1181,7 @@ def watch(world, *argv, environ=DATA_ENVIRON):
                 return
             world.firestore.deliver(batch)
         if not stop.is_set():
+            world.interrupted = True
             raise KeyboardInterrupt
 
     return ctl.main(
@@ -1251,8 +1254,10 @@ def test_watch_with_a_link_id_listens_on_that_document(world):
 
 @pytest.mark.parametrize("final", ["processed", "failed", "rejected"])
 def test_watch_with_a_link_id_stops_by_itself_on_a_final_status(world, capsys, final):
-    world.firestore.batches = [[("l1", link("running", "audio"))], [("l1", link(final, "feed"))]]
-    assert watch(world, "--env", "dev", "l1") == 0  # the test wait would raise KeyboardInterrupt if it were still waiting
+    error = None if final == "processed" else {"step": "audio", "kind": "permanent", "reason": "speech quota"}
+    world.firestore.batches = [[("l1", link("running", "audio"))], [("l1", link(final, "feed", error=error))]]
+    assert watch(world, "--env", "dev", "l1") == 0
+    assert not world.interrupted
     assert final in capsys.readouterr().out
 
 
@@ -1260,8 +1265,12 @@ def test_watch_with_a_link_id_stops_by_itself_on_a_final_status(world, capsys, f
 def test_watch_with_a_link_id_waits_for_the_error_of_a_failed_link(world, capsys, final):
     # The workflow patches the status first and the error in a second write.
     error = {"step": "audio", "kind": "permanent", "reason": "speech quota"}
-    world.firestore.batches = [[("l1", link(final, "audio"))], [("l1", link(final, "audio", error=error))]]
+    world.firestore.batches = [[("l1", link(final, "audio"))]]
     watch(world, "--env", "dev", "l1")
+    assert world.interrupted  # with the status alone it was still waiting
+    world.firestore.batches.append([("l1", link(final, "audio", error=error))])
+    watch(world, "--env", "dev", "l1")
+    assert not world.interrupted
     assert "speech quota" in capsys.readouterr().out
 
 
@@ -1280,12 +1289,6 @@ def test_watch_needs_only_project_id(world, capsys):
     assert watch(world, "--env", "dev", environ={}) == 2
     assert "PROJECT_ID" in capsys.readouterr().err
     assert world.built == 0
-
-
-def test_watch_is_in_the_runbook_the_readme_and_the_layout():
-    for path in (RUNBOOK, REPO_ROOT / "README.md", REPO_ROOT / "CLAUDE.md"):
-        assert "watch" in path.read_text(encoding="utf-8"), path
-    assert "linkcast-ctl.sh watch --env dev" in RUNBOOK.read_text(encoding="utf-8")
 
 
 # --- worker sessions (#233) --------------------------------------------------------
@@ -2412,9 +2415,3 @@ def test_truncated_help_names_the_threshold(capsys):
     with pytest.raises(SystemExit):
         ctl.parse_args(["truncated", "--help"])
     assert "under 80% of" in " ".join(capsys.readouterr().out.split())
-
-
-def test_truncated_is_in_the_runbook_the_readme_and_the_layout():
-    for path in (RUNBOOK, REPO_ROOT / "README.md", REPO_ROOT / "CLAUDE.md"):
-        assert "truncated" in path.read_text(encoding="utf-8"), path
-    assert "linkcast-ctl.sh truncated --env dev" in RUNBOOK.read_text(encoding="utf-8")

@@ -316,6 +316,9 @@ def test_an_empty_list_is_page_1_of_1():
         (400, {"error": "x"}, (400, "invalid_url")),
         (429, {"error": "daily limit of 50 links reached"}, (429, "daily_limit")),
         (429, {}, (503, "unavailable")),
+        (429, {"error": "daily limit of 50 links reached today"}, (503, "unavailable")),
+        (429, {"error": "not the daily limit of 50 links reached"}, (503, "unavailable")),
+        (404, {"error": "link not found"}, (503, "unavailable")),
         (503, {}, (503, "unavailable")),
         (401, {}, (503, "unavailable")),
         (None, None, (503, "unavailable")),
@@ -475,6 +478,8 @@ def test_it_refuses_to_start_without_its_configuration():
     del environ["IAP_AUDIENCE"]
     with pytest.raises(RuntimeError, match="IAP_AUDIENCE"):
         backend.Config.from_env(environ)
+    with pytest.raises(RuntimeError, match="ENVIRONMENT"):
+        backend.Config.from_env({name: "1" for name in backend.REQUIRED} | {"ENVIRONMENT": "test"})
     assert "API_SECRET" not in backend.REQUIRED
 
 

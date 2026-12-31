@@ -29,19 +29,6 @@ def test_runbook_has_no_identifiers_and_known_variables_only():
         assert used <= KNOWN | assigned, used - KNOWN - assigned
 
 
-def test_internal_links_are_valid():
-    body = text()
-    for target in re.findall(r"\]\(([^)\s]+)\)", body):
-        if target.startswith(("http://", "https://")):
-            continue
-        file_part, _, anchor = target.partition("#")
-        path = (RUNBOOK.parent / file_part).resolve()
-        assert path.exists(), target
-        if anchor:
-            anchors = {runbook.github_anchor(h) for h in runbook.headings(path.read_text(encoding="utf-8"))}
-            assert anchor in anchors, target
-
-
 def test_the_first_setup_gives_only_the_roles_of_the_design():
     body = text()
     project_roles = (

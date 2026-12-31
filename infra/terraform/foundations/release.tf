@@ -1,7 +1,7 @@
 # The release with one click (#356): a manual Cloud Build trigger that waits for
 # the maintainer's approval, and the account its build runs as. The build has no
 # connected repository: its step (release.sh) clones the public one and runs
-# deploy.sh. The account is not an entry of local.accounts, which dev imports.
+# deploy.sh. The account is not an entry of local.accounts, which holds the six runtime accounts.
 
 resource "google_service_account" "release" {
   project      = var.project_id

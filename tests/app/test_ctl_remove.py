@@ -359,6 +359,15 @@ def test_the_maintainer_is_never_removed(world, flag, capsys):
     assert world.state() == before and not world.prompts
 
 
+@pytest.mark.parametrize("field", ["service_feed_token", "service_sending_token"])
+def test_one_service_token_is_enough_to_never_remove_the_entry(world, field, capsys):
+    world.entry()[field] = "hash"
+    before = world.state()
+    assert world.remove("--all") == 1
+    assert "this is the maintainer, who is never removed" in capsys.readouterr().err
+    assert world.state() == before and not world.prompts
+
+
 def test_a_dry_run_tells_the_maintainer_apart(world, capsys):
     """infra/prod-deploy.md, step 6, relies on it (#288): refused, and nothing is written."""
     before = world.state()
@@ -375,6 +384,9 @@ def test_dry_run_shows_the_counts_and_changes_nothing(world, flag, capsys):
     assert world.state() == before and not world.prompts and not world.writes
     assert "can open the page" in out
     assert "state: active" in out
+    labels = ["would be deleted:", "stays stored:"]
+    said, other = labels if flag == "--all" else labels[::-1]
+    assert said in out and other not in out
     for line in ("links: 2", "episodes: 2", "transcripts: 2", "rows of the run history: 2"):
         assert line in out
     assert "email" not in out.lower().replace(ADDRESS, "")
@@ -716,8 +728,8 @@ def test_no_other_member_of_the_policy_is_printed(world, capsys):
 @pytest.mark.parametrize("extra, said", [
     ("group:team@example.com", "a group"),
     ("domain:example.com", "a domain"),
-    ("allAuthenticatedUsers", "everybody"),
-    ("allUsers", "everybody"),
+    ("allAuthenticatedUsers", "an entry for everybody"),
+    ("allUsers", "an entry for everybody"),
 ])
 @pytest.mark.parametrize("flag", ["--access-only", "--all"])
 def test_an_account_admitted_another_way_is_revoked_and_nothing_is_deleted(world, flag, extra, said, capsys):
@@ -725,7 +737,7 @@ def test_an_account_admitted_another_way_is_revoked_and_nothing_is_deleted(world
     before = world.state()
     assert world.remove(flag) == 1
     captured = capsys.readouterr()
-    assert said in captured.out + captured.err
+    assert f"it may also get in through {said}, which this command cannot remove" in captured.out
     assert world.entry()["state"] == "revoked"
     data, buckets, rows, members = world.state()
     assert (data["links"], buckets, rows) == (before[0]["links"], before[1], before[2])

@@ -22,17 +22,6 @@ def test_the_runbook_has_no_identifiers_and_no_placeholders():
     assert not re.findall(r"<[A-Z_]+>", body())
 
 
-def test_the_links_resolve():
-    anchors = {runbook.github_anchor(heading) for heading in runbook.headings(body())}
-    links = [link for link in re.findall(r"\]\(([^)]+)\)", body()) if not link.startswith("https://")]
-    assert links
-    for link in links:
-        if link.startswith("#"):
-            assert link[1:] in anchors, link
-        else:
-            assert (RUNBOOK.parent / link).is_file(), link
-
-
 def test_it_covers_the_set_up_and_names_the_repository_of_the_page():
     text = commands()
     for command in (

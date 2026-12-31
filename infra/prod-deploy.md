@@ -26,8 +26,6 @@ Expected: `main` is up to date and nothing is listed. If a file is listed, move 
 
 ### 2. Create the services
 
-A new project has nothing to import: first remove `infra/terraform/services-prod/imports.tf` with a PR, which also changes its test.
-
 ```bash
 cd ~/Dev/LinkCast && ./terraform.sh --env prod services apply
 ```
@@ -203,22 +201,6 @@ The trigger `linkcast-release-prod` of Cloud Build runs `deploy.sh` of `main` af
 
 The logs of the build are private to the project. They can hold the project id and service addresses: **never paste them on GitHub or in a session**.
 
-### The first time
-
-Once, to create the release account, its grants and the trigger. First the plan, which changes nothing:
-
-```bash
-cd ~/Dev/LinkCast && git switch main && git pull --ff-only && ./terraform.sh --env prod foundations plan
-```
-
-Expected: `Plan: 16 to add, 0 to change, 0 to destroy.` **Stop** if anything is destroyed. Then:
-
-```bash
-cd ~/Dev/LinkCast && ./terraform.sh --env prod foundations apply
-```
-
-Expected: the same plan, then type `prod`: `16 added`. The first run of the trigger stops on the settings, because `config/prod/app.env` changed with it: see [step 3](#3-if-it-stops-on-the-settings).
-
 ### 1. Read what is new
 
 On [the releases page](https://github.com/nuccio/linkcast/releases), the last release links the commits to `main` since then. The console does not show them.
@@ -300,7 +282,7 @@ A tag made before #350 has no Terraform code for the services. The settings were
 
 After going back, the next release of `main` can stop on the settings, because it compares with the deployed commit. Apply the settings of `main` ([step 3](#3-if-it-stops-on-the-settings)).
 
-Going back does not undo changes to the data. Before the first tag exists, move the traffic as in [terraform.md](terraform.md#prod-import-the-services-once).
+Going back does not undo changes to the data.
 
 To close `prod` to the outside at once: `./linkcast-ctl.sh stop --env prod`; `start` opens it again ([ctl.md](ctl.md)). The web page stays behind IAP.
 

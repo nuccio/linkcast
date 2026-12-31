@@ -12,7 +12,7 @@ Material shared by several investigations, so that every new scouting branch sta
 
 | File | Content |
 | --- | --- |
-| [`articles.md`](articles.md) | Real article pages to try (title, kind, link), for extraction, translation and speech |
+| [`articles.md`](articles.md) | Real article pages to try (title, kind, link), for extraction and speech |
 | [`test-pages/`](test-pages/README.md) | Local pages that load the articles of `articles.md` with JavaScript, and the articles as JSON; the data is generated locally and never committed |
 | [`voice-compare/`](voice-compare/README.md) | Scripts that read one Italian sample text with Chirp 3 HD, Gemini-TTS and ElevenLabs, compute the monthly cost at the real volume and build a page to listen and compare; the audio, listings and page are generated locally and never committed |
 
@@ -20,9 +20,9 @@ Only titles and links are stored: the text of an article is never kept in the re
 
 ## API key for scouting
 
-Decided by the maintainer on 2026-11-29. This is an exception, for scouting only, to the rule that sessions use no credentials. A scouting script may call Cloud Translation and Text-to-Speech with an API key under these conditions:
+Decided by the maintainer on 2026-11-29. This is an exception, for scouting only, to the rule that sessions use no credentials. A scouting script may call Text-to-Speech with an API key under these conditions:
 
-- The maintainer creates the key, restricted to the Cloud Translation API and the Cloud Text-to-Speech API, and sets low quotas on those APIs in the project (this also limits the feed service), with a budget alert.
+- The maintainer creates the key, restricted to the Cloud Text-to-Speech API, and sets low quotas on that API in the project (this also limits the feed service), with a budget alert.
 - The key is in `~/.config/linkcast/scouting.env`, outside the repository, as `GOOGLE_API_KEY=...`. No file with a key is ever inside the repository.
 - A session never opens, reads or prints that file or the variable. Only the scripts load it, and `.claude/settings.json` denies reading `~/.config/linkcast/`.
 - Scripts send the key only in the `X-Goog-Api-Key` header, never in the URL, and never print the environment, the request headers or the key. A script fails without printing anything about the key when the key is missing.
