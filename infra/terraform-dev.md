@@ -58,7 +58,7 @@ Expected: `No changes.`
   git switch main
   ```
 
-- **After the `apply`:** a PR corrects the code, then `./terraform.sh --env dev foundations apply`. To undo at once, use a new Terminal window and load the values of `dev`. **Terraform sets them again at the next `apply`**, so the PR is still needed.
+- **After the `apply`:** a PR corrects the code, then [apply it](#applying-a-change). Only two settings of the first `apply` of #345 can also be undone at once, the deletion protection of Firestore and the two log exclusions as they were before: use a new Terminal window and load the values of `dev`. **Terraform sets them again at the next `apply`**, so the PR is still needed.
 
   ```bash
   cd ~/Dev/LinkCast

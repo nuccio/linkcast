@@ -37,9 +37,11 @@ RULES = [
     (W, 'an action on `prod`;', 'always-stops'),
     (W, 'reading or writing a secret, a token or a credential', 'always-stops'),
     (W, 'a change to IAM or IAP', 'always-stops'),
-    (W, 'changing or deleting stored data, except', 'always-stops'),
+    (W, 'changing or deleting stored data, except the two actions that the table of [GCP access of the sessions](#gcp-access-of-the-sessions) allows with no stop: `linkcast-ctl verify --env dev`, for its own test user, and `linkcast-ctl settings set … --env dev`.', 'always-stops'),
+    (W, '| hard stop (stored data), except through `linkcast-ctl verify --env dev` and `linkcast-ctl settings set … --env dev` |', 'always-stops'),
+    (W, 'A design gives no new permission: the roles, the `deny` and the `ask` entries stay as they are.', 'always-stops'),
     (C, 'Always a stop, even when named: `prod`', 'always-stops'),
-    (C, 'secrets and credentials, IAM and IAP, changing or deleting stored data', 'always-stops'),
+    (C, 'secrets and credentials, IAM and IAP, changing or deleting stored data (except the test user of `linkcast-ctl verify --env dev`, and `linkcast-ctl settings set … --env dev`).', 'always-stops'),
     # prod out of reach
     (W, '`prod` is out of reach', 'prod-out-of-reach'),
     (S, 'They never get access to the `prod` project', 'prod-out-of-reach'),
@@ -93,6 +95,8 @@ RULES = [
     (W, '`git fetch origin && git merge-base --is-ancestor origin/main HEAD` must succeed', 'identity-and-starting-commit'),
     (C, 'the session has no role and does not push, approve or merge', 'identity-and-starting-commit'),
     (C, '`HEAD` must also hold the latest `origin/main`', 'identity-and-starting-commit'),
+    # permissions of the sessions
+    (W, 'Sessions never install, enable or update plugins.', 'permissions-of-the-sessions'),
     # empty bypass list
     (W, 'the **Bypass list** is empty for all three', 'empty-bypass-list'),
     # protected deploy scripts
