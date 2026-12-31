@@ -100,7 +100,7 @@ scripts/send-link.sh --env dev "https://example.com/an-article" "A short brief"
 
 Expected: `202` and the execution id. Within a few minutes:
 
-- [ ] The pipeline bucket has, for the link id, `extraction/<link id>.txt`, `extraction/<link id>.blocks.json`, `rewrite/<link id>.txt` (request line, Italian title, brief, body), `rewrite/<link id>.sections.json`, `audio/<link id>.mp3`, `mp3/<link id>.mp3`, `feed/<link id>.txt` and `outcome/<link id>.txt`, which says `processed`, and no `translation/` file:
+- [ ] The pipeline bucket has, for the link id, `extraction/<link id>.txt`, `extraction/<link id>.blocks.json`, `rewrite/<link id>.txt` (request line, Italian title, brief, body), `rewrite/<link id>.sections.json`, `audio/<link id>.mp3`, `mp3/<link id>.mp3`, `feed/<link id>.txt` and `outcome/<link id>.txt`, which says `processed`:
 
   ```bash
   gcloud storage ls "gs://$PIPELINE_BUCKET/dev/**"
@@ -127,7 +127,7 @@ Expected: `202` and the execution id. Within a few minutes:
 
 ## Pipeline teardown
 
-Only if you want to remove the pipeline. Terraform manages the services, the workflow, the dataset, the bucket, the secret, the accounts, their grants and the APIs, and protects the services from its own deletion: leave Terraform first, both states ([terraform-dev.md](terraform-dev.md#c-going-back)). Otherwise the next `apply` creates them again. The lines are for `dev`; for `prod`, see "Going back" in [terraform.md](terraform.md):
+Only if you want to remove the pipeline. Terraform manages the services, the workflow, the dataset, the bucket, the secret, the accounts, their grants and the APIs, and protects the services from its own deletion: leave Terraform first, both states ([terraform-dev.md](terraform-dev.md#going-back-in-dev)). Otherwise the next `apply` creates them again. The lines are for `dev`; for `prod`, see "Going back" in [terraform.md](terraform.md):
 
 ```bash
 for step in extraction rewrite audio mp3 feed; do

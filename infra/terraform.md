@@ -4,7 +4,7 @@
 
 This is the runbook of `prod` and of what the two environments share: the modules, the states, [who owns what](#who-owns-what), [Changing the foundations](#changing-the-foundations), [a setting](#changing-a-setting) and [a version](#changing-a-version).
 
-Each environment has a GCP project of its own (#274). Its foundations are described once, in the module `infra/terraform/foundations/`: APIs, buckets, Firestore, BigQuery, Artifact Registry, service accounts and their grants, two secrets with no value, two log exclusions, a budget and the release trigger with its account. It creates no service: the settings of the services and of the workflow, and who may call each service, are a second module, `infra/terraform/services/`, with its own state. `prod` was created with the foundations (#276). `dev` existed before: it was [imported](terraform-dev.md), not created again (#345). A change reaches [`dev` first, then `prod`](#changing-the-foundations). Terraform also creates the site and the domains of [the website](website.md) (#291), in `prod` only.
+Each environment has a GCP project of its own (#274). Its foundations are described once, in the module `infra/terraform/foundations/`: APIs, buckets, Firestore, BigQuery, Artifact Registry, service accounts and their grants, two secrets with no value, two log exclusions, a budget and the release trigger with its account. It creates no service: the settings of the services and of the workflow, and who may call each service, are a second module, `infra/terraform/services/`, with its own state. `prod` was created with the foundations (#276). `dev` existed before: it was imported, not created again (#345). A change reaches [`dev` first, then `prod`](#changing-the-foundations). Terraform also creates the site and the domains of [the website](website.md) (#291), in `prod` only.
 
 **Only the maintainer runs it**, with `./terraform.sh`, from their own terminal, logged in with `gcloud` as the owner of the project. Sessions only format and validate the code. They never run `terraform.sh`, `plan` or `apply`.
 
@@ -23,10 +23,9 @@ Paste one block at a time, and compare the result before the next. The blocks as
 | `infra/terraform/prod/website.tf` | The website: Firebase Hosting and its domains |
 | `infra/terraform/prod/.terraform.lock.hcl` | The exact providers, `google` and `google-beta`, with their hashes |
 | `infra/terraform/dev/main.tf` | The same for `dev`, with `environment = "dev"` |
-| `infra/terraform/dev/imports.tf` | The resources of `dev` that existed before Terraform |
 | `infra/terraform/dev/.terraform.lock.hcl` | The exact provider of `dev`, `google` only |
 | `infra/terraform/services/` | The services and the workflow, valid for any environment |
-| `infra/terraform/services-dev/`, `services-prod/` | For each: `main.tf`, `imports.tf`, the lock file |
+| `infra/terraform/services-dev/`, `services-prod/` | For each: `main.tf`, the lock file |
 | `terraform.sh` | The one way to run `plan` and `apply`, except [step 7 of the website](website.md#7-set-the-dns-records) |
 | `config/dev/gcp.env` | The real values of `dev`. Git ignores it |
 | `config/dev/gcp.example.env` | Its template |
@@ -61,111 +60,10 @@ Terraform ignores the images, the source of the workflow and the ingress of thos
 The values of `config/<env>/app.env`, the custom domains of `gcp.env` and the module `infra/terraform/services/` reach a service only with an `apply` of the services, not with a deploy.
 
 1. A PR changes the setting. It is never deployed from its branch: `deploy.sh` refuses.
-2. After the merge, apply it in `dev` ([terraform-dev.md](terraform-dev.md)). A session then deploys `main` and runs `verify`.
+2. After the merge, apply it in `dev` ([terraform-dev.md](terraform-dev.md#applying-a-change)). A session then deploys `main` and runs `verify`.
 3. `prod` gets it with the next release ([prod-deploy.md](prod-deploy.md#every-release)).
 
 A `main` that holds a setting not yet applied in `dev`: the session asks the maintainer to apply first.
-
-## `prod`: import the services, once
-
-For #350, only after the same has worked in `dev` ([terraform-dev.md](terraform-dev.md)). `config/prod/gcp.env` must hold the custom domains that the services use today.
-
-First the foundations, which keep 10 images of each name in `prod`:
-
-```bash
-cd ~/Dev/LinkCast
-git switch main && git pull --ff-only
-./terraform.sh --env prod foundations apply
-```
-
-Expected: `1 to change`, the cleanup policy of the repository, the 16 additions of [the release trigger](prod-deploy.md#the-first-time) if they are not applied yet, and nothing else. Type `prod`. Then the services:
-
-```bash
-cd ~/Dev/LinkCast && ./terraform.sh --env prod services plan
-```
-
-Expected: `9 to import, 10 to add, 0 to destroy` (9 grants and the workflow, which shows `will be created` although it exists: it is only a plan), and no kind of change that `dev` did not show. **Stop** if anything is destroyed or replaced, `iap_enabled` turns false, an environment variable disappears or an account changes. **Stop** also if `PAGE_URL`, `FEED_URL` or `ENTRY_URL` changes: a `*_DOMAIN` line is missing in `config/prod/gcp.env`.
-
-**The provider cannot import a workflow**, so `linkcast-episode-prod` is deleted and the `apply` creates it again. For some minutes no article can be sent and the feed does not answer. Delete it only when the `plan` has been read and is right, then go straight on to the `apply`.
-
-Close the two public services (type `prod`):
-
-```bash
-cd ~/Dev/LinkCast
-./linkcast-ctl.sh stop --env prod
-```
-
-Expected: `linkcast-entry-prod: ingress internal` and `linkcast-feed-prod: ingress internal`.
-
-Look for running executions, and for local changes, which would stop the `apply` after the deletion:
-
-```bash
-cd ~/Dev/LinkCast
-git status --short
-(
-  set -eu
-  set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
-  gcloud workflows executions list linkcast-episode-prod --filter="state=(ACTIVE QUEUED)" --project "$PROJECT_ID" --location "$REGION"
-)
-```
-
-Expected: only `Listed 0 items.` If an execution is listed, wait and run it again. If a file is listed, move it away first: `terraform.sh apply` refuses a checkout that is not clean.
-
-Delete the workflow. **It cannot be undone.** Only its execution history in the Workflows console is lost, which Google keeps 90 days; episodes, links, users and the history in BigQuery stay. Compare the id printed first before you answer: Enter confirms, `n` keeps the workflow.
-
-```bash
-cd ~/Dev/LinkCast
-(
-  set -eu
-  set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
-  echo "$PROJECT_ID"
-  gcloud workflows delete linkcast-episode-prod --project "$PROJECT_ID" --location "$REGION"
-)
-```
-
-Expected: the id of `prod`, the question, then the workflow is deleted.
-
-Apply:
-
-```bash
-cd ~/Dev/LinkCast && ./terraform.sh --env prod services apply
-```
-
-It shows the plan again: compare it, then type `prod`. Expected: `9 imported, 10 added, 0 destroyed`. The line also has a `changed` count, the same as in the `plan`.
-
-- If it says that the workflow already exists (`409`), it was not deleted: delete it and apply again.
-- If it fails after the deletion, the workflow is missing and no episode can be produced until an `apply` succeeds. Correct the cause and repeat it; the services stay closed.
-
-Open the services:
-
-```bash
-cd ~/Dev/LinkCast && ./linkcast-ctl.sh start --env prod
-```
-
-Expected: `linkcast-entry-prod: ingress all` and `linkcast-feed-prod: ingress all`.
-
-```bash
-cd ~/Dev/LinkCast && ./terraform.sh --env prod services plan
-```
-
-Expected: `No changes.`
-
-Then release as in [prod-deploy.md](prod-deploy.md#every-release).
-
-**Going back.** Before the deletion of the workflow nothing changed: open the services with `./linkcast-ctl.sh start --env prod`. After it there is no old workflow to go back to, only a new `apply`. A service, after this first `apply` only: move its traffic to the previous revision. A later deploy does not move it back; the next `apply` does.
-
-```bash
-(
-  set -eu
-  set -a; source config/prod/gcp.env; source config/prod/app.env; set +a
-  printf 'Service: '; read -r SERVICE
-  gcloud run revisions list --service "$SERVICE" --project "$PROJECT_ID" --region "$REGION"
-  printf 'Revision: '; read -r REVISION
-  gcloud run services update-traffic "$SERVICE" --to-revisions="$REVISION=100" --project "$PROJECT_ID" --region "$REGION"
-)
-```
-
-For a later wrong setting, see [Going back](prod-deploy.md#going-back). To leave Terraform, delete the folder `linkcast-services` of the state bucket in the console; the services stay. **Never run `terraform destroy`.**
 
 ## Set up once
 
@@ -378,6 +276,7 @@ What was created stays, and the state records it. Repeat the `apply`: the new pl
 **The blocks of this section delete the project. They are never part of a normal run.**
 
 - **A small mistake:** a PR corrects the code, then `apply`. The buckets and Firestore refuse to be deleted.
+- **To leave Terraform for the services:** in the console, delete the folder `linkcast-services` of the bucket `<project id>-tfstate`. The services stay. **Never run `terraform destroy`.**
 - **Everything, while `prod` is empty:** delete the project. It also removes the state. First load the values of `prod` and look at the id:
 
   ```bash
@@ -405,7 +304,7 @@ What was created stays, and the state records it. Repeat the `apply`: the new pl
 
 A change is made once, in `infra/terraform/foundations/`.
 
-1. After the merge, apply it in `dev` ([terraform-dev.md](terraform-dev.md#7-read-the-plan)).
+1. After the merge, apply it in `dev` ([terraform-dev.md](terraform-dev.md#applying-a-change)).
 2. Check `dev`: a second `plan` says `No changes`, and `linkcast-ctl verify --env dev` passes.
 3. Only then run `./terraform.sh --env prod foundations apply`.
 

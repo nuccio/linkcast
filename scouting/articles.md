@@ -1,6 +1,6 @@
 # Test articles
 
-Real article pages for the scouting branches (extraction, translation, speech), given by the maintainer on 2026-11-29. Only the titles, kinds and links are kept here; the text of the articles is never stored in the repository. Titles not in English in the maintainer's list are translated.
+Real article pages for the scouting branches (extraction, speech), given by the maintainer on 2026-11-29. Only the titles, kinds and links are kept here; the text of the articles is never stored in the repository. Titles not in English in the maintainer's list are translated.
 
 | # | Kind | Title | Link |
 | --- | --- | --- | --- |

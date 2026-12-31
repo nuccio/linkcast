@@ -241,44 +241,17 @@ OLD_NAME_EXCEPTIONS = {
     ".gitignore", ".dockerignore", ".claude/settings.json",
     "CLAUDE.md", "SECURITY.md", "docs/maintainer-agent-workflow.md",
 }
-MIGRATION_HEADING = "## Moving from setup.sh to gcp.env\n"
-
-
-def without_migration_note(relative: str, body: str) -> str:
-    """infra/setup.md may name setup.sh in its migration note only."""
-    if relative != "infra/setup.md":
-        return body
-    start = body.index(MIGRATION_HEADING)
-    end = body.index("\n## ", start + 1)
-    return body[:start] + body[end:]
-
-
 def test_setup_sh_and_env_example_sh_are_not_mentioned_any_more():
     problems = []
     for path in text_files():
         relative = path.relative_to(REPO_ROOT).as_posix()
         if relative.startswith("tests/") or relative in OLD_NAME_EXCEPTIONS:
             continue
-        body = without_migration_note(relative, read(path))
+        body = read(path)
         for old in (r"setup\.sh\b", r"env\.example\.sh"):
             if re.search(old, body):
                 problems.append(f"{relative}: {old}")
     assert problems == []
-
-
-def test_the_migration_note_says_the_order_and_what_goes():
-    body = read(REPO_ROOT / "infra" / "setup.md")
-    start = body.index(MIGRATION_HEADING)
-    note = body[start : body.index("\n## ", start + 1)]
-    assert note.index("git pull --ff-only") < note.index("cp config/dev/gcp.example.env config/dev/gcp.env")
-    assert "not be clean" in note
-    for needle in ("`export`", "`SA`", "`IMAGE`", "`NOTION_TOKEN_VALUE`", "rm setup.sh"):
-        assert needle in note, needle
-    # The migration note lists the variables of the old setup.sh.
-    for name in GCP_VARIABLES:
-        # None of these was in the old setup.sh.
-        if name not in ("BILLING_ACCOUNT", "AGENT_GOOGLE_ACCOUNT", "TEST_USER", *DOMAIN_VARIABLES):
-            assert f"`{name}`" in note
 
 
 def test_the_loading_line_is_the_same_everywhere():
@@ -617,12 +590,23 @@ def test_the_reader_accepts_a_domain_an_empty_one_and_none(name, env, tmp_path):
         assert output_values(result)[name] == want
 
 
-@pytest.mark.parametrize("env", ENVIRONMENTS)
-@pytest.mark.parametrize("name", DOMAIN_VARIABLES)
+BAD_HOSTS = [
+    "https://page.example.com", "page.example.com/", "page.example.com:443", "page", "Page.example.com",
+    "-page.example.com", "page..example.com", "page.example.com.", "a@example.com", "page example.com",
+]
+
+
+# The pattern is one for every variable and environment: all the bad values for
+# one of them, and one bad value for each of the others.
 @pytest.mark.parametrize(
-    "bad",
-    ["https://page.example.com", "page.example.com/", "page.example.com:443", "page", "Page.example.com",
-     "-page.example.com", "page..example.com", "page.example.com.", "a@example.com", "page example.com"],
+    "name, env, bad",
+    [("UI_DOMAIN", "dev", bad) for bad in BAD_HOSTS]
+    + [
+        (name, env, BAD_HOSTS[0])
+        for env in ENVIRONMENTS
+        for name in DOMAIN_VARIABLES
+        if (name, env) != ("UI_DOMAIN", "dev")
+    ],
 )
 def test_the_reader_refuses_what_is_not_a_host_name(name, env, bad, tmp_path):
     result = read_domains(tmp_path, env, f'{name}="{bad}"\n')

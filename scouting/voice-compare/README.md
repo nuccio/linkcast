@@ -62,6 +62,8 @@ open scouting/voice-compare/results/compare.html
 
 Without the listings the page still works: it shows the samples and the limits, and no costs. It does need the Chirp 3 HD sample (`chirp3hd.mp3`), whose seconds per character stand in for models with no sample.
 
+The tests of these scripts do not run in CI. Run them by hand, from the repository root: `python3 -m pytest scouting/voice-compare`.
+
 ## What a run costs
 
 For the 629-character placeholder, one request per model: 10 in all (4 Google on Cloud Text-to-Speech, 2 Gemini 3.8, 4 ElevenLabs), a few cents at the prices below. The Chirp request falls inside the free 1,000,000 characters a month. Four ElevenLabs requests of 629 characters are 2,516 characters, within the 10,000 of the Free API plan, or a few cents on a paid one. A longer text costs in proportion: use `plan` first.

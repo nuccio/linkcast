@@ -168,7 +168,7 @@ If the field is empty, the address was not an `http` or `https` one. A very long
 
 ## Rollback: the maintainer
 
-The pipeline works without the page. Terraform manages the two services, with deletion protection, the accounts, their grants and the exclusion: leave Terraform first, both states ([terraform-dev.md](terraform-dev.md#c-going-back)), or the next `apply` creates them again. Delete the bookmark and the shortcut, remove the services, the grants, then the accounts:
+The pipeline works without the page. Terraform manages the two services, with deletion protection, the accounts, their grants and the exclusion: leave Terraform first, both states ([terraform-dev.md](terraform-dev.md#going-back-in-dev)), or the next `apply` creates them again. Delete the bookmark and the shortcut, remove the services, the grants, then the accounts:
 
 ```bash
 gcloud run services delete linkcast-ui-dev --region="$REGION" --project "$PROJECT_ID"

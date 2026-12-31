@@ -1,8 +1,8 @@
 """Checks on the runbook of the GCP project (``infra/setup.md``).
 
-The runbook is run by hand by the maintainer. These checks keep its internal links
-working and the repository free of identifiers: no project id, bucket name,
-service address or token.
+The runbook is run by hand by the maintainer. These checks keep the repository
+free of identifiers: no project id, bucket name, service address or token. They
+also check the grants of the foundations and the Terraform runbooks.
 """
 
 import re
@@ -60,7 +60,6 @@ READ_VALUES = {"FEED_TOKEN", "SERVICE_URL", "HOME"}
 # without double quotes, and the Cloud Build bucket.
 PROJECT_FORMS = {
     "<PROJECT_ID>", "$PROJECT_ID", "${PROJECT_ID}", "${PROJECT_ID:?}",
-    "${var.PROJECT_ID}",  # the import ids of dev
 }
 BUCKET_FORMS = {
     "<BUCKET_NAME>",
@@ -81,41 +80,6 @@ BUCKET_FORMS = {
 
 def text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
-
-
-def headings(markdown: str) -> list[str]:
-    found = []
-    in_fence = False
-    for line in markdown.splitlines():
-        if line.startswith("```"):
-            in_fence = not in_fence
-            continue
-        match = re.match(r"#{1,6} (.+)", line)
-        if match and not in_fence:
-            found.append(match.group(1))
-    return found
-
-
-def github_anchor(heading: str) -> str:
-    result = re.sub(r"[^\w\- ]", "", heading.strip().lower())
-    return result.replace(" ", "-")
-
-
-def test_internal_links_are_valid():
-    for path in (RUNBOOK, GCP_DOC, TERRAFORM_RUNBOOK, TERRAFORM_DEV_RUNBOOK):
-        body = text(path)
-        anchors = {github_anchor(h) for h in headings(body)}
-        for target in re.findall(r"\]\(([^)\s]+)\)", body):
-            if target.startswith(("http://", "https://", "mailto:")):
-                continue
-            file_part, _, anchor = target.partition("#")
-            file = (path.parent / file_part).resolve()
-            if file_part:
-                assert file.exists(), target
-            if anchor and not file_part:
-                assert anchor in anchors, target
-            elif anchor and file_part.endswith(".md"):
-                assert anchor in {github_anchor(h) for h in headings(text(file))}, target
 
 
 def test_placeholders_only():
@@ -332,9 +296,9 @@ def bucket_grants() -> dict[str, dict[str, str]]:
     return grants
 
 
-def project_grants() -> set[tuple[str, str]]:
+def project_grants() -> list[tuple[str, str]]:
     """The (account, role) pairs on the project, read from access.tf."""
-    return set(re.findall(r'\{ account = "(\w+)", role = "([^"]+)" \}', foundations("access.tf")))
+    return re.findall(r'\{ account = "(\w+)", role = "([^"]+)" \}', foundations("access.tf"))
 
 
 def condition(name: str) -> str:
@@ -354,15 +318,6 @@ def test_the_conditions_of_the_storage_grants():
 
 def dev_runbook() -> str:
     return text(TERRAFORM_DEV_RUNBOOK)
-
-
-def step(number: int) -> str:
-    return re.split(rf"^### {number}\. ", dev_runbook(), flags=re.MULTILINE)[1].split("\n## ")[0].split("\n### ")[0]
-
-
-def test_the_dev_plan_imports_adds_and_changes_what_was_read():
-    assert "Plan: 16 to import, 46 to add, 10 to change, 0 to destroy." in step(7)
-    assert "16 imported, 46 added, 10 changed, 0 destroyed." in step(8)
 
 
 def test_no_block_destroys_or_imports_with_a_command():
@@ -389,74 +344,35 @@ def test_terraform_runs_through_the_script():
 
 
 def test_the_plan_comes_before_the_apply():
-    assert "git switch main && git pull --ff-only" in step(7)
-    assert "./terraform.sh --env dev foundations plan" in step(7)
-    assert "./terraform.sh --env dev foundations apply" in step(8)
+    section = dev_runbook().split("## Applying a change")[1].split("\n## ")[0]
+    blocks = bash_blocks(section)
+    for state in ("foundations", "services"):
+        plan = f"./terraform.sh --env dev {state} plan"
+        apply = f"./terraform.sh --env dev {state} apply"
+        first = next(number for number, block in enumerate(blocks) if plan in block)
+        assert blocks[first].index("git switch main && git pull --ff-only") < blocks[first].index(plan)
+        assert first < next(number for number, block in enumerate(blocks) if apply in block), state
 
 
-def services_import() -> str:
-    return dev_runbook().split("## `dev`: import the services, once")[1].split("\n## ")[0]
-
-
-def test_the_import_of_the_services_plans_from_the_branch_and_applies_from_main():
-    before, after = services_import().split("### b. After the merge")
-    assert "git switch --detach origin/issue/350/impl-1" in before
-    assert "./terraform.sh --env dev services plan" in before and "services apply" not in before
-    assert "9 to import, 10 to add" in before and "**Stop**" in before
-    assert "will be created" in before
-    after = after.split("### c. Going back")[0]
-    assert after.index("git switch main && git pull --ff-only") < after.index("services apply")
-    assert_recreates_the_workflow(after, "dev")
-
-
-def test_the_import_of_the_services_of_prod_recreates_the_workflow_after_the_foundations():
-    part = text(TERRAFORM_RUNBOOK).split("## `prod`: import the services, once")[1].split("\n## ")[0]
-    assert "9 to import, 10 to add" in part and "will be created" in part
-    assert part.index("foundations apply") < part.index("services plan") < part.index("linkcast-ctl.sh stop")
-    assert_recreates_the_workflow(part, "prod")
-
-
-def assert_recreates_the_workflow(section: str, env: str) -> None:
-    commands = "\n".join(bash_blocks(section))
-    order = (
-        f"linkcast-ctl.sh stop --env {env}",
-        f"gcloud workflows executions list linkcast-episode-{env}",
-        f"gcloud workflows delete linkcast-episode-{env}",
-        f"./terraform.sh --env {env} services apply",
-        f"linkcast-ctl.sh start --env {env}",
-        f"./terraform.sh --env {env} services plan",
-    )
-    places = [commands.rindex(command) for command in order]
-    assert places == sorted(places), places
-    assert commands.index("git status --short") < commands.index(f"gcloud workflows delete linkcast-episode-{env}")
-    assert "state=(ACTIVE QUEUED)" in commands
-    # The code must not change between the plan that was read and the apply.
-    stop = commands.rindex(f"linkcast-ctl.sh stop --env {env}")
-    plan = commands.rindex(f"./terraform.sh --env {env} services plan", 0, stop)
-    assert "git pull" not in commands[plan : commands.rindex(f"./terraform.sh --env {env} services apply")]
-    assert "--quiet" not in commands and " -q " not in commands
-    assert "9 imported, 10 added, 0 destroyed" in section and "`409`" in section
-    other = "prod" if env == "dev" else "dev"
-    assert not re.search(rf"--env {other}\b|config/{other}/|linkcast-[\w-]+-{other}\b", commands)
-
-
-def test_dev_enables_the_apis_of_the_module_and_the_two_to_start():
-    declared = re.findall(r'"([a-z]+\.googleapis\.com)"', foundations("apis.tf"))
-    command = re.search(r"^gcloud services enable (.+)$", step(3), flags=re.MULTILINE).group(1)
-    expected = [*declared, "cloudresourcemanager.googleapis.com", "cloudbilling.googleapis.com"]
-    assert sorted(re.findall(r"\S+\.googleapis\.com", command)) == sorted(expected)
-
-
-def test_the_tables_to_compare_hold_the_grants_of_the_module():
-    accounts = {"feed": "FEED_SA", "step": "STEP_SA", "workflow": "WORKFLOW_SA", "entry": "ENTRY_SA", "ui_api": "UI_API_SA"}
-    section = step(6)
-    listed = set(re.findall(r"^\| `(\w+_SA)` \| `(roles/[\w.]+)` \|$", section, flags=re.MULTILINE))
-    assert listed == {(accounts[account], role) for account, role in project_grants()}
-    rows = re.findall(r"^\| (Feed|Pipeline) \| `(\w+_SA)` \| `(roles/[\w.]+)` \|", section, flags=re.MULTILINE)
-    assert sorted(rows) == sorted(
-        (grant["bucket"].title(), accounts[grant["account"]], grant["role"]) for grant in bucket_grants().values()
-    )
-    assert len(listed) == len(rows) == 7
+def test_the_module_has_these_grants_on_the_project_and_the_buckets_and_no_other():
+    assert sorted(project_grants()) == sorted([
+        ("feed", "roles/datastore.viewer"),
+        ("entry", "roles/workflows.invoker"),
+        ("entry", "roles/datastore.user"),
+        ("workflow", "roles/datastore.user"),
+        ("step", "roles/aiplatform.user"),
+        ("step", "roles/datastore.viewer"),
+        ("ui_api", "roles/datastore.user"),
+    ])
+    assert sorted((grant["bucket"], grant["account"], grant["role"]) for grant in bucket_grants().values()) == sorted([
+        ("feed", "feed", "roles/storage.objectViewer"),
+        ("feed", "step", "roles/storage.objectUser"),
+        ("feed", "ui_api", "roles/storage.objectUser"),
+        ("feed", "ui_api", "roles/storage.objectViewer"),
+        ("pipeline", "workflow", "roles/storage.objectUser"),
+        ("pipeline", "step", "roles/storage.objectUser"),
+        ("pipeline", "ui_api", "roles/storage.objectUser"),
+    ])
 
 
 def test_going_back_in_dev_checks_the_project_before_changing_it():

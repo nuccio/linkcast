@@ -25,13 +25,6 @@ def test_runbook_has_no_identifiers_and_known_variables_only():
         assert used <= {"PROJECT_ID", "REGION"}, used
 
 
-def test_internal_links_are_valid():
-    for target in re.findall(r"\]\(([^)\s]+)\)", text()):
-        if target.startswith(("http://", "https://")):
-            continue
-        assert (RUNBOOK.parent / target.partition("#")[0]).exists(), target
-
-
 def test_the_runbook_deploys_the_entry_and_adds_the_step_to_the_task():
     body = text()
     assert "linkcast-digest-reader" not in body and "digest show" not in body

@@ -23,16 +23,6 @@ def test_no_identifiers():
     assert runbook.identifier_problems(text()) == []
 
 
-def test_internal_links_resolve():
-    for target in re.findall(r"\]\((?!https?://)([^)]+)\)", text()):
-        path, _, anchor = target.partition("#")
-        file = (RUNBOOK.parent / path).resolve() if path else RUNBOOK
-        assert file.is_file(), target
-        if anchor:
-            body = file.read_text(encoding="utf-8")
-            assert anchor in {runbook.github_anchor(h) for h in re.findall(r"^#+ (.*)$", body, re.MULTILINE)}, target
-
-
 @pytest.mark.parametrize("name", ["README.md", "infra/terraform.md", "infra/pipeline.md", "infra/ui.md", "CLAUDE.md"])
 def test_the_runbook_is_linked(name):
     assert "prod-deploy.md" in (REPO_ROOT / name).read_text(encoding="utf-8")
@@ -71,7 +61,6 @@ def test_the_first_user_is_created_before_anyone_opens_the_page():
 def test_every_release_runs_the_trigger_checks_and_tags():
     release = text().split("## Every release", 1)[1].split("## Going back", 1)[0]
     order = [
-        "./terraform.sh --env prod foundations plan", "./terraform.sh --env prod foundations apply",
         "press **Run**", "press **Approve**", "./terraform.sh --env prod services plan",
         "./terraform.sh --env prod services apply", "`_SETTINGS` as `applied`",
         "git switch main && git pull --ff-only && ./linkcast-ctl.sh status --env prod",

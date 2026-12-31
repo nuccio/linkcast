@@ -141,7 +141,7 @@ Terraform creates the repository `linkcast`, which keeps the last 2 images of ea
 
 ## Step 10: Create the services
 
-First set up what the other services need: [pipeline.md](pipeline.md), sections 1 to 5. On a new project, first remove `infra/terraform/services-dev/imports.tf` with a PR ([terraform-dev.md](terraform-dev.md#a-new-dev-project)). Then Terraform creates the services, with a sample image:
+First set up what the other services need: [pipeline.md](pipeline.md), sections 1 to 5. Then Terraform creates the services, with a sample image:
 
 ```bash
 cd ~/Dev/LinkCast && ./terraform.sh --env dev services apply
@@ -245,19 +245,9 @@ PA16 outcome
 - Point 4 fails: it is a bug in the service: open an issue, fixed by a PR to `main`.
 - A problem found by the checks of step 11 is a new issue and a PR to `main`.
 
-## Moving from setup.sh to gcp.env
-
-For a maintainer who has a local `setup.sh` from before #179. No session reads or converts that file; you do it by hand, in this order:
-
-1. In the checkout, run `git pull --ff-only` on `main` first, and only then create `config/dev/gcp.env`. On an older `main` git does not ignore it, so the working tree would not be clean and `deploy.sh` would refuse to run.
-2. Copy the template and fill it in: `cp config/dev/gcp.example.env config/dev/gcp.env`, then type into it the values of `PROJECT_ID`, `REGION`, `BUCKET_NAME` and `PIPELINE_BUCKET` from the old file. These lines stay; `export` goes, because it is a plain `NAME=value` list.
-3. These lines do not move: `SA` (the name of the service account is `FEED_SA` in `config/<env>/app.env`), `IMAGE` (the commands and the scripts compose the address from `REGION` and `PROJECT_ID`) and `NOTION_TOKEN_VALUE`, `DIGEST_PARENT_PAGE_ID` and `DIGEST_TITLE_PREFIX` (values of the digest reader, removed by #252).
-4. Run `git status --short`, which must print nothing. Then run `./deploy.sh --env dev`: a line that is not `NAME=value` stops it with its number, before anything changes.
-5. When it ran, delete the old file with `rm setup.sh`.
-
 ## Updating the service
 
-After a merge to `main`, `deploy.sh` puts the code into every service and the workflow of `dev`, and runs the checks. You run it in Terminal.app, from the checkout. The release trigger of Cloud Build runs the same script ([terraform-dev.md](terraform-dev.md)). For `prod`, see [prod-deploy.md](prod-deploy.md). Worker sessions run it for `dev` only, in agents' mode ([Deploying a branch](agents-access.md#deploying-a-branch)).
+After a merge to `main`, `deploy.sh` puts the code into every service and the workflow of `dev`, and runs the checks. You run it in Terminal.app, from the checkout. The release trigger of Cloud Build runs the same script ([prod-deploy.md](prod-deploy.md#every-release)). For `prod`, see [prod-deploy.md](prod-deploy.md). Worker sessions run it for `dev` only, in agents' mode ([Deploying a branch](agents-access.md#deploying-a-branch)).
 
 ```bash
 cd ~/Dev/LinkCast && ./deploy.sh --env dev
@@ -344,7 +334,7 @@ If the project is abandoned, remove every resource of this runbook. The first li
 : "${PROJECT_ID:?}" "${REGION:?}" "${BUCKET_NAME:?}"
 ```
 
-Terraform manages the bucket, Firestore, the secret, the repository, the account, the grants, the exclusions, the budget, the services, the release trigger and its account. **Leave Terraform first, both states** ("Going back" in [terraform-dev.md](terraform-dev.md#c-going-back)), or the next `apply` creates them again.
+Terraform manages the bucket, Firestore, the secret, the repository, the account, the grants, the exclusions, the budget, the services, the release trigger and its account. **Leave Terraform first, both states** ("Going back" in [terraform-dev.md](terraform-dev.md#going-back-in-dev)), or the next `apply` creates them again.
 
 Then, in this order (these lines are for `dev`; for `prod`, see "Going back" in [terraform.md](terraform.md); remove the [pipeline](pipeline.md#pipeline-teardown) first if it was set up):
 

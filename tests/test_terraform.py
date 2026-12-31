@@ -138,10 +138,9 @@ def test_both_environments_use_the_same_module(root):
 
 
 def test_the_two_roots_of_the_services_differ_only_in_the_environment():
-    for name in ("main.tf", "imports.tf"):
-        dev = code_of(TERRAFORM_DIR / "services-dev" / name)
-        prod = code_of(TERRAFORM_DIR / "services-prod" / name)
-        assert dev.replace('"dev"', '"prod"') == prod, name
+    dev = code_of(TERRAFORM_DIR / "services-dev" / "main.tf")
+    prod = code_of(TERRAFORM_DIR / "services-prod" / "main.tf")
+    assert dev.replace('"dev"', '"prod"') == prod
 
 
 @pytest.mark.parametrize("env", ENVIRONMENTS)
@@ -156,56 +155,6 @@ def test_every_line_of_the_file_of_the_environment_is_declared(env):
     assert set(declared) == names
     for name in OPTIONAL[env]:
         assert re.search(r'^\s*default\s*=\s*""$', declared[name], flags=re.MULTILINE), name
-
-
-# ---------------------------------------------------------------- the import of dev (#345)
-
-
-def test_dev_imports_what_exists_and_no_grant_api_or_budget():
-    project = "projects/${var.PROJECT_ID}"
-    expected = {
-        "google_service_account.account[each.key]": (
-            "accounts",
-            f"{project}/serviceAccounts/${{each.value}}@${{var.PROJECT_ID}}.iam.gserviceaccount.com",
-        ),
-        "google_storage_bucket.feed": (None, "${var.PROJECT_ID}/${var.BUCKET_NAME}"),
-        "google_storage_bucket.pipeline": (None, "${var.PROJECT_ID}/${var.PIPELINE_BUCKET}"),
-        "google_secret_manager_secret.secret[each.key]": ("secrets", f"{project}/secrets/${{each.value}}"),
-        "google_logging_project_exclusion.request_log": (None, f"{project}/exclusions/linkcast-request-log"),
-        "google_logging_project_exclusion.ui_address": (None, f"{project}/exclusions/linkcast-ui-address"),
-        "google_firestore_database.default": (None, f"{project}/databases/(default)"),
-        "google_bigquery_dataset.linkcast": (None, f"{project}/datasets/linkcast"),
-        "google_bigquery_table.step_runs": (None, f"{project}/datasets/linkcast/tables/step_runs"),
-        "google_artifact_registry_repository.linkcast": (
-            None,
-            f"{project}/locations/${{var.REGION}}/repositories/linkcast",
-        ),
-    }
-    found = {}
-    for body in re.findall(r"^import \{\n(.*?)^\}", code(TERRAFORM_DIR / "dev"), flags=re.MULTILINE | re.DOTALL):
-        fields = dict(re.findall(r'^\s*(\w+)\s*=\s*"?(.*?)"?$', body, flags=re.MULTILINE))
-        each = fields.get("for_each", "").removeprefix("module.foundations.") or None
-        address = fields["to"].removeprefix("module.foundations.")
-        assert address not in found, address
-        found[address] = (each, fields["id"])
-    assert found == expected
-
-    # Every resource of the module is imported, except those that are safe to add again.
-    added = ("google_project_service", "google_billing_budget")
-    # The release account and its trigger never existed by hand (#356).
-    new = ("google_service_account.release", "google_cloudbuild_trigger.release")
-    declared = {
-        f"{kind}.{name}"
-        for kind, name in re.findall(r'^resource "(\w+)" "(\w+)"', code(FOUNDATIONS), flags=re.MULTILINE)
-        if not kind.endswith("_iam_member") and kind not in added and f"{kind}.{name}" not in new
-    }
-    assert {address.split("[")[0] for address in found} == declared
-    # 16 resources: the two blocks with for_each stand for the accounts and the secrets.
-    names = config_names("dev")
-    accounts = [name for name in names if name.endswith("_SA") and name != "RELEASE_SA"]
-    secrets = [name for name in names if not name.endswith("_SA")]
-    assert len(found) - 2 + len(accounts) + len(secrets) == 16
-    assert "RELEASE" not in code(TERRAFORM_DIR / "dev") and "release" not in code(TERRAFORM_DIR / "dev")
 
 
 # ---------------------------------------------------------------- what is never there
@@ -387,28 +336,13 @@ def test_the_module_has_these_services_and_grants_and_no_other_resource():
     )
 
 
-@pytest.mark.parametrize("env", ENVIRONMENTS)
-def test_the_nine_imports_are_the_services_and_no_workflow_or_grant(env):
-    found = []
-    for body in re.findall(r"^import \{\n(.*?)^\}", code(TERRAFORM_DIR / f"services-{env}"), flags=re.MULTILINE | re.DOTALL):
-        fields = dict(re.findall(r'^\s*(\w+)\s*=\s*"?(.*?)"?$', body, flags=re.MULTILINE))
-        found.append((fields["to"].removeprefix("module.services."), fields.get("for_each"), fields["id"]))
-    location = "projects/${var.PROJECT_ID}/locations/${var.REGION}"
-    service = "google_cloud_run_v2_service"
-    assert sorted(found, key=lambda item: item[0]) == [
-        (f"{service}.internal[each.key]", "module.services.internal", f"{location}/services/${{each.value}}"),
-        (f"{service}.public[each.key]", "module.services.public", f"{location}/services/${{each.value}}"),
-        (f"{service}.ui", None, f"{location}/services/${{module.services.ui}}"),
-    ]
-    # The two blocks with for_each stand for the feed and the entry (2), the five
-    # steps and the backend (6): with the page, 9. The provider cannot import a
-    # workflow: it is deleted and created again.
+def test_the_services_are_nine():
+    # The feed and the entry, the five steps and the backend, and the page.
     steps = re.search(r"^\s*steps\s*=\s*\[(.*)\]$", code(SERVICES), flags=re.MULTILINE).group(1)
     assert re.findall(r'"(\w+)"', steps) == list(STEPS)
     assert list(entries("internal_services")) == ["step", "ui_api"]
+    assert list(entries("public_services")) == ["feed", "entry"]
     assert len(entries("public_services")) + len(STEPS) + 1 + 1 == 9
-    outputs = code_of(SERVICES / "outputs.tf")
-    assert re.search(r"for step in local\.steps :", outputs) and "ui_api" in outputs
 
 
 @pytest.mark.parametrize("env", ENVIRONMENTS)
